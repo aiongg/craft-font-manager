@@ -1,5 +1,33 @@
 # What's new in FontCraft
 
+## 1.3.7
+
+### WOFF2 and WOFF fonts
+* Web fonts (.woff2 and .woff) now count as fonts everywhere: in your folders, when importing or dropping files,
+  in previews, glyphs, the waterfall, printing, the Font finder and smart filters (Format is WOFF2).
+* Switching one on works like any other font: FontCraft unpacks it and puts the plain font (.otf or .ttf, with the
+  same name) into your fonts, so every app can use it – Word, Photoshop, Illustrator's "Package" too. Switching it
+  off removes that copy again. Your WOFF2 file itself stays as it is.
+* "Copy CSS" writes `format("woff2")` / `format("woff")` for them.
+
+### Every script, right in the list
+* A font that can't show the sample text no longer shows empty boxes or another font's letters. It shows a
+  sentence in a script it has – Greek, Cyrillic, Armenian, Georgian, Hebrew, Arabic, Devanagari, Bengali, Tamil,
+  Thai, Chinese, Japanese or Korean – and if none fits, about 40 of its own glyphs. Historic and special fonts
+  (hieroglyphs, runes, cuneiform, constructed scripts, symbol fonts…) are shown as they are.
+* A font made for a script shows that script even when it also has Latin letters: "Noto Sans Armenian" shows
+  Armenian, "Noto Sans Runic" runes, "Noto Sans Egyptian Hieroglyphs" hieroglyphs. (Right-to-left fonts keep the
+  behaviour of the RTL switch.)
+* New **script menu** above the fonts, next to alignment and RTL: choose a script (Greek, Cyrillic, Devanagari,
+  Thai, Japanese…) and only the fonts that have it are listed, each previewed in that script. It works for Google
+  Fonts too, using the scripts Google lists for each family.
+* The Styles and Waterfall tabs of the font panel show the same sample, so fonts without Latin letters are readable
+  there too.
+
+### Glyphs tab: more room for the glyphs
+* The search, the print buttons and the big selected glyph fold away with one click ("Search, print and the
+  selected glyph"), so the table of glyphs gets the space. FontCraft remembers your choice.
+
 ## 1.3.6
 
 ### New source: STIX Fonts

@@ -641,6 +641,12 @@ impl FontCraftApp {
             if s.contains("rtlmode") {
                 app.cfg.rtl_mode = true;
             }
+            if let Some(name) = s.split(',').find_map(|p| p.strip_prefix("script=")) {
+                app.cfg.script_filter = library::LANGUAGES.iter().find(|(n, _)| n.starts_with(name)).map(|(n, _)| n.to_string());
+            }
+            if s.contains("foldglyphs") {
+                app.cfg.glyph_tools = false;
+            }
             if s.contains("caches") {
                 app.cache_open();
             }
@@ -1272,6 +1278,7 @@ impl FontCraftApp {
         let words: Vec<&str> = q.split_whitespace().collect();
         let shape_on = self.shape_active();
         let ranges = self.shape_range;
+        let script = self.script_want();
         let mut v: Vec<usize> = self
             .families_in_view(&self.view)
             .into_iter()
@@ -1288,6 +1295,7 @@ impl FontCraftApp {
                         Filter::Italic => f.italic,
                     }
                     && (!shape_on || f.shapes.iter().any(|s| (0..4).all(|k| in_range(s.get(k), ranges[k]))))
+                    && script.map(|k| f.scripts & (1 << k) != 0).unwrap_or(true)
             })
             .collect();
         if self.view != View::Recent {
@@ -1309,8 +1317,26 @@ impl FontCraftApp {
         self.shape_range.iter().any(|r| r.0 > 0.001 || r.1 < 0.999)
     }
 
+    /// The script chosen in the script menu, as its place in `LANGUAGES`.
+    pub(super) fn script_want(&self) -> Option<usize> {
+        self.cfg.script_filter.as_deref().and_then(library::language_index)
+    }
+
     fn compute_gvisible(&mut self, words: &[&str]) {
         let View::Online(prov) = self.view else { return };
+        // online families: the scripts their source lists (Google); without a list, Latin only
+        let script = self.script_want();
+        let has_script = |g: &google::GFamily| match script {
+            None => true,
+            Some(k) => {
+                let names = library::SCRIPT_INFO.get(k).map(|s| s.2).unwrap_or(&[]);
+                if g.subsets.is_empty() {
+                    k < 4
+                } else {
+                    g.subsets.iter().any(|s| names.contains(&s.as_str()))
+                }
+            }
+        };
         let mut v: Vec<usize> = (0..self.gcat.len())
             .filter(|i| {
                 let g = &self.gcat[*i];
@@ -1333,6 +1359,7 @@ impl FontCraftApp {
                     // Google publishes stroke thickness and width (not contrast or x-height)
                     && g.thickness.map(|t| in_range(t, self.shape_range[3])).unwrap_or(true)
                     && g.width.map(|w| in_range(w, self.shape_range[1])).unwrap_or(true)
+                    && has_script(g)
             })
             .collect();
         match self.cfg.sort {

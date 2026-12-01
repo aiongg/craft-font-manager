@@ -74,6 +74,38 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("Korean", "한글가나"),
 ];
 
+/// For each entry of `LANGUAGES` (same order): a sample sentence when it isn't written in Latin
+/// letters (Latin ones use the person's own sample text), and Google Fonts' names for the script.
+pub const SCRIPT_INFO: &[(&str, Option<&str>, &[&str])] = &[
+    ("Latin (Western Europe)", None, &["latin"]),
+    ("Central European", None, &["latin-ext"]),
+    ("Vietnamese", None, &["vietnamese"]),
+    ("Turkish", None, &["latin-ext"]),
+    ("Greek", Some("Ξεσκεπάζω την ψυχοφθόρα βδελυγμία."), &["greek", "greek-ext"]),
+    ("Cyrillic", Some("Съешь же ещё этих мягких французских булок, да выпей чаю."), &["cyrillic", "cyrillic-ext"]),
+    ("Arabic", Some("نص حكيم له سر قاطع وذو شأن عظيم مكتوب على ثوب أخضر ومغلف بجلد أزرق"), &["arabic"]),
+    ("Hebrew", Some("דג סקרן שט בים מאוכזב ולפתע מצא לו חברה"), &["hebrew"]),
+    ("Devanagari (Hindi)", Some("नमस्ते दुनिया, यह एक नमूना पाठ है।"), &["devanagari"]),
+    ("Bengali", Some("আমার সোনার বাংলা, আমি তোমায় ভালোবাসি।"), &["bengali"]),
+    ("Tamil", Some("யாமறிந்த மொழிகளிலே தமிழ்மொழி போல் இனிதாவது எங்கும் காணோம்"), &["tamil"]),
+    ("Thai", Some("เป็นมนุษย์สุดประเสริฐเลิศคุณค่า กว่าบรรดาฝูงสัตว์เดรัจฉาน"), &["thai"]),
+    ("Armenian", Some("Բարև աշխարհ · Աա Բբ Գգ Դդ Եե Զզ Էէ Ըը Թթ Ժժ"), &["armenian"]),
+    ("Georgian", Some("გამარჯობა მსოფლიო · ა ბ გ დ ე ვ ზ თ ი კ ლ მ ნ ო"), &["georgian"]),
+    ("Chinese", Some("我能吞下玻璃而不伤身体。永和九年，岁在癸丑。"), &["chinese-simplified", "chinese-traditional", "chinese-hongkong"]),
+    ("Japanese", Some("いろはにほへと ちりぬるを わかよたれそ つねならむ"), &["japanese"]),
+    ("Korean", Some("키스의 고유조건은 입술끼리 만나야 하고 특별한 기술은 필요치 않다."), &["korean"]),
+];
+
+/// The place of a language in `LANGUAGES` (and `SCRIPT_INFO`), by its name.
+pub fn language_index(name: &str) -> Option<usize> {
+    LANGUAGES.iter().position(|(n, _)| *n == name)
+}
+
+/// The sample sentence of a non-Latin script of `LANGUAGES` (None for the Latin ones).
+pub fn script_sample(k: usize) -> Option<&'static str> {
+    SCRIPT_INFO.get(k).and_then(|s| s.1)
+}
+
 /// Which of `LANGUAGES` the face has all letters for.
 fn scripts_of(face: &Face) -> u32 {
     let mut bits = 0;
@@ -87,7 +119,7 @@ fn scripts_of(face: &Face) -> u32 {
 
 /// Only the languages and writing direction of the faces in a file (for fonts read by an older FontCraft).
 fn add_scripts(path: &Path, faces: &mut [FaceMeta]) {
-    let Ok(data) = std::fs::read(path) else { return };
+    let Ok(data) = read_font(path) else { return };
     for f in faces {
         if let Ok(face) = Face::parse(&data, f.index) {
             f.scripts = scripts_of(&face);
@@ -209,7 +241,39 @@ pub enum Origin {
     Folder(PathBuf),
 }
 
-pub const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc", "otc"];
+pub const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc", "otc", "woff2", "woff"];
+
+/// Is this file a web font (WOFF or WOFF2)? Told by its first bytes, not by its name.
+pub fn is_web_font(p: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 4];
+    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut head)).map(|_| &head == b"wOF2" || &head == b"wOFF").unwrap_or(false)
+}
+
+/// A web font (WOFF / WOFF2) unpacked to the plain font it contains; any other data as it is.
+pub fn unpack_font(data: Vec<u8>) -> Result<Vec<u8>, String> {
+    match data.get(..4) {
+        Some(b"wOF2") => wuff::decompress_woff2(&data).map_err(|e| format!("this WOFF2 file could not be unpacked ({e:?})")),
+        Some(b"wOFF") => wuff::decompress_woff1(&data).map_err(|e| format!("this WOFF file could not be unpacked ({e:?})")),
+        _ => Ok(data),
+    }
+}
+
+/// The bytes of a font file, ready to read: WOFF and WOFF2 files are unpacked on the way, so
+/// everything else in FontCraft (previews, glyphs, printing, the Font finder…) sees a plain font.
+pub fn read_font(p: &Path) -> std::io::Result<Vec<u8>> {
+    let data = std::fs::read(p)?;
+    unpack_font(data).map_err(std::io::Error::other)
+}
+
+/// The file extension that fits plain font data: "otf" (CFF outlines), "ttc" (a collection) or "ttf".
+pub fn plain_ext(data: &[u8]) -> &'static str {
+    match data.get(..4) {
+        Some(b"OTTO") => "otf",
+        Some(b"ttcf") => "ttc",
+        _ => "ttf",
+    }
+}
 
 /// Folders that aren't shown: hidden ones (".git", ".Trash") and the Mac's leftovers in zip files.
 fn is_hidden_dir(e: &walkdir::DirEntry) -> bool {
@@ -250,7 +314,7 @@ fn tag_str(t: ttf_parser::Tag) -> String {
 }
 
 pub fn parse_file(path: &Path) -> Vec<FaceMeta> {
-    let data = match std::fs::read(path) {
+    let data = match read_font(path) {
         Ok(d) => d,
         Err(_) => return vec![],
     };
@@ -348,7 +412,7 @@ pub fn font_key(postscript: &str, full_name: &str, style: &str) -> String {
 /// The keys (see `font_key`) and family names of the faces in a file, read quickly (names only).
 /// Empty when the file is no readable font.
 pub fn quick_names(path: &Path) -> Vec<(String, String)> {
-    let Ok(data) = std::fs::read(path) else { return vec![] };
+    let Ok(data) = read_font(path) else { return vec![] };
     let n = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
     let mut out = vec![];
     for i in 0..n.min(64) {
@@ -528,7 +592,7 @@ pub struct GlyphInfo {
 }
 
 pub fn glyph_list(path: &Path, index: u32) -> Vec<GlyphInfo> {
-    let Ok(data) = std::fs::read(path) else { return vec![] };
+    let Ok(data) = read_font(path) else { return vec![] };
     let Ok(face) = Face::parse(&data, index) else { return vec![] };
     let mut set = BTreeSet::new();
     if let Some(cmap) = face.tables().cmap {
@@ -569,7 +633,7 @@ pub fn render_line(
     color: egui::Color32,
 ) -> Option<egui::ColorImage> {
     use ab_glyph::{point, Font, FontVec, PxScale, ScaleFont, VariableFont};
-    let data = std::fs::read(path).ok()?;
+    let data = read_font(path).ok()?;
     let mut font = FontVec::try_from_vec_and_index(data, index).ok()?;
     for (tag, v) in variations {
         let b = tag.as_bytes();
@@ -809,5 +873,56 @@ mod tests {
         }
         assert_eq!(unicode_block('A'), "Basic Latin");
         assert_eq!(unicode_block('€'), "Currency Symbols");
+    }
+    /// WOFF2 and WOFF files are read like any font (names, glyphs, the plain font inside) and are
+    /// switched on as an unpacked .otf/.ttf copy. Needs the internet (downloads two free web fonts).
+    #[test]
+    #[ignore]
+    fn web_fonts() {
+        let dir = std::env::temp_dir().join(format!("fontcraft-woff-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let get = |url: &str, name: &str, agent: &str| -> PathBuf {
+            let p = dir.join(name);
+            let ok = crate::google::curl().args(["-sSL", "--fail", "--max-time", "60", "-A", agent, "-o"]).arg(&p).arg(url).status().map(|s| s.success()).unwrap_or(false);
+            assert!(ok, "download {url}");
+            p
+        };
+        let woff2 = get("https://raw.githubusercontent.com/stipub/stixfonts/v2.13b171/archive/STIXv2.0.2/WOFF2/STIX2Text-Regular.woff2", "STIX2Text-Regular.woff2", "FontCraft");
+        // Google hands old browsers WOFF (version 1)
+        let css = dir.join("lora.css");
+        let ok = crate::google::curl()
+            .args(["-sSL", "--fail", "-A", "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko", "-o"])
+            .arg(&css)
+            .arg("https://fonts.googleapis.com/css?family=Lora")
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok);
+        let css = std::fs::read_to_string(&css).unwrap();
+        let url = css.split("url(").nth(1).and_then(|r| r.split(')').next()).unwrap().to_string();
+        assert!(url.ends_with(".woff"), "{url}");
+        let woff = get(&url, "Lora-Regular.woff", "FontCraft");
+        for (p, fam) in [(&woff2, "STIX Two Text"), (&woff, "Lora")] {
+            assert!(is_font_file(p) && is_web_font(p));
+            let data = read_font(p).unwrap();
+            assert!(ttf_parser::Face::parse(&data, 0).is_ok());
+            let faces = parse_file(p);
+            assert!(!faces.is_empty(), "{}", p.display());
+            assert_eq!(faces[0].family, fam);
+            assert!(glyph_list(p, 0).len() > 100);
+            println!("{}: {} / {} / {} glyphs / plain {}", p.display(), faces[0].family, faces[0].style, glyph_list(p, 0).len(), plain_ext(&data));
+        }
+        // switched on: an unpacked copy goes into the user's fonts, and away again when switched off
+        for p in [&woff2, &woff] {
+            let errs = crate::activation::activate(&[p.clone()]);
+            assert!(errs.is_empty(), "{errs:?}");
+            let map = crate::activation::placed_files();
+            let placed: Vec<&String> = map.iter().filter(|f| f.contains(&p.file_stem().unwrap().to_string_lossy().to_lowercase())).collect();
+            assert_eq!(placed.len(), 1, "{map:?}");
+            assert!(placed[0].ends_with(".otf") || placed[0].ends_with(".ttf"), "{}", placed[0]);
+            let errs = crate::activation::deactivate(&[p.clone()]);
+            assert!(errs.is_empty(), "{errs:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

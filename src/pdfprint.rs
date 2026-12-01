@@ -174,7 +174,7 @@ fn draw_line(font: &ab_glyph::FontArc, px: f32, text: &str, fg: [u8; 3], bg: [u8
 }
 
 fn load(path: &Path, index: u32) -> Option<ab_glyph::FontArc> {
-    let data = std::fs::read(path).ok()?;
+    let data = crate::library::read_font(path).ok()?;
     ab_glyph::FontVec::try_from_vec_and_index(data, index).ok().map(ab_glyph::FontArc::new)
 }
 
@@ -247,7 +247,7 @@ fn layout(spec: &Spec) -> Vec<Vec<Placed>> {
         match load(&item.path, item.index) {
             // right-to-left and joined scripts are shaped; their lines start on the right
             Some(_) if crate::shape::needs_shaping(&text) => {
-                let data = std::fs::read(&item.path).unwrap_or_default();
+                let data = crate::library::read_font(&item.path).unwrap_or_default();
                 let align = if crate::shape::base_rtl(&text) { flip(spec.align) } else { ltr_align };
                 for line in crate::shape::wrap_lines(&data, item.index, &text, px, content_w * PX_PER_PT) {
                     if let Some(pic) = crate::shape::render(&data, item.index, &line, px, None, crate::shape::HAlign::Left, 1) {
@@ -456,7 +456,7 @@ fn sheet_layout(sheet: &Sheet) -> (Vec<Placed>, Vec<String>) {
     }
     y += 14.0;
 
-    let data = std::fs::read(&sheet.path).unwrap_or_default();
+    let data = crate::library::read_font(&sheet.path).unwrap_or_default();
     let Some(font) = load(&sheet.path, sheet.index) else {
         if let Some(img) = lab(&format!("{} — this font could not be read", sheet.name), 12.0, ink) {
             page.push(Placed { img, x: MARGIN, y });
@@ -849,7 +849,7 @@ fn glyph_layout(sheet: &GlyphSheet) -> Result<(Vec<Vec<Placed>>, usize), String>
         pages[0].push(Placed { img, x, y });
     }
     y += 14.0;
-    let data = std::fs::read(&sheet.path).unwrap_or_default();
+    let data = crate::library::read_font(&sheet.path).unwrap_or_default();
     let latin = {
         use ab_glyph::Font;
         font.glyph_id('a').0 != 0 || font.glyph_id('A').0 != 0

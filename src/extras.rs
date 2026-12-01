@@ -19,6 +19,8 @@ fn css_format(p: &Path) -> &'static str {
     match p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref() {
         Some("otf") | Some("otc") => "opentype",
         Some("ttc") => "collection",
+        Some("woff2") => "woff2",
+        Some("woff") => "woff",
         _ => "truetype",
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "fontcraft"
-version = "1.3.6"
+version = "1.3.7"
 edition = "2021"
 license = "MIT"
 description = "FontCraft - a free font manager: organise, preview and activate fonts without installing them."
@@ -27,6 +27,7 @@ walkdir = "2"
 flate2 = "1"
 # unpacking the family downloads of Fontshare and Font Squirrel
 zip = { version = "2", default-features = false, features = ["deflate"] }
+wuff = "0.2"
 
 [build-dependencies]
 # turning assets/icon.png into the Windows program icon (FontCraft.exe in Explorer and the taskbar)

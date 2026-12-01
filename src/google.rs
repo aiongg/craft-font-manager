@@ -122,6 +122,9 @@ pub struct GFamily {
     pub rtl: String,
     /// Fontshare: the file of each style (same order as `styles`)
     pub style_files: Vec<String>,
+    /// The scripts the family covers, in Google's words ("latin", "greek", "cyrillic", "japanese"…);
+    /// empty when the source doesn't say
+    pub subsets: Vec<String>,
 }
 
 impl GFamily {
@@ -286,6 +289,11 @@ pub fn parse_catalog(text: &str) -> Vec<GFamily> {
                     .unwrap_or("")
                     .to_string(),
                 style_files: vec![],
+                subsets: f
+                    .get("subsets")
+                    .and_then(|s| s.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|x| *x != "menu").map(String::from).collect())
+                    .unwrap_or_default(),
                 thickness: rating("thickness"),
                 width: rating("width"),
                 lower: name.to_lowercase(),

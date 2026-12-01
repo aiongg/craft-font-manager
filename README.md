@@ -52,6 +52,15 @@ Right-click a font › *Delete…* (or select several and press Delete). FontCra
   needs itself are marked and left out by default, and FontCraft explains the risks on Windows, macOS and Linux.
   Your system asks for administrator permission where needed.
 
+### Every script
+Each font is previewed in a script it can really show: a font without Latin letters shows a sentence in Greek,
+Cyrillic, Armenian, Georgian, Devanagari, Thai, Chinese, Japanese, Korean… or, for historic and special scripts
+(hieroglyphs, runes, cuneiform, constructed scripts), about 40 of its own glyphs. A font made for a script
+("Noto Sans Armenian", "Noto Sans Runic") shows that script. The **script menu** above the list shows only the fonts
+that have a chosen script, each previewed in it – also in Google Fonts.
+
+![Fonts for Armenian, Devanagari and Egyptian hieroglyphs, each in its own script](docs/screenshots/scripts.png)
+
 ### Right-to-left scripts
 Arabic, Hebrew, Persian, Urdu and other right-to-left scripts are written from right to left with properly joined
 letters – also your own text from the preview field, and in printed PDFs. Fonts with Latin letters show your sample
@@ -155,6 +164,8 @@ never fonts or documents.
   or watch project folders. The fonts the document uses are switched on, and missing ones can come from Google Fonts.
 * **Sync:** keep collections, tags and favorites (and the fonts in your collections) in step across computers
   through Dropbox, Google Drive, OneDrive or iCloud Drive.
+* **Web fonts:** .woff2 and .woff files are previewed and switched on like any other font (FontCraft installs the
+  unpacked .otf/.ttf for you).
 * **Search:** type several words to match names, styles, designers, foundries and tags. The × clears the search.
   Matching collections, tags and folders show up above the fonts.
 * **Print sheet:** the Print tab of a font makes a one-page specimen – a waterfall at exact sizes, the characters,

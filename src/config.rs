@@ -256,6 +256,11 @@ pub struct Config {
     pub search_groups: bool,
     /// right-to-left mode: fonts with a right-to-left script show it first, everything from the right
     pub rtl_mode: bool,
+    /// the script menu above the fonts: only fonts with this script (a name from `LANGUAGES`),
+    /// previewed in it; None = all fonts
+    pub script_filter: Option<String>,
+    /// the Glyphs tab shows its search, printing and the big glyph (false: folded away)
+    pub glyph_tools: bool,
     /// what a font's print sheet shows
     pub print_sheet: PrintSheet,
     // importing
@@ -313,6 +318,8 @@ impl Default for Config {
             hidden_providers: BTreeSet::new(),
             search_groups: true,
             rtl_mode: false,
+            script_filter: None,
+            glyph_tools: true,
             print_sheet: PrintSheet::default(),
             import_activate: false,
             import_report: true,

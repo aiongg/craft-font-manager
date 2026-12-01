@@ -1160,7 +1160,7 @@ fn score_all(
                     let c = &cands[i];
                     let data = match &last {
                         Some((p, d)) if *p == c.path => Some(d.clone()),
-                        _ => std::fs::read(&c.path).ok().map(Arc::new),
+                        _ => crate::library::read_font(&c.path).ok().map(Arc::new),
                     };
                     if let Some(d) = data {
                         last = Some((c.path.clone(), d.clone()));
@@ -1185,7 +1185,7 @@ fn score_all(
 }
 
 fn load_fonts(cands: &[&Cand]) -> Vec<(Vec<u8>, u32)> {
-    cands.iter().filter_map(|c| std::fs::read(&c.path).ok().map(|d| (d, c.index))).collect()
+    cands.iter().filter_map(|c| crate::library::read_font(&c.path).ok().map(|d| (d, c.index))).collect()
 }
 
 fn read_with(s: &Sample, skip: &[bool], data: &[(Vec<u8>, u32)]) -> Vec<char> {

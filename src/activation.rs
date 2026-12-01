@@ -183,7 +183,13 @@ fn place_in_font_folder(p: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let _g = placed::guard();
     let mut map = placed::load();
-    let size = std::fs::metadata(p).map(|m| m.len()).map_err(|e| e.to_string())?;
+    // a web font (WOFF / WOFF2) can't be installed as it is: it goes in unpacked, as a plain
+    // .ttf/.otf file with the same name – so every app (and a package in Illustrator) gets a real font
+    let unpacked: Option<Vec<u8>> = if crate::library::is_web_font(p) { Some(crate::library::read_font(p).map_err(|e| e.to_string())?) } else { None };
+    let size = match &unpacked {
+        Some(d) => d.len() as u64,
+        None => std::fs::metadata(p).map(|m| m.len()).map_err(|e| e.to_string())?,
+    };
     let target = match placed::for_original(&map, p) {
         Some(t) => {
             match std::fs::metadata(&t) {
@@ -200,9 +206,12 @@ fn place_in_font_folder(p: &Path) -> Result<PathBuf, String> {
         }
         None => {
             let ours: std::collections::HashSet<String> = map.keys().map(|k| k.to_lowercase()).collect();
-            let name = p.file_name().ok_or("no file name")?.to_string_lossy().to_string();
             let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            let ext = p.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+            let ext = match &unpacked {
+                Some(d) => format!(".{}", crate::library::plain_ext(d)),
+                None => p.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default(),
+            };
+            let name = if unpacked.is_some() { format!("{stem}{ext}") } else { p.file_name().ok_or("no file name")?.to_string_lossy().to_string() };
             let mut t = dir.join(&name);
             let mut k = 2;
             while present(&t) || ours.contains(&t.to_string_lossy().to_lowercase()) {
@@ -217,7 +226,10 @@ fn place_in_font_folder(p: &Path) -> Result<PathBuf, String> {
             t
         }
     };
-    link_or_copy(p, &target)?;
+    match &unpacked {
+        Some(d) => std::fs::write(&target, d).map_err(|e| e.to_string())?,
+        None => link_or_copy(p, &target)?,
+    }
     map.insert(target.to_string_lossy().to_string(), p.to_string_lossy().to_string());
     placed::save(&map);
     Ok(target)
@@ -406,7 +418,7 @@ mod userfonts {
     fn entry_name(p: &Path) -> String {
         let mut names = vec![];
         let mut cff = false;
-        if let Ok(data) = std::fs::read(p) {
+        if let Ok(data) = crate::library::read_font(p) {
             let n = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
             for i in 0..n.min(32) {
                 if let Ok(face) = ttf_parser::Face::parse(&data, i) {

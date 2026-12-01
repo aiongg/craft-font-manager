@@ -274,6 +274,35 @@ impl FontCraftApp {
                 self.cfg.rtl_mode = !on;
                 self.dirty = true;
             }
+            // the script menu: only fonts with this script, previewed in it
+            ui.add_space(4.0);
+            let chosen = self.cfg.script_filter.clone();
+            let label = chosen.clone().unwrap_or_else(|| "All scripts".into());
+            let short = label.split(" (").next().unwrap_or(&label).to_string();
+            let txt = RichText::new(short).size(12.5).color(if chosen.is_some() { p.accent } else { p.weak });
+            let mut pick: Option<Option<String>> = None;
+            egui::ComboBox::from_id_salt("scriptfilter")
+                .selected_text(txt)
+                .width(150.0)
+                .height(520.0)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(chosen.is_none(), "All scripts").clicked() {
+                        pick = Some(None);
+                    }
+                    ui.separator();
+                    for (name, _) in library::LANGUAGES {
+                        let on = chosen.as_deref() == Some(*name);
+                        if ui.selectable_label(on, *name).clicked() {
+                            pick = Some(Some(name.to_string()));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Show only fonts that have this script – each previewed in it");
+            if let Some(v) = pick {
+                self.cfg.script_filter = v;
+                self.dirty = true;
+            }
             ui.add_space(14.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
@@ -466,6 +495,8 @@ impl FontCraftApp {
         let row_h = (22.0 + size * 1.25 + 6.0).round();
         let text = if self.cfg.preview_text.is_empty() { "The quick brown fox".to_string() } else { self.cfg.preview_text.clone() };
         let (bg, fg) = self.preview_colors();
+        // the script chosen in the script menu (the previews show it)
+        let want = self.script_want();
         let n = self.visible.len();
         let align = self.cfg.align;
         let area = self.follow_area("list", row_h, 1);
@@ -537,12 +568,14 @@ impl FontCraftApp {
                 // Latin letters) a sample in the font's right-to-left script, shaped and set from the right
                 let (ftext, falign) = super::rtl::preview_text(
                     &mut self.shaped,
+                    &fam.name,
                     &fam.rtl,
                     fam.scripts,
                     Some((&face.meta.path, face.meta.index)),
                     &text,
                     align,
                     self.cfg.rtl_mode,
+                    want,
                 );
                 let shaped = crate::shape::needs_shaping(&ftext);
                 match self.loader.family(face.id, &face.meta.path, face.meta.index) {
@@ -615,6 +648,8 @@ impl FontCraftApp {
         let rows = self.visible.len().div_ceil(cols);
         let text = if self.cfg.preview_text.is_empty() { "Aa".to_string() } else { self.cfg.preview_text.clone() };
         let (bg, fg) = self.preview_colors();
+        // the script chosen in the script menu (the previews show it)
+        let want = self.script_want();
         self.tile_cols = cols;
         let area = self.follow_area("grid", card_h + gap, cols);
         let out = area.show_rows(ui, card_h + gap, rows, |ui, range| {
@@ -672,12 +707,14 @@ impl FontCraftApp {
                     let pp_ = ui.painter_at(prev);
                     let (ftext, falign) = super::rtl::preview_text(
                         &mut self.shaped,
+                        &fam.name,
                         &fam.rtl,
                         fam.scripts,
                         Some((&face.meta.path, face.meta.index)),
                         &text,
                         self.cfg.align,
                         self.cfg.rtl_mode,
+                        want,
                     );
                     let shaped = crate::shape::needs_shaping(&ftext);
                     match self.loader.family(face.id, &face.meta.path, face.meta.index) {

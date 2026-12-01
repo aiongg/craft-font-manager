@@ -273,6 +273,7 @@ impl FontCraftApp {
         let system = self.families[fi].system;
         egui::ScrollArea::vertical().id_salt("styles").auto_shrink([false, false]).show(ui, |ui| {
             for f in faces {
+                let text = self.panel_text(fi, f, &text);
                 let face = &self.faces[f];
                 let active = self.act[f];
                 let style = face.meta.style.clone();
@@ -299,6 +300,21 @@ impl FontCraftApp {
                 ui.add_space(10.0);
             }
         });
+    }
+
+    /// The sample text for one style in the panel: the person's text, or – for a font that can't show
+    /// it – a sample in one of its scripts or its own first glyphs (as in the list). Text that needs
+    /// shaping stays as it is, because the panel draws plain text.
+    fn panel_text(&mut self, fi: usize, face: usize, base: &str) -> String {
+        let want = self.script_want();
+        let fam = &self.families[fi];
+        let m = &self.faces[face].meta;
+        let (t, _) = super::rtl::preview_text(&mut self.shaped, &fam.name, &fam.rtl, fam.scripts, Some((&m.path, m.index)), base, self.cfg.align, false, want);
+        if crate::shape::needs_shaping(&t) {
+            base.to_string()
+        } else {
+            t
+        }
     }
 
     /// "Print all glyphs at 12 pt": every glyph of the style, one size, as many pages as it takes.
@@ -338,16 +354,27 @@ impl FontCraftApp {
             ui.spinner();
             return;
         };
-        ui.add(
-            egui::TextEdit::singleline(&mut self.glyph_query)
-                .hint_text("Search glyphs: a character, a name (e.g. ampersand) or U+0041")
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(4.0);
-        self.glyph_print_row(ui, f);
+        // search, printing and the big glyph fold away (like "About this font"), so the table of
+        // glyphs gets the room; the choice is remembered
+        let open = self.cfg.glyph_tools;
+        let head = RichText::new(format!("{}  Search, print and the selected glyph", if open { "▼" } else { "▶" })).size(12.0).color(p.weak);
+        if ui.add(egui::Button::new(head).frame(false)).on_hover_text(if open { "Fold away" } else { "Show" }).clicked() {
+            self.cfg.glyph_tools = !open;
+            self.dirty = true;
+        }
+        if open {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.glyph_query)
+                    .hint_text("Search glyphs: a character, a name (e.g. ampersand) or U+0041")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(4.0);
+            self.glyph_print_row(ui, f);
+        }
         ui.add_space(6.0);
         let all = &self.glyphs.as_ref().unwrap().1;
-        let q = self.glyph_query.trim().to_lowercase();
+        // a search only counts while it can be seen
+        let q = if open { self.glyph_query.trim().to_lowercase() } else { String::new() };
         let idx: Vec<usize> = (0..all.len())
             .filter(|i| {
                 if q.is_empty() {
@@ -370,6 +397,7 @@ impl FontCraftApp {
             .filter(|s| idx.contains(s))
             .unwrap_or_else(|| idx.iter().copied().find(|i| all[*i].ch == 'A').unwrap_or(idx[0]));
         let g = &all[sel];
+        if open {
         egui::Frame::new().fill(p.card).corner_radius(CornerRadius::same(8)).stroke(Stroke::new(1.0_f32, p.line)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -390,6 +418,7 @@ impl FontCraftApp {
             });
         });
         ui.add_space(6.0);
+        }
         // Unicode blocks present in this font
         let mut blocks: Vec<(&'static str, usize)> = vec![];
         for i in &idx {
@@ -526,7 +555,8 @@ impl FontCraftApp {
             ui.spinner();
             return;
         };
-        let text = self.cfg.preview_text.clone();
+        let base = self.cfg.preview_text.clone();
+        let text = self.panel_text(fi, f, &base);
         egui::ScrollArea::both().id_salt("water").auto_shrink([false, false]).show(ui, |ui| {
             for s in [9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 21.0, 24.0, 28.0, 32.0, 36.0, 42.0, 48.0, 60.0, 72.0, 96.0] {
                 ui.horizontal(|ui| {

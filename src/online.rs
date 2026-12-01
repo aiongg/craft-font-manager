@@ -114,6 +114,8 @@ pub fn stix_catalog() -> Vec<GFamily> {
     for g in [&mut text, &mut math] {
         g.designers = designers.clone();
         g.license = "SIL Open Font License".into();
+        // STIX Two covers Latin, Greek and Cyrillic
+        g.subsets = ["latin", "latin-ext", "vietnamese", "greek", "cyrillic"].iter().map(|s| s.to_string()).collect();
         g.added = "2021-05-26".into();
     }
     vec![math, text]
@@ -230,6 +232,7 @@ fn base_family(p: Provider, name: String, slug: String, kind: String) -> GFamily
         license: String::new(),
         rtl: String::new(),
         style_files: vec![],
+        subsets: vec![],
     }
 }
 
@@ -641,6 +644,7 @@ mod tests {
             license: String::new(),
             rtl: String::new(),
             style_files: vec![],
+            subsets: vec![],
         };
         let since = SystemTime::now();
         let mut tried = std::collections::HashMap::new();

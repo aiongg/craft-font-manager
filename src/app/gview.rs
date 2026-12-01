@@ -233,8 +233,10 @@ impl FontCraftApp {
                 // when the font can't show the sample text
                 let file = self.gpreview_file(gi);
                 let rtl = self.gcat[gi].rtl.clone();
+                let gname = self.gcat[gi].name.clone();
+                let want = self.script_want();
                 let (ftext, falign) =
-                    super::rtl::preview_text(&mut self.shaped, &rtl, 0, file.as_ref().map(|(p, i)| (p.as_path(), *i)), &text, align, self.cfg.rtl_mode);
+                    super::rtl::preview_text(&mut self.shaped, &gname, &rtl, 0, file.as_ref().map(|(p, i)| (p.as_path(), *i)), &text, align, self.cfg.rtl_mode, want);
                 let shaped = crate::shape::needs_shaping(&ftext);
                 match self.gpreview_font(gi) {
                     (Some(_), _) if shaped => {

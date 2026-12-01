@@ -31,7 +31,7 @@ impl FontLoader {
         let (res_tx, res_rx) = channel();
         std::thread::spawn(move || {
             while let Ok((id, path, index)) = req_rx.recv() {
-                let bytes = std::fs::read(&path).ok().filter(|b| {
+                let bytes = crate::library::read_font(&path).ok().filter(|b| {
                     ab_glyph::FontRef::try_from_slice_and_index(b, index).is_ok()
                 });
                 if res_tx.send((id, bytes, index)).is_err() {
