@@ -12,6 +12,7 @@ mod library;
 mod netfs;
 mod online;
 mod pdfprint;
+mod rastercheck;
 mod remove;
 mod shape;
 mod sync;

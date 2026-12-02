@@ -1,5 +1,13 @@
 # What's new in FontCraft
 
+## 1.3.9
+
+### Fixed
+* Some letters showed up as a grey box with the letter showing through (for example "k" and "b" of BN Bungie at
+  85 px), while one size smaller looked fine. It wasn't the font: the code that draws letters on screen lost a
+  tiny sliver when a letter's top-left corner fell a hair outside its box, and that greyed out the whole box.
+  FontCraft now ships a corrected version of that code, so every font, at every size, is drawn cleanly.
+
 ## 1.3.8
 
 ### Fixed

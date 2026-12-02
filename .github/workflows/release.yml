@@ -79,6 +79,14 @@ jobs:
           sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 
+      - name: Make sure the corrected glyph drawing code was uploaded
+        shell: bash
+        run: |
+          if [ ! -f vendor/ab_glyph_rasterizer/src/raster.rs ]; then
+            echo "::error::The folder 'vendor' is missing on GitHub. In GitHub Desktop, tick the files under vendor/ab_glyph_rasterizer, commit and push them, then run Release again."
+            exit 1
+          fi
+
       - name: Make sure no font is bundled
         shell: bash
         run: |
