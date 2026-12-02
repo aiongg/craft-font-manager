@@ -272,6 +272,14 @@ impl FontCraftApp {
         if ui.checkbox(&mut self.cfg.show_system, "Show the fonts installed on this computer").changed() {
             self.dirty = true;
         }
+        if ui.checkbox(&mut self.cfg.hide_dot_fonts, "Don't show hidden fonts (name or file starts with a dot)").changed() {
+            self.dirty = true;
+        }
+        note(
+            ui,
+            p,
+            "On a Mac these are the fonts macOS keeps for its own interface (\".SF NS\", \".Al Nile PUA\"…). They aren't meant for documents and often can't be shown properly.",
+        );
     }
 
     fn settings_library(&mut self, ui: &mut Ui, p: &Pal, acts: &mut Vec<Action>) {

@@ -249,7 +249,7 @@ impl FontCraftApp {
             .faces
             .iter()
             .enumerate()
-            .filter(|(_, f)| seen.insert((f.path_key.clone(), f.meta.index)))
+            .filter(|(i, f)| !self.is_hidden_font(&self.families[self.face_fam[*i]]) && seen.insert((f.path_key.clone(), f.meta.index)))
             .map(|(i, f)| Cand {
                 path: f.meta.path.clone(),
                 index: f.meta.index,

@@ -107,6 +107,13 @@ fn main() -> eframe::Result<()> {
     if shot.is_some() {
         // a picture for a check: don't take the focus or cover what the person is doing
         viewport = viewport.with_active(false);
+        // another window size for the picture: FONTCRAFT_SHOT_SIZE=960x700
+        if let Some((w, h)) = std::env::var("FONTCRAFT_SHOT_SIZE").ok().and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+        }) {
+            viewport = viewport.with_inner_size([w, h]);
+        }
         #[cfg(windows)]
         {
             viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);

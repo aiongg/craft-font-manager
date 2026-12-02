@@ -157,7 +157,7 @@ impl FontCraftApp {
     fn google_item(&mut self, ui: &mut Ui, rect: Rect, gi: usize, tile: bool, acts: &mut Vec<Action>, click: &mut Option<usize>) {
         let p = self.p();
         let size = self.cfg.preview_size;
-        let text = if self.cfg.preview_text.is_empty() { "The quick brown fox".to_string() } else { self.cfg.preview_text.clone() };
+        let text = self.sample_text();
         let (bg, fg) = if self.cfg.invert_preview { (Some(p.text), p.content) } else { (None, p.text) };
         let align = self.cfg.align;
         {
@@ -358,9 +358,10 @@ impl FontCraftApp {
         let g = self.gcat[gi].clone();
         let busy = self.gjobs.contains(&g.key());
         use super::sidebar::{DETAILS_MAX, DETAILS_MIN};
+        let dmax = self.details_max(ctx).min(DETAILS_MAX);
         let panel = egui::SidePanel::right("details")
-            .default_width(self.cfg.details_w.clamp(DETAILS_MIN, DETAILS_MAX))
-            .width_range(DETAILS_MIN..=DETAILS_MAX)
+            .default_width(self.cfg.details_w.clamp(DETAILS_MIN, dmax))
+            .width_range(DETAILS_MIN..=dmax)
             .resizable(true)
             .frame(egui::Frame::new().fill(p.detail).inner_margin(egui::Margin::symmetric(18, 14)).stroke(Stroke::new(1.0_f32, p.line)))
             .show(ctx, |ui| {

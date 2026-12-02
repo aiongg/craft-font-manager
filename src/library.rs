@@ -588,7 +588,25 @@ pub fn spawn_scan(folders: Vec<PathBuf>, cache: ScanCache, ctx: egui::Context) -
 
 pub struct GlyphInfo {
     pub ch: char,
+    /// the glyph's name inside the font ("ecircumflex", "uni00EA"…), if the font has names
     pub name: Option<String>,
+}
+
+/// The character's name in the Unicode standard, written like a sentence:
+/// "LATIN SMALL LETTER E WITH CIRCUMFLEX" → "Latin small letter e with circumflex".
+/// Abbreviations (CJK, APL…) and codes ("ideograph-4E2D") keep their capitals.
+pub fn unicode_name(c: char) -> Option<String> {
+    const KEEP: &[&str] = &["CJK", "APL", "IPA", "ASCII", "OCR", "UCAS", "TV", "ATM", "DVD", "SOS", "OK", "UP", "NG", "ID", "VS", "CL"];
+    let raw = unicode_names2::name(c)?.to_string();
+    // each part of a word on its own: "IDEOGRAPH-4E2D" → "ideograph-4E2D"
+    let part = |w: &str| if KEEP.contains(&w) || w.chars().any(|ch| ch.is_ascii_digit()) { w.to_string() } else { w.to_lowercase() };
+    let words: Vec<String> = raw.split(' ').map(|w| w.split('-').map(part).collect::<Vec<_>>().join("-")).collect();
+    let mut s = words.join(" ");
+    // a capital at the start, unless it starts with an abbreviation or a code
+    if let Some(first) = s.chars().next().filter(|f| f.is_lowercase()) {
+        s = first.to_uppercase().collect::<String>() + &s[first.len_utf8()..];
+    }
+    Some(s)
 }
 
 pub fn glyph_list(path: &Path, index: u32) -> Vec<GlyphInfo> {
@@ -834,6 +852,17 @@ pub fn unicode_block(c: char) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unicode names read like a sentence, with their spaces; abbreviations and codes keep capitals.
+    #[test]
+    fn unicode_names() {
+        assert_eq!(unicode_name('ê').as_deref(), Some("Latin small letter e with circumflex"));
+        assert_eq!(unicode_name('&').as_deref(), Some("Ampersand"));
+        assert_eq!(unicode_name('Ω').as_deref(), Some("Greek capital letter omega"));
+        assert_eq!(unicode_name('中').as_deref(), Some("CJK unified ideograph-4E2D"));
+        assert_eq!(unicode_name('ж').as_deref(), Some("Cyrillic small letter zhe"));
+        assert!(unicode_name('\u{E000}').is_none());
+    }
 
     /// A font folder's sub-folders are all listed, also empty ones; hidden folders are not, and
     /// files that aren't fonts are ignored.

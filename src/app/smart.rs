@@ -204,7 +204,7 @@ impl FontCraftApp {
         let mut done: Option<bool> = None;
         // how many families match right now
         let matching = (0..self.families.len())
-            .filter(|i| (!self.families[*i].system || self.cfg.show_system) && self.smart_matches(&sf, *i))
+            .filter(|i| (!self.families[*i].system || self.cfg.show_system) && !self.is_hidden_font(&self.families[*i]) && self.smart_matches(&sf, *i))
             .count();
         egui::Window::new(RichText::new(if is_new { "New smart filter" } else { "Edit smart filter" }).strong())
             .open(&mut open)

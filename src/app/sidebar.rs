@@ -14,7 +14,17 @@ fn ctx_dragging(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.pointer.any_down())
 }
 
+/// The font list keeps at least this much width next to the font panel (enough for its bar).
+const LIST_MIN: f32 = 440.0;
+
 impl FontCraftApp {
+    /// How wide the font panel may be right now: in a narrow window it gives way, so the font list
+    /// and its bar (view, alignment, RTL, script menu, size) keep their room.
+    pub(super) fn details_max(&self, ctx: &egui::Context) -> f32 {
+        let left = 64.0 + if self.sidebar_open { self.cfg.sidebar_w.clamp(SIDEBAR_MIN, SIDEBAR_MAX) } else { 0.0 };
+        (ctx.screen_rect().width() - left - LIST_MIN).clamp(DETAILS_MIN, DETAILS_MAX)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn side_item(
         ui: &mut Ui,

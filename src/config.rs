@@ -223,6 +223,8 @@ pub struct Config {
     pub deactivate_on_exit: bool,
     pub launch_at_login: bool,
     pub show_system: bool,
+    /// leave out hidden fonts: name or file starting with a dot (macOS keeps its interface fonts so)
+    pub hide_dot_fonts: bool,
     pub tester_text: String,
     pub check_updates: bool,
     /// cloud-drive folder for syncing collections, tags and favourites between computers
@@ -297,6 +299,7 @@ impl Default for Config {
             deactivate_on_exit: false,
             launch_at_login: false,
             show_system: true,
+            hide_dot_fonts: true,
             check_updates: true,
             sync_dir: None,
             machine_id: String::new(),

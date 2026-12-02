@@ -1,5 +1,36 @@
 # What's new in FontCraft
 
+## 1.3.8
+
+### Fixed
+* In a narrow window the size slider no longer runs into the script menu. When room gets short, the slider makes
+  way – the size ("24px") stays, and you can drag it left or right to change it – and the script menu gets narrower,
+  shortening its text if it has to.
+* The font panel on the right gives way in a narrow window, so the font list and its bar keep enough room.
+* With the sample text field at the bottom empty, the Styles and Waterfall tabs of the font panel showed nothing.
+  Every preview now uses the standard sentence then, as the list already did.
+
+### Hidden fonts stay hidden
+* Fonts whose name or file starts with a dot are no longer shown – on a Mac these are the fonts macOS keeps for its
+  own interface (".SF NS", ".Al Nile PUA"…), which aren't meant for documents and often can't be shown properly.
+  They are left out of every list, the counts, smart filters and the Font finder.
+* Settings › Font list › System fonts: "Don't show hidden fonts (name or file starts with a dot)" – on by default;
+  switch it off to see them.
+
+### Script menu: your text, as the font has it
+* With a script chosen in the script menu, every font shows that script's text exactly as it is – your own sample
+  text when it is written in that script, else the built-in sample. If a font lacks a few letters (an accented
+  "ί" in Greek, say), they just stay missing; the font no longer switches to a sample in another script.
+* Without the menu, too, a font only gets another sample when it can't show most of your text – a few missing
+  accented letters are no reason any more.
+
+### Glyphs: real character names
+* The selected glyph now shows its name from the Unicode standard, written normally – "Latin small letter e with
+  circumflex" instead of "ecircumflex". The name the font itself gives the glyph (which never has spaces) is shown
+  below it, when it differs. Hovering a glyph in the table shows the Unicode name too.
+* The count says which character this is: "167 of 2833 characters".
+* Searching finds Unicode names as well: "e with circumflex", "greek omega", "arrow"…
+
 ## 1.3.7
 
 ### WOFF2 and WOFF fonts

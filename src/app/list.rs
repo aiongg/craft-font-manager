@@ -274,16 +274,29 @@ impl FontCraftApp {
                 self.cfg.rtl_mode = !on;
                 self.dirty = true;
             }
-            // the script menu: only fonts with this script, previewed in it
+            // the script menu: only fonts with this script, previewed in it. In a narrow window it gets
+            // narrower (its text shortened) before anything overlaps; the size slider goes first.
             ui.add_space(4.0);
+            // room for what follows on the right: the size ("55px") and reset button, and ideally the slider
+            const SIZE_PART: f32 = 90.0;
+            const SLIDER_MIN: f32 = 70.0;
+            let room = ui.available_width() - 18.0;
+            // with the slider when the menu still gets a sensible width, else the menu takes its room
+            let with_slider = room - SIZE_PART - SLIDER_MIN >= 100.0;
+            let combo_w = if with_slider { (room - SIZE_PART - SLIDER_MIN).min(150.0) } else { (room - SIZE_PART).clamp(64.0, 150.0) };
             let chosen = self.cfg.script_filter.clone();
             let label = chosen.clone().unwrap_or_else(|| "All scripts".into());
-            let short = label.split(" (").next().unwrap_or(&label).to_string();
+            let mut short = label.split(" (").next().unwrap_or(&label).to_string();
+            // about 7 points per character at this size, minus the arrow
+            let fits = (((combo_w - 30.0) / 7.0).floor() as usize).max(3);
+            if short.chars().count() > fits {
+                short = short.chars().take(fits - 1).collect::<String>() + "…";
+            }
             let txt = RichText::new(short).size(12.5).color(if chosen.is_some() { p.accent } else { p.weak });
             let mut pick: Option<Option<String>> = None;
             egui::ComboBox::from_id_salt("scriptfilter")
                 .selected_text(txt)
-                .width(150.0)
+                .width(combo_w)
                 .height(520.0)
                 .show_ui(ui, |ui| {
                     if ui.selectable_label(chosen.is_none(), "All scripts").clicked() {
@@ -298,7 +311,7 @@ impl FontCraftApp {
                     }
                 })
                 .response
-                .on_hover_text("Show only fonts that have this script – each previewed in it");
+                .on_hover_text(format!("Show only fonts that have this script – each previewed in it ({label})"));
             if let Some(v) = pick {
                 self.cfg.script_filter = v;
                 self.dirty = true;
@@ -313,11 +326,26 @@ impl FontCraftApp {
                     self.dirty = true;
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("{:.0}px", self.cfg.preview_size)).size(12.5).color(p.text));
+                // the size; drag it left or right to change it (handy when there is no room for the slider)
+                let size_resp = ui
+                    .add(egui::Label::new(RichText::new(format!("{:.0}px", self.cfg.preview_size)).size(12.5).color(p.text)).sense(Sense::drag()))
+                    .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                    .on_hover_text("Preview size – drag left or right to change it");
+                if size_resp.dragged() {
+                    let dx = size_resp.drag_delta().x;
+                    if dx != 0.0 {
+                        self.cfg.preview_size = (self.cfg.preview_size + dx * 0.5).clamp(8.0, 200.0);
+                        self.dirty = true;
+                    }
+                }
                 ui.add_space(10.0);
-                ui.spacing_mut().slider_width = (ui.available_width() - 10.0).max(80.0);
-                if ui.add(egui::Slider::new(&mut self.cfg.preview_size, 8.0..=200.0).show_value(false)).changed() {
-                    self.dirty = true;
+                // the slider only when it fits next to the script menu
+                let left = ui.available_width() - 10.0;
+                if with_slider && left >= SLIDER_MIN {
+                    ui.spacing_mut().slider_width = left;
+                    if ui.add(egui::Slider::new(&mut self.cfg.preview_size, 8.0..=200.0).show_value(false)).changed() {
+                        self.dirty = true;
+                    }
                 }
             });
         });
@@ -493,7 +521,7 @@ impl FontCraftApp {
         let p = self.p();
         let size = self.cfg.preview_size;
         let row_h = (22.0 + size * 1.25 + 6.0).round();
-        let text = if self.cfg.preview_text.is_empty() { "The quick brown fox".to_string() } else { self.cfg.preview_text.clone() };
+        let text = self.sample_text();
         let (bg, fg) = self.preview_colors();
         // the script chosen in the script menu (the previews show it)
         let want = self.script_want();
@@ -646,7 +674,7 @@ impl FontCraftApp {
         let gap = TILE_GAP;
         let (cols, card_w, card_h) = tile_layout(ui.available_width() - 28.0, self.cfg.preview_size);
         let rows = self.visible.len().div_ceil(cols);
-        let text = if self.cfg.preview_text.is_empty() { "Aa".to_string() } else { self.cfg.preview_text.clone() };
+        let text = self.sample_text();
         let (bg, fg) = self.preview_colors();
         // the script chosen in the script menu (the previews show it)
         let want = self.script_want();

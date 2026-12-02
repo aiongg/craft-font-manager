@@ -36,9 +36,10 @@ impl FontCraftApp {
         let mut close = false;
         use super::sidebar::{DETAILS_MAX, DETAILS_MIN};
         // drag its left edge to make it wider or narrower; the width is remembered
+        let dmax = self.details_max(ctx).min(DETAILS_MAX);
         let panel = egui::SidePanel::right("details")
-            .default_width(self.cfg.details_w.clamp(DETAILS_MIN, DETAILS_MAX))
-            .width_range(DETAILS_MIN..=DETAILS_MAX)
+            .default_width(self.cfg.details_w.clamp(DETAILS_MIN, dmax))
+            .width_range(DETAILS_MIN..=dmax)
             .resizable(true)
             .frame(egui::Frame::new().fill(p.detail).inner_margin(egui::Margin::symmetric(18, 14)).stroke(Stroke::new(1.0_f32, p.line)))
             .show(ctx, |ui| {
@@ -268,7 +269,7 @@ impl FontCraftApp {
     fn tab_styles(&mut self, ui: &mut Ui, fi: usize, acts: &mut Vec<Action>) {
         let p = self.p();
         let size = self.cfg.preview_size.min(40.0);
-        let text = self.cfg.preview_text.clone();
+        let text = self.sample_text();
         let faces = self.families[fi].faces.clone();
         let system = self.families[fi].system;
         egui::ScrollArea::vertical().id_salt("styles").auto_shrink([false, false]).show(ui, |ui| {
@@ -365,7 +366,7 @@ impl FontCraftApp {
         if open {
             ui.add(
                 egui::TextEdit::singleline(&mut self.glyph_query)
-                    .hint_text("Search glyphs: a character, a name (e.g. ampersand) or U+0041")
+                    .hint_text("Search glyphs: a character, a name (e.g. ampersand, e with circumflex) or U+0041")
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(4.0);
@@ -375,6 +376,8 @@ impl FontCraftApp {
         let all = &self.glyphs.as_ref().unwrap().1;
         // a search only counts while it can be seen
         let q = if open { self.glyph_query.trim().to_lowercase() } else { String::new() };
+        // Unicode names are written in capitals ("LATIN SMALL LETTER E WITH CIRCUMFLEX")
+        let q_upper = q.to_uppercase();
         let idx: Vec<usize> = (0..all.len())
             .filter(|i| {
                 if q.is_empty() {
@@ -386,6 +389,7 @@ impl FontCraftApp {
                     || code.contains(q.trim_start_matches("0x"))
                     || g.name.as_ref().map(|n| n.to_lowercase().contains(&q)).unwrap_or(false)
                     || (q.chars().count() > 2 && library::unicode_block(g.ch).to_lowercase().contains(&q))
+                    || (q.chars().count() > 2 && unicode_names2::name(g.ch).map(|n| n.to_string().contains(&q_upper)).unwrap_or(false))
             })
             .collect();
         if idx.is_empty() {
@@ -407,10 +411,21 @@ impl FontCraftApp {
                 ui.vertical(|ui| {
                     ui.add_space(14.0);
                     ui.label(RichText::new(format!("U+{:04X}", g.ch as u32)).monospace().size(15.0).color(p.text));
-                    if let Some(n) = &g.name {
-                        ui.label(RichText::new(n).color(p.weak));
+                    // the name in the Unicode standard; below it the glyph's own name in the font
+                    // (written without spaces – that's how fonts name glyphs, e.g. "ecircumflex")
+                    let uname = library::unicode_name(g.ch);
+                    if let Some(u) = &uname {
+                        ui.add(egui::Label::new(RichText::new(u).color(p.text).size(12.5)).wrap());
                     }
-                    ui.label(RichText::new(format!("{} of {} characters", idx.len(), all.len())).color(p.weak).size(12.0));
+                    if let Some(n) = &g.name {
+                        let same = uname.as_ref().map(|u| u.replace(' ', "").eq_ignore_ascii_case(n)).unwrap_or(false);
+                        if !same {
+                            ui.label(RichText::new(format!("Glyph name in the font: {n}")).color(p.weak).size(11.5))
+                                .on_hover_text("The name the font itself gives this glyph – used by design apps and font tools");
+                        }
+                    }
+                    // which character this is, counted through the whole font
+                    ui.label(RichText::new(format!("{} of {} characters", sel + 1, all.len())).color(p.weak).size(12.0));
                     if ui.small_button("Copy character").clicked() {
                         ui.ctx().copy_text(g.ch.to_string());
                     }
@@ -507,11 +522,12 @@ impl FontCraftApp {
                                 };
                                 ui.painter().rect(rect.shrink(1.0), CornerRadius::same(4), bg, Stroke::new(1.0_f32, p.line), StrokeKind::Inside);
                                 ui.painter_at(rect).text(rect.center(), Align2::CENTER_CENTER, all[gi].ch.to_string(), FontId::new(22.0, ff.clone()), p.text);
-                                let resp = resp.on_hover_text(format!(
-                                    "U+{:04X}{}  ·  double-click to copy",
-                                    all[gi].ch as u32,
-                                    all[gi].name.as_ref().map(|n| format!(" {n}")).unwrap_or_default()
-                                ));
+                                let resp = resp.on_hover_ui(|ui| {
+                                    let ch = all[gi].ch;
+                                    let name = library::unicode_name(ch).or_else(|| all[gi].name.clone()).unwrap_or_default();
+                                    ui.label(format!("U+{:04X}  {name}", ch as u32));
+                                    ui.label(RichText::new("double-click to copy").size(11.0).weak());
+                                });
                                 if resp.clicked() {
                                     new_sel = Some(gi);
                                 }
@@ -555,7 +571,7 @@ impl FontCraftApp {
             ui.spinner();
             return;
         };
-        let base = self.cfg.preview_text.clone();
+        let base = self.sample_text();
         let text = self.panel_text(fi, f, &base);
         egui::ScrollArea::both().id_salt("water").auto_shrink([false, false]).show(ui, |ui| {
             for s in [9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 21.0, 24.0, 28.0, 32.0, 36.0, 42.0, 48.0, 60.0, 72.0, 96.0] {
@@ -574,6 +590,7 @@ impl FontCraftApp {
         let f = self.face_picker(ui, fi, false);
         let before = self.cfg.print_sheet.clone();
         let busy = self.print_rx.is_some();
+        let sample_line = self.sample_text();
         // every row wraps inside the panel's width: nothing here may push the panel wider (a field
         // sized from the space left over made it grow a little on every frame)
         egui::ScrollArea::vertical().id_salt("printsheet").auto_shrink([false, false]).show(ui, |ui| {
@@ -608,7 +625,7 @@ impl FontCraftApp {
                 ui.checkbox(&mut c.sample, "The sample text at");
                 ui.add_enabled(c.sample, egui::DragValue::new(&mut c.sample_pt).range(6.0..=72.0).speed(0.5).suffix(" pt"));
             });
-            ui.add(egui::Label::new(RichText::new(format!("“{}”", self.cfg.preview_text.trim())).size(11.5).italics().color(p.weak)).truncate());
+            ui.add(egui::Label::new(RichText::new(format!("“{}”", sample_line.trim())).size(11.5).italics().color(p.weak)).truncate());
             ui.checkbox(&mut c.charset, "Characters: A–Z, a–z, 0–9 and punctuation");
             head(ui, "RUNNING TEXT");
             ui.horizontal_wrapped(|ui| {

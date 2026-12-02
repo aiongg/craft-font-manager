@@ -647,6 +647,15 @@ impl FontCraftApp {
             if s.contains("foldglyphs") {
                 app.cfg.glyph_tools = false;
             }
+            if let Some(q) = s.split(',').find_map(|p| p.strip_prefix("glyphq=")) {
+                app.glyph_query = q.to_string();
+            }
+            if let Some(t) = s.split(',').find_map(|p| p.strip_prefix("text=")) {
+                app.cfg.preview_text = t.to_string();
+            }
+            if s.contains("showdotfonts") {
+                app.cfg.hide_dot_fonts = false;
+            }
             if s.contains("caches") {
                 app.cache_open();
             }
@@ -1235,9 +1244,19 @@ impl FontCraftApp {
         names.contains(&f.name) && (!f.system || !self.lib_names.contains(&f.name))
     }
 
+    /// A hidden font: its name or its file starts with a dot – on a Mac these are the fonts macOS
+    /// keeps for its own interface (".SF NS", ".Al Nile PUA"…), not meant for documents. Left out
+    /// everywhere unless Settings › System fonts says otherwise.
+    pub(super) fn is_hidden_font(&self, f: &Family) -> bool {
+        self.cfg.hide_dot_fonts
+            && (f.name.starts_with('.')
+                || self.faces[f.primary].meta.path.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(false))
+    }
+
     fn families_in_view(&self, view: &View) -> Vec<usize> {
         if let View::Folder(p) = view {
-            return self.node_index.get(p).map(|i| self.nodes[*i].fams.clone()).unwrap_or_default();
+            let fams = self.node_index.get(p).map(|i| self.nodes[*i].fams.clone()).unwrap_or_default();
+            return fams.into_iter().filter(|i| !self.is_hidden_font(&self.families[*i])).collect();
         }
         let empty = BTreeSet::new();
         let coll = match view {
@@ -1248,6 +1267,9 @@ impl FontCraftApp {
         let mut v: Vec<usize> = (0..self.families.len())
             .filter(|i| {
                 let f = &self.families[*i];
+                if self.is_hidden_font(f) {
+                    return false;
+                }
                 match view {
                     View::All | View::Recent => !f.system,
                     View::Active => !f.system && self.fam_state(*i).0 > 0,
@@ -1315,6 +1337,16 @@ impl FontCraftApp {
 
     pub(super) fn shape_active(&self) -> bool {
         self.shape_range.iter().any(|r| r.0 > 0.001 || r.1 < 0.999)
+    }
+
+    /// The sample text every preview shows: the person's text, or – when the field at the bottom is
+    /// empty – the standard sentence (an empty field must never leave previews blank).
+    pub(super) fn sample_text(&self) -> String {
+        if self.cfg.preview_text.trim().is_empty() {
+            "The quick brown fox jumps over the lazy dog.".to_string()
+        } else {
+            self.cfg.preview_text.clone()
+        }
     }
 
     /// The script chosen in the script menu, as its place in `LANGUAGES`.

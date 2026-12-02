@@ -28,7 +28,7 @@ impl FontCraftApp {
         let (bg, fg) = self.preview_colors();
         let bg = bg.unwrap_or(p.content);
         let rgb = |c: Color32| [c.r(), c.g(), c.b()];
-        let text = if self.cfg.preview_text.trim().is_empty() { "The quick brown fox jumps over the lazy dog.".to_string() } else { self.cfg.preview_text.clone() };
+        let text = self.sample_text();
         // the same choice as on screen: a font's right-to-left script with the switch on, or when it
         // can't show the sample text
         let mut items: Vec<Item> = vec![];
@@ -119,7 +119,7 @@ impl FontCraftApp {
             info.push(format!("Version {v}"));
         }
         let c = &self.cfg.print_sheet;
-        let sample = if self.cfg.preview_text.trim().is_empty() { "The quick brown fox jumps over the lazy dog.".to_string() } else { self.cfg.preview_text.clone() };
+        let sample = self.sample_text();
         let sheet = pdfprint::Sheet {
             name: name.clone(),
             info: info.join("  ·  "),

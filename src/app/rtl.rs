@@ -18,8 +18,8 @@ pub struct ShapedText {
     ctx: egui::Context,
     cache: HashMap<u64, Drawn>,
     fonts: HashMap<PathBuf, Arc<Vec<u8>>>,
-    /// whether a font file has every letter of a text: (file, index, text) → yes/no
-    covered: HashMap<(PathBuf, u32, u64), bool>,
+    /// how much of a text's letters a font file has: (file, index, text) → 0..1
+    covered: HashMap<(PathBuf, u32, u64), f32>,
     /// the first glyphs of a font, for fonts that can't show any sample text
     samples: HashMap<(PathBuf, u32), String>,
     /// the sample of the script a font's name says it is made for (None: no such script)
@@ -162,6 +162,10 @@ fn glyph_sample_where(face: &ttf_parser::Face, n: usize, keep: &dyn Fn(char) -> 
     out.into_iter().collect()
 }
 
+/// A font that has at least this share of the text's letters shows the text (the rest just stays
+/// missing); below it, a font gets a sample it can really show.
+const MOSTLY: f32 = 0.6;
+
 /// Is `text` (partly) written in the same script as `sample`? Compared by Unicode block.
 fn same_script(text: &str, sample: &str) -> bool {
     let Some(first) = sample.chars().find(|c| c.is_alphabetic()) else { return false };
@@ -173,12 +177,13 @@ fn same_script(text: &str, sample: &str) -> bool {
 ///
 /// * Text the person typed in a right-to-left script is always shown as typed (from the right).
 /// * A script chosen in the script menu (`want`, a place in `LANGUAGES`): every font shows that
-///   script's sample, unless the typed text is in that script already.
+///   script's sample, or the typed text when it is in that script already – exactly as it is, with
+///   any letters a font lacks left missing (never another sample).
 /// * Right-to-left switch on: every font that has a right-to-left script shows it first, from the
 ///   right; all other text keeps its direction but is aligned to the right.
-/// * A font that can't show the sample text (no Latin letters: Greek, Cyrillic, CJK, Indic,
+/// * A font that can't show most of the sample text (no Latin letters: Greek, Cyrillic, CJK, Indic,
 ///   historic scripts…) shows a sample in a script it has, and if none fits, its own first glyphs –
-///   never empty boxes or another font's letters.
+///   never a line of empty boxes or another font's letters. A few missing letters don't count.
 #[allow(clippy::too_many_arguments)]
 pub fn preview_text(
     shaped: &mut ShapedText,
@@ -196,10 +201,15 @@ pub fn preview_text(
     }
     // right-to-left text is placed by the drawing itself; other text moves right in RTL mode
     let fit = |t: &str| if shape::base_rtl(t) || !rtl_mode { align } else { mirror(align) };
-    if let Some(sample) = want.and_then(crate::library::script_sample) {
-        if !same_script(base, sample) && file.map(|(p, i)| shaped.covers(p, i, sample)).unwrap_or(true) {
-            return (sample.to_string(), fit(sample));
-        }
+    // A script chosen in the script menu: every font shows that script's text exactly as it is – the
+    // person's own text when it is written in that script, else the sample sentence. Letters a font
+    // lacks (an accented "ί", say) simply stay missing: it never switches to another sample.
+    if let Some(k) = want {
+        let t = match crate::library::script_sample(k) {
+            Some(s) if !same_script(base, s) => s,
+            _ => base,
+        };
+        return (t.to_string(), fit(t));
     }
     let script = rtl_script(rtl, scripts);
     if rtl_mode {
@@ -213,7 +223,9 @@ pub fn preview_text(
         if let Some(s) = shaped.made_for(p, i, name) {
             return (s.clone(), fit(&s));
         }
-        if !shaped.covers(p, i, base) {
+        // only a font that can't show most of the text gets another sample – a few missing letters
+        // (accents a font doesn't have) are no reason to switch
+        if shaped.coverage(p, i, base) < MOSTLY {
             if let Some(s) = script.and_then(shape::rtl_sample) {
                 return (s.to_string(), align);
             }
@@ -296,6 +308,12 @@ impl ShapedText {
 
     /// Does the font file have every letter of the text (spaces and marks aside)? Remembered.
     pub fn covers(&mut self, path: &Path, index: u32, text: &str) -> bool {
+        self.coverage(path, index, text) >= 1.0
+    }
+
+    /// How much of the text's letters the font has, from 0 (none) to 1 (all; also for text without
+    /// letters). Remembered.
+    pub fn coverage(&mut self, path: &Path, index: u32, text: &str) -> f32 {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut hs = std::collections::hash_map::DefaultHasher::new();
@@ -310,8 +328,16 @@ impl ShapedText {
         }
         let v = self
             .font(path)
-            .and_then(|data| ttf_parser::Face::parse(&data, index).ok().map(|face| text.chars().filter(|c| c.is_alphabetic()).all(|c| face.glyph_index(c).is_some())))
-            .unwrap_or(false);
+            .and_then(|data| {
+                ttf_parser::Face::parse(&data, index).ok().map(|face| {
+                    let letters: Vec<char> = text.chars().filter(|c| c.is_alphabetic()).collect();
+                    if letters.is_empty() {
+                        return 1.0;
+                    }
+                    letters.iter().filter(|c| face.glyph_index(**c).is_some()).count() as f32 / letters.len() as f32
+                })
+            })
+            .unwrap_or(0.0);
         self.covered.insert(key, v);
         v
     }
@@ -454,6 +480,16 @@ mod tests {
         // typed in Greek already: kept as typed
         let (t, _) = preview_text(&mut sh, "", "", 0, Some((tahoma.as_path(), 0)), "Καλημέρα", TextAlign::Left, false, Some(greek));
         assert_eq!(t, "Καλημέρα");
+        // with a script chosen, a font missing letters still shows that text – it never switches
+        let (t, _) = preview_text(&mut sh, "", "", 0, Some((icons.as_path(), 0)), "Δημοκρατία", TextAlign::Left, false, Some(greek));
+        assert_eq!(t, "Δημοκρατία");
+        let (t, _) = preview_text(&mut sh, "", "", 0, Some((icons.as_path(), 0)), base, TextAlign::Left, false, Some(greek));
+        assert_eq!(Some(t.as_str()), crate::library::script_sample(greek));
+        // a few missing letters (here 2 of 7) are no reason to show another sample
+        let mixed = "abcde日本";
+        assert!(sh.coverage(&tahoma, 0, mixed) > 0.6 && !sh.covers(&tahoma, 0, mixed));
+        let (t, _) = preview_text(&mut sh, "", "", 0, Some((tahoma.as_path(), 0)), mixed, TextAlign::Left, false, None);
+        assert_eq!(t, mixed);
         // a font that has a Latin sample stays on it without the menu
         let (t, _) = preview_text(&mut sh, "", "", 0, Some((tahoma.as_path(), 0)), base, TextAlign::Left, false, None);
         assert_eq!(t, base);
