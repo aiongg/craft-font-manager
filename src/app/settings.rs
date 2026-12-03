@@ -21,6 +21,7 @@ pub enum Page {
     FontList,
     Library,
     Import,
+    Duplicates,
     Activation,
     Startup,
     Auto,
@@ -30,11 +31,12 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 10] = [
+    const ALL: [Page; 11] = [
         Page::Appearance,
         Page::FontList,
         Page::Library,
         Page::Import,
+        Page::Duplicates,
         Page::Activation,
         Page::Startup,
         Page::Auto,
@@ -48,6 +50,7 @@ impl Page {
             Page::FontList => "Font list",
             Page::Library => "Library & folders",
             Page::Import => "Import",
+            Page::Duplicates => "Duplicates",
             Page::Activation => "Activation",
             Page::Startup => "Start-up & tray",
             Page::Auto => "Auto-activation",
@@ -62,6 +65,7 @@ impl Page {
             Page::FontList => Icon::List,
             Page::Library => Icon::Folder,
             Page::Import => Icon::Import,
+            Page::Duplicates => Icon::Copies,
             Page::Activation => Icon::Power,
             Page::Startup => Icon::Rocket,
             Page::Auto => Icon::Bolt,
@@ -143,6 +147,7 @@ impl FontCraftApp {
                                     Page::FontList => self.settings_font_list(ui, &p),
                                     Page::Library => self.settings_library(ui, &p, &mut acts),
                                     Page::Import => self.settings_import(ui, &p),
+                                    Page::Duplicates => self.settings_duplicates(ui, &p),
                                     Page::Activation => self.settings_activation(ui, &p),
                                     Page::Startup => self.settings_startup(ui, &p),
                                     Page::Auto => self.settings_auto(ui, &p, &mut acts),

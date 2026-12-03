@@ -1,5 +1,19 @@
 # What's new in FontCraft
 
+## 1.4.0
+
+### The same font in several folders: each copy is its own entry
+* A font that is in more than one folder (for example "Arial MT Pro" in two project folders) is now listed once per
+  folder, each entry with its folder name ("in Projekt 260479"). Its details, "Show file in folder" and switching it
+  on all use the copy in that folder – before, every folder showed and used the copy that came in first.
+* Copies inside one and the same folder still count as one entry with a "duplicate" note.
+
+### New: Settings › Duplicates
+* Lists every font that is in your library more than once, with each copy's folder, file, size, date added and
+  whether it is active. Tick the copies you want to delete – one by one, or "Tick all but the oldest copy" – then
+  "Delete … ticked files". FontCraft asks once more before anything is deleted, and switches the copies off first.
+* Fonts installed on this computer are never listed there.
+
 ## 1.3.9
 
 ### Fixed

@@ -182,7 +182,7 @@ impl FontCraftApp {
         self.show_delete(g.name, online, vec![], vec![]);
     }
 
-    fn show_delete(&mut self, title: String, online: Vec<OnlineFam>, folder: Vec<PathBuf>, system: Vec<SysFont>) {
+    pub(super) fn show_delete(&mut self, title: String, online: Vec<OnlineFam>, folder: Vec<PathBuf>, system: Vec<SysFont>) {
         let (dir, _) = self.default_move_dir();
         let folder_network = folder.iter().any(|f| self.is_net_folder(f));
         self.delete = Some(DeleteDialog {

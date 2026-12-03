@@ -50,6 +50,7 @@ pub(super) enum Icon {
     Cloud,
     Rocket,
     Import,
+    Copies,
 }
 
 pub(super) fn paint_icon(painter: &Painter, r: Rect, icon: Icon, col: Color32, bg: Color32) {
@@ -187,6 +188,13 @@ pub(super) fn paint_icon(painter: &Painter, r: Rect, icon: Icon, col: Color32, b
             painter.line_segment([c + vec2(-3.5, -2.5), c + vec2(0.0, 1.0)], s);
             painter.line_segment([c + vec2(3.5, -2.5), c + vec2(0.0, 1.0)], s);
             painter.add(egui::Shape::line(vec![c + vec2(-7.0, 1.0), c + vec2(-7.0, 6.0), c + vec2(7.0, 6.0), c + vec2(7.0, 1.0)], s));
+        }
+        Icon::Copies => {
+            // two sheets, one behind the other
+            painter.rect_stroke(Rect::from_min_size(c + vec2(-7.0, -7.0), vec2(9.5, 11.0)), CornerRadius::same(2), s, StrokeKind::Inside);
+            let front = Rect::from_min_size(c + vec2(-2.5, -3.0), vec2(9.5, 11.0));
+            painter.rect_filled(front, CornerRadius::same(2), bg);
+            painter.rect_stroke(front, CornerRadius::same(2), s, StrokeKind::Inside);
         }
         Icon::Plus => {
             painter.circle_filled(c, 7.0, col);

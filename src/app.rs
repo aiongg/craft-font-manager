@@ -2,6 +2,7 @@
 
 mod cachewin;
 mod details;
+mod duplicates;
 mod facts;
 mod finder;
 mod gview;
@@ -65,6 +66,10 @@ pub struct Family {
     pub scripts: u32,
     /// the right-to-left script it is made for ("Arabic", "Hebrew"…), or empty
     pub rtl: String,
+    /// the folder its files are in (each folder's copy of a font is its own entry)
+    pub place: String,
+    /// another entry has the same name (a copy of the font in another folder): the list shows `place`
+    pub twin: bool,
 }
 
 pub struct FolderNode {
@@ -467,6 +472,8 @@ pub struct FontCraftApp {
     /// the "New font folder" window: (name, where)
     new_folder: Option<(String, String)>,
     cache_win: Option<cachewin::CacheWin>,
+    /// font files marked for deletion in Settings › Duplicates (paths)
+    dup_marked: BTreeSet<String>,
     /// a panel width being dragged (font panel, sidebar), kept when the mouse is let go
     resizing: [Option<f32>; 2],
     /// the + of the sidebar section drawn last (its menu opens below it)
@@ -542,6 +549,7 @@ impl FontCraftApp {
             folder_dirs: vec![],
             new_folder: None,
             cache_win: None,
+            dup_marked: BTreeSet::new(),
             resizing: [None, None],
             plus_resp: None,
             google,
@@ -628,6 +636,10 @@ impl FontCraftApp {
             if s.contains("fontlistpage") {
                 app.show_settings = true;
                 app.settings_page = settings::Page::FontList;
+            }
+            if s.contains("duppage") {
+                app.show_settings = true;
+                app.settings_page = settings::Page::Duplicates;
             }
             if let Some(q) = s.split(',').find_map(|p| p.strip_prefix("search=")) {
                 app.search = q.to_string();
@@ -1000,8 +1012,12 @@ impl FontCraftApp {
         let t = now();
         self.faces.clear();
         self.families.clear();
-        let mut index: HashMap<(bool, String), usize> = HashMap::new();
+        // one entry per family *and folder*: a copy of a font in another folder is its own entry with
+        // its own file (its details, "Show in folder" and activation use that copy). Installed fonts
+        // stay one entry per family.
+        let mut index: HashMap<(bool, String, PathBuf), usize> = HashMap::new();
         for (meta, origin) in list {
+            let place_dir = if matches!(origin, Origin::System) { PathBuf::new() } else { meta.path.parent().map(|d| d.to_path_buf()).unwrap_or_default() };
             let path_key = meta.path.to_string_lossy().to_string();
             let (system, folder) = match &origin {
                 Origin::System => (true, None),
@@ -1022,7 +1038,8 @@ impl FontCraftApp {
                 meta.full_name.clone()
             };
             self.faces.push(Face { meta, id, system, folder, path_key });
-            let idx = *index.entry((system, fam_name.clone())).or_insert_with(|| {
+            let place = place_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let idx = *index.entry((system, fam_name.clone(), place_dir)).or_insert_with(|| {
                 self.families.push(Family {
                     lower: fam_name.to_lowercase(),
                     name: fam_name.clone(),
@@ -1040,6 +1057,8 @@ impl FontCraftApp {
                     auto_tags: vec![],
                     scripts: 0,
                     rtl: String::new(),
+                    place,
+                    twin: false,
                 });
                 self.families.len() - 1
             });
@@ -1089,7 +1108,17 @@ impl FontCraftApp {
                 extra.push(' ');
                 extra.push_str(t);
             }
+            extra.push(' ');
+            extra.push_str(&fam.place);
             fam.search_extra = extra.to_lowercase();
+        }
+        // the same font in several folders: each entry shows its folder
+        let mut count: HashMap<(bool, String), usize> = HashMap::new();
+        for f in &self.families {
+            *count.entry((f.system, f.name.clone())).or_default() += 1;
+        }
+        for f in &mut self.families {
+            f.twin = !f.system && count.get(&(f.system, f.name.clone())).copied().unwrap_or(0) > 1;
         }
         // Which online families are in the library (downloaded into <source dir>/<Family>/).
         self.gdl.clear();

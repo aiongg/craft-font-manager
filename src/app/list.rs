@@ -564,7 +564,12 @@ impl FontCraftApp {
                     let r = painter.text(pos2(tx, hy), Align2::LEFT_CENTER, "installed", FontId::proportional(10.5), hcol.gamma_multiply(0.5));
                     tx = r.right() + 8.0;
                 }
-                // the same style in more than one file (all copies are listed in the details)
+                // the same font in another folder too: this entry's folder
+                if fam.twin && !fam.place.is_empty() {
+                    let r = painter.text(pos2(tx, hy), Align2::LEFT_CENTER, format!("in {}", fam.place), FontId::proportional(10.5), p.accent);
+                    tx = r.right() + 8.0;
+                }
+                // the same style in more than one file in this folder (all copies are listed in the details)
                 let dups = fam.files.len().saturating_sub(fam.faces.len());
                 if dups > 0 {
                     let t = if dups == 1 { "1 duplicate".to_string() } else { format!("{dups} duplicates") };
@@ -718,7 +723,7 @@ impl FontCraftApp {
                     clip.text(
                         pos2(inner.left() + 15.0, dc.y),
                         Align2::LEFT_CENTER,
-                        format!("{}  {}  {}", fam.name, fam.ext, fam.faces.len()),
+                        if fam.twin { format!("{}  {}  {}  · {}", fam.name, fam.ext, fam.faces.len(), fam.place) } else { format!("{}  {}  {}", fam.name, fam.ext, fam.faces.len()) },
                         FontId::proportional(11.5),
                         hcol.gamma_multiply(0.85),
                     );
