@@ -1,0 +1,277 @@
+//! The sidebar: one tree of the library's views, the user's collections, smart filters and tags,
+//! the library folders with the folders below them, and the sources the Fonts panel shows.
+
+use std::borrow::Cow;
+use std::path::Path;
+
+use craft::behavior::{DisplayOrder, ItemSource, Selection, SelectionChange};
+use craft::egui::Ui;
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft::ui::dialog::{DialogHost, DialogResult, PromptChoice, StandardPrompt};
+use craft::ui::layout_components::Stack;
+use craft::ui::list::{List, ListRow, OpenSet, RowInk};
+use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::env::{Env, Label};
+use craft_font_library::{Counts, MarkId, View};
+
+use super::{Action, Library, Place, Source};
+use crate::words::LibraryWords;
+
+/// A section of the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Head {
+    Library,
+    Collections,
+    SmartFilters,
+    Tags,
+    Folders,
+    Sources,
+}
+
+/// A row of the sidebar, by what it stands for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Row {
+    /// A section's title.
+    Head(Head),
+    /// A view of the library.
+    View(View),
+    /// A source the Fonts panel shows.
+    Source(Source),
+}
+
+/// What the sidebar keeps between frames.
+pub struct SidebarState {
+    /// The open groups; sections start open, folders closed.
+    open: OpenSet<Row>,
+    /// Counts up with each change to `open`, for the slot's version.
+    pub revision: u64,
+}
+
+impl SidebarState {
+    pub fn new() -> Self {
+        let mut open = OpenSet::new();
+        for head in [Head::Library, Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Sources] {
+            open.set(&Row::Head(head), true);
+        }
+        SidebarState { open, revision: 0 }
+    }
+}
+
+/// One row as the list shows it.
+struct Entry {
+    key: Row,
+    label: Label,
+    depth: usize,
+    /// Rows below it, in the tree.
+    group: bool,
+    count: Option<u32>,
+    /// A library folder that can't be reached.
+    unavailable: bool,
+}
+
+/// The rows the tree shows: each one whose groups above it are all open.
+struct Shown<'a>(Vec<&'a Entry>);
+
+impl DisplayOrder<Row> for Shown<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> Row {
+        self.0.get(at).map_or(Row::Head(Head::Library), |e| e.key.clone())
+    }
+
+    fn index_of(&self, key: &Row) -> Option<usize> {
+        self.0.iter().position(|e| e.key == *key)
+    }
+
+    fn depth(&self, at: usize) -> usize {
+        self.0.get(at).map_or(0, |e| e.depth)
+    }
+
+    fn has_children(&self, at: usize) -> bool {
+        self.0.get(at).is_some_and(|e| e.group)
+    }
+
+    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
+        self.0.get(at).map(|e| Cow::Borrowed(e.label.as_str()))
+    }
+}
+
+impl ItemSource<Row> for Shown<'_> {}
+
+/// The row of `place`.
+fn row_of(place: &Place) -> Row {
+    match place {
+        Place::Library(view) => Row::View(view.clone()),
+        Place::Source(source) => Row::Source(*source),
+    }
+}
+
+/// The last path component of `path`, or the whole path for a root of the file system.
+fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+/// Every row of the sidebar, open or not, in order.
+fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entry> {
+    let mut rows = Vec::new();
+    let head = |rows: &mut Vec<Entry>, head: Head, label: &Label, children: bool| {
+        rows.push(Entry { key: Row::Head(head), label: label.clone(), depth: 0, group: children, count: None, unavailable: false });
+    };
+    let view = |view: View, label: Label, depth: usize| Entry {
+        count: counts.of(&view),
+        key: Row::View(view),
+        label,
+        depth,
+        group: false,
+        unavailable: false,
+    };
+
+    head(&mut rows, Head::Library, &words.library, true);
+    rows.push(view(View::All, words.all_fonts.clone(), 1));
+    rows.push(view(View::Recent, words.recent.clone(), 1));
+    rows.push(view(View::Favourites, words.favourites.clone(), 1));
+
+    let data = library.marks().data();
+    head(&mut rows, Head::Collections, &words.collections, !data.collections.is_empty());
+    for c in &data.collections {
+        rows.push(view(View::Collection(c.id), Label::from(c.name.clone()), 1));
+    }
+    head(&mut rows, Head::SmartFilters, &words.smart_filters, !data.smart_filters.is_empty());
+    for f in &data.smart_filters {
+        rows.push(view(View::SmartFilter(f.id), Label::from(f.name.clone()), 1));
+    }
+    head(&mut rows, Head::Tags, &words.tags, !data.tags.is_empty());
+    for t in &data.tags {
+        rows.push(view(View::Tag(t.id), Label::from(t.name.clone()), 1));
+    }
+
+    let tree = library.folder_tree();
+    head(&mut rows, Head::Folders, &words.folders, !tree.is_empty());
+    let unavailable = &library.status().unavailable;
+    for node in tree {
+        let mut entry = view(View::Folder(node.path.clone()), Label::from(folder_name(&node.path)), node.depth + 1);
+        entry.group = node.has_children;
+        if node.depth > 0 {
+            entry.count = Some(node.families);
+        }
+        entry.unavailable = node.depth == 0 && unavailable.contains(&node.path);
+        rows.push(entry);
+    }
+
+    head(&mut rows, Head::Sources, &words.sources, true);
+    for (source, label) in [(Source::Catalogue, &words.catalogue), (Source::Installed, &words.installed)] {
+        rows.push(Entry { key: Row::Source(source), label: label.clone(), depth: 1, group: false, count: None, unavailable: false });
+    }
+    rows
+}
+
+/// The rows whose groups above them are all open.
+fn shown<'a>(rows: &'a [Entry], open: &OpenSet<Row>) -> Vec<&'a Entry> {
+    let mut shown = Vec::new();
+    let mut closed_at: Option<usize> = None;
+    for entry in rows {
+        if closed_at.is_some_and(|depth| entry.depth > depth) {
+            continue;
+        }
+        closed_at = (entry.group && !open.is_open(&entry.key)).then_some(entry.depth);
+        shown.push(entry);
+    }
+    shown
+}
+
+/// The library folder at `path`, when it is one.
+fn root_id(library: &Library, path: &Path) -> Option<MarkId> {
+    library.marks().data().folders.iter().find(|f| f.path == path).map(|f| f.id)
+}
+
+/// Fills the sidebar slot: the tree, then Add Folder under it.
+pub fn show(ui: &mut Ui, library: &mut Library) {
+    let words = Env::of(ui).words::<LibraryWords>().clone();
+    let counts = library.query_counts();
+    let rows = entries(library, &counts, &words);
+    let groups: Vec<Row> = rows.iter().filter(|e| e.group).map(|e| e.key.clone()).collect();
+    let shown_rows = Shown(shown(&rows, &library.sidebar.open));
+    let mut selection = Selection::single(row_of(&library.place));
+    Stack::new().sizing(Sizing::RoleWidth(LeastWidth::DockColumn)).label(words.sidebar.clone()).show(ui, |ui, _| {
+        let out = List::new(words.places.clone()).tree(true).selection(Bind::bound(&mut selection)).show_items(ui, &shown_rows, &mut |key, item| {
+            let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
+            let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
+            if entry.group {
+                row = row.group(library.sidebar.open.is_open(key));
+            }
+            if matches!(key, Row::Head(_)) {
+                row = row.strong(true);
+            }
+            if entry.unavailable {
+                row = row.ink(RowInk::Muted).trailing(words.unavailable.clone());
+            } else if let Some(count) = entry.count {
+                row = row.trailing(count.to_string());
+            }
+            row
+        });
+        for event in &out.events {
+            match event {
+                CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
+                    if let Some(place) = keys.last().and_then(place_of) {
+                        library.place = place;
+                    }
+                }
+                CollectionEvent::Open(change) => {
+                    library.sidebar.open.apply(&change.key, change.open, change.all, &groups);
+                    library.sidebar.revision += 1;
+                }
+                _ => {}
+            }
+        }
+        if let Some(Row::View(View::Folder(path))) = out.menu.as_ref().map(|request| &request.key)
+            && let Some(id) = root_id(library, path)
+        {
+            Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
+                if MenuItem::new(words.remove_folder.clone()).show(ui).ran {
+                    library.ask(Action::AskRemove(id));
+                }
+            });
+        }
+        if Button::new(words.add_folder.clone()).show(ui).clicked() {
+            library.ask(Action::PickFolder);
+        }
+    });
+}
+
+/// The place a picked row shows; a section's title shows none.
+fn place_of(row: &Row) -> Option<Place> {
+    match row {
+        Row::Head(_) => None,
+        Row::View(view) => Some(Place::Library(view.clone())),
+        Row::Source(source) => Some(Place::Source(*source)),
+    }
+}
+
+/// The tag of the Remove Folder prompt: the folder it asks about.
+struct RemoveFolder(MarkId);
+
+/// Asks whether to remove library folder `id`.
+pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, id: MarkId) {
+    let Some(path) = library.marks().data().folders.iter().find(|f| f.id == id).map(|f| f.path.clone()) else { return };
+    let question = words.remove_question.fill(&[("folder", &path.display().to_string())]);
+    dialogs.open(
+        StandardPrompt::custom(question)
+            .paragraph(words.remove_note.clone())
+            .button(PromptChoice::Proceed, words.remove.clone())
+            .button(PromptChoice::Cancel, cancel.clone())
+            .tag(Box::new(RemoveFolder(id))),
+    );
+}
+
+/// Removes the folder the Remove Folder prompt asked about, once the user confirmed it.
+pub(super) fn take_remove_answer(library: &mut Library, dialogs: &mut DialogHost) {
+    if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>()
+        && answer.choice == PromptChoice::Proceed
+        && let Some(RemoveFolder(id)) = answer.take_tag::<RemoveFolder>()
+    {
+        library.remove_folder(id);
+    }
+}
