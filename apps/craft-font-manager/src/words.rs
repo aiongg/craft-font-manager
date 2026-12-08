@@ -419,6 +419,13 @@ craft::ui::words! {
         // The Waterfall tab.
         waterfall_style: "fontLibrary.waterfallStyle" = "Style";
         waterfall_line: template "fontLibrary.waterfallLine" = "{size} pt: {text}";
+        // The Variable tab.
+        variable_axes: "fontLibrary.variableAxes" = "Axes";
+        variable_style: "fontLibrary.variableStyle" = "Variable style";
+        variable_reset: "fontLibrary.variableReset" = "Reset";
+        variable_loading: "fontLibrary.variableLoading" = "Reading the axes";
+        variable_unavailable: "fontLibrary.variableUnavailable" = "The axes of this style could not be read.";
+        variable_sample: "fontLibrary.variableSample" = "Sample in the chosen axes";
     }
 }
 
