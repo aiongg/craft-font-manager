@@ -442,6 +442,44 @@ craft::ui::words! {
         script_notice: template "fontLibrary.scriptNotice" = "Showing only families that cover {script}.";
         clear_script: "fontLibrary.clearScript" = "Show All Scripts";
         by_script: "fontLibrary.byScript" = "By Script";
+        // OpenType features popover.
+        features: "fontLibrary.features" = "Features";
+        features_reset: "fontLibrary.featuresReset" = "Reset";
+        features_none: "fontLibrary.featuresNone" = "This font has no features to turn on";
+        fg_figures: "fontLibrary.fgFigures" = "Figures";
+        fg_case: "fontLibrary.fgCase" = "Case";
+        fg_ligatures: "fontLibrary.fgLigatures" = "Ligatures";
+        fg_alternates: "fontLibrary.fgAlternates" = "Alternates";
+        fg_sets: "fontLibrary.fgSets" = "Stylistic Sets";
+        fg_variants: "fontLibrary.fgVariants" = "Character Variants";
+        fg_other: "fontLibrary.fgOther" = "Other";
+        f_lnum: "fontLibrary.fLnum" = "Lining figures";
+        f_onum: "fontLibrary.fOnum" = "Oldstyle figures";
+        f_pnum: "fontLibrary.fPnum" = "Proportional figures";
+        f_tnum: "fontLibrary.fTnum" = "Tabular figures";
+        f_zero: "fontLibrary.fZero" = "Slashed zero";
+        f_frac: "fontLibrary.fFrac" = "Fractions";
+        f_sups: "fontLibrary.fSups" = "Superscript";
+        f_subs: "fontLibrary.fSubs" = "Subscript";
+        f_ordn: "fontLibrary.fOrdn" = "Ordinals";
+        f_smcp: "fontLibrary.fSmcp" = "Small capitals";
+        f_c2sc: "fontLibrary.fC2sc" = "Capitals to small capitals";
+        f_pcap: "fontLibrary.fPcap" = "Petite capitals";
+        f_c2pc: "fontLibrary.fC2pc" = "Capitals to petite capitals";
+        f_case: "fontLibrary.fCase" = "Case-sensitive forms";
+        f_titl: "fontLibrary.fTitl" = "Titling";
+        f_liga: "fontLibrary.fLiga" = "Standard ligatures";
+        f_dlig: "fontLibrary.fDlig" = "Discretionary ligatures";
+        f_hlig: "fontLibrary.fHlig" = "Historical ligatures";
+        f_calt: "fontLibrary.fCalt" = "Contextual alternates";
+        f_salt: "fontLibrary.fSalt" = "Stylistic alternates";
+        f_swsh: "fontLibrary.fSwsh" = "Swashes";
+        f_cswh: "fontLibrary.fCswh" = "Contextual swashes";
+        f_hist: "fontLibrary.fHist" = "Historical forms";
+        f_nalt: "fontLibrary.fNalt" = "Alternate annotation forms";
+        f_kern: "fontLibrary.fKern" = "Kerning";
+        feature_set: template "fontLibrary.featureSet" = "Stylistic set {number}";
+        feature_variant: template "fontLibrary.featureVariant" = "Character variant {number}";
     }
 }
 
