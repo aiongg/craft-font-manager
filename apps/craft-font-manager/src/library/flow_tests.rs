@@ -310,7 +310,7 @@ fn activating_a_collection_from_its_menu_activates_its_families_alone() {
 }
 
 #[test]
-fn a_family_s_styles_list_toggles_its_face_and_says_so() {
+fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
     let (fonts, ledger) = (temp_folder("styles"), temp_folder("styles-ledger"));
     let fake = Arc::new(Fake::default());
     let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
@@ -319,29 +319,25 @@ fn a_family_s_styles_list_toggles_its_face_and_says_so() {
         let library = held.as_mut().expect("open");
         let hack = family(library, "Hack");
         library.selection = Selection::single(hack.clone());
-        library.run(fx.ctx(), LibraryCommand::ShowStyles, FireSource::Key);
         hack
     };
     fx.settle();
-    assert!(on_screen(&fx, "Styles of Hack") && on_screen(&fx, "Inactive"), "the styles list is shown: {:?}", seen(&fx));
-    assert!(!on_screen(&fx, "Ubuntu"), "the grid is replaced: {:?}", seen(&fx));
-
-    let toggle = fx.by_label("Activate Hack Regular").expect("the face's toggle is named for it");
+    let toggle = fx.by_label("Activate Hack Regular").expect("the pane lists the family's face, its toggle named for it");
     fx.click(&toggle).settle();
     {
         let held = shared.borrow();
         assert!(held.as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
     }
     fx.settle();
-    assert!(on_screen(&fx, "Active"), "the state words change: {:?}", seen(&fx));
     assert!(!fake.registered().is_empty(), "the system registered the file");
+    assert!(fx.by_label("Deactivate Hack Regular").is_some(), "the face's toggle turns to deactivate: {:?}", seen(&fx));
 
-    assert!(fx.by_label("Back to Families").is_some(), "the back button is named");
-    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseStyles, FireSource::Key);
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseDetails, FireSource::Key);
     fx.settle();
+    assert!(fx.by_label("Deactivate Hack Regular").is_none(), "the pane is closed");
     let held = shared.borrow();
     let library = held.as_ref().expect("open");
-    assert!(library.styles.open.is_none());
+    assert!(!library.panes_shown().details);
     assert_eq!(library.selection.items, [hack], "the family stays selected");
 }
 

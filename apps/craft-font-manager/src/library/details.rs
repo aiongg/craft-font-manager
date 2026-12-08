@@ -1,17 +1,37 @@
-//! The details pane beside the families: the selected family's name and a close button.
+//! The details pane beside the families: the family the selection leads with, its name in its own
+//! face, what its files say about it, its activation switch, its collections and tags, and the
+//! Styles and Info tabs.
 
-use craft::behavior::IconId;
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use craft::behavior::{ColumnWidth, IconId, Mixed, Selection, SelectionChange, keyed};
 use craft::egui::Ui;
-use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Show as _, ShowContainer as _};
-use craft::ui::display::Text;
-use craft::ui::runtime::env::Env;
-use craft::ui::style::TypeRole;
-use craft_font_library::FamilyKey;
+use craft::i18n::{DateStyle, DateTime, TimeZone};
+use craft::theme::variant::{Emphasis, Tone, Variant};
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::choice::Switch;
+use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
+use craft::ui::display::{Picture, PictureSize, Shade, Text};
+use craft::ui::layout_components::{Grid, Row};
+use craft::ui::list::ThumbAspect;
+use craft::ui::menu::Menu;
+use craft::ui::primitives::{IconSpec, TextRun};
+use craft::ui::runtime::env::{Env, Label};
+use craft::ui::sections::{Panel, Section};
+use craft::ui::style::{DataColor, TypeRole};
+use craft::ui::tabs::{Tab, TabKind, TabStrip};
+use craft::ui::text::SelectableText;
+use craft_font_library::traits::script_codes;
+use craft_font_library::{Check, FaceRecord, Family, FamilyActivity, FamilyKey, Snapshot, View};
 
-use super::Library;
+use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
+use super::faces::{Sample, Shown, paint_sample, sample_face};
+use super::marks_ui::{self, Edit, Request};
+use super::{Action, Library, Place, sidebar, styles};
+use crate::prefs::DetailsTab;
 use crate::words::LibraryWords;
 
 /// What the details pane keeps between frames.
@@ -21,16 +41,324 @@ pub struct State {
     pub(crate) closed_on: Option<FamilyKey>,
 }
 
+/// A fact's caption beside its value.
+const FACT_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::fill(1.0)];
+/// The header's name beside its close button.
+const HEADER_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(1.0), ColumnWidth::Content];
+/// The activation switch and its words, then the family menu and the favourite star.
+const ACTIVATION_COLUMNS: [ColumnWidth; 3] = [ColumnWidth::fill(1.0), ColumnWidth::Content, ColumnWidth::Content];
+/// The name's band, as a multiple of the page title's size.
+const NAME_BAND: f32 = 1.6;
+
+impl Library {
+    /// Shows the details pane again; from a family menu, of the family it was opened on.
+    pub(crate) fn show_details(&mut self, from_menu: bool) {
+        let menu = if from_menu { self.menu_target.take() } else { None };
+        if let Some(Target::Families(keys)) = menu
+            && let Some(key) = keys.into_iter().next()
+        {
+            if !self.selection.contains(&key) {
+                self.selection = Selection::single(key.clone());
+            }
+            self.selection.lead = Some(key);
+        }
+        self.details.closed_on = None;
+    }
+}
+
 /// Fills the details pane for the family it shows.
 pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
-    let key = library.details_family();
-    let name = key.and_then(|key| library.snapshot.family(&key).map(|family| family.name.to_string())).unwrap_or_default();
-    Bar::new(words.details.clone(), BarKind::Tool)
-        .trailing(|ui, _| {
-            IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).show(ui);
+    let Some(key) = library.details_family() else { return };
+    let snapshot = Arc::clone(&library.snapshot);
+    let Some(family) = snapshot.family(&key) else { return };
+    let mut tab = library.settings.lock().get().details.tab;
+    Panel::new(words.details.clone()).show(ui, |ui, _| {
+        header(ui, library, &snapshot, family, &words);
+        Section::new(words.details_about.clone()).initially_open(true).show(ui, |ui, _| about(ui, &snapshot, family, &words));
+        activation_line(ui, library, &snapshot, family, &words);
+        marks(ui, library, &snapshot, family, &words);
+        let tabs = [(DetailsTab::Styles, words.details_styles_tab.clone()), (DetailsTab::Info, words.details_info_tab.clone())];
+        let source = keyed(&tabs[..], |tab: &(DetailsTab, Label)| tab.0).with_text(|tab| Cow::Borrowed(tab.1.as_str()));
+        let strip = TabStrip::new(words.details_tabs.clone())
+            .kind(TabKind::Panel)
+            .shown(tab)
+            .show_items(ui, &source, &mut |key, _| Tab::new(tabs.iter().find(|tab| tab.0 == *key).map_or_else(Label::default, |tab| tab.1.clone())));
+        for event in strip.response.events {
+            if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
+                && let Some(key) = keys.last()
+            {
+                tab = *key;
+            }
+        }
+        if let Some(picked) = strip.picked {
+            tab = picked;
+        }
+        match tab {
+            DetailsTab::Styles => styles::show(ui, library, &words, &key),
+            DetailsTab::Info => info(ui, &snapshot, family, &words),
+        }
+    });
+    let mut settings = library.settings.lock();
+    if settings.get().details.tab != tab {
+        settings.update(|prefs| prefs.details.tab = tab);
+    }
+}
+
+/// The family's name in its own face at the page title's size, the close button, and under them
+/// how many styles it has and where they are.
+fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+    let env = Env::of(ui);
+    let title = env.tokens.typography.get(TypeRole::PageTitle);
+    let band = title.size * NAME_BAND;
+    let aspect = (ui.available_width() / band).max(1.0);
+    let face = sample_face(snapshot, family);
+    let loader = library.faces.clone();
+    let name: &str = &family.name;
+    let points = title.size;
+    Grid::new(&HEADER_COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
+        Picture::painter(name.to_owned(), ThumbAspect::from_ratio(aspect), |cx, rect| {
+            match face.map(|face| loader.shown(cx, snapshot, face)) {
+                Some(Shown::Ready(font)) => paint_sample(cx, rect, Sample { text: name, font: &font, points, color: DataColor::new(cx.ink()) }),
+                Some(Shown::Loading) => {}
+                // A face that can't be drawn shows the name in the interface's face.
+                _ => cx.with_draw(|draw| {
+                    draw.text(rect, &TextRun::new(name).role(TypeRole::PageTitle).elide());
+                }),
+            }
         })
-        .show(ui, |ui, _| {
-            Text::new(name.clone()).role(TypeRole::BodyStrong).show(ui);
-        });
+        .extent(PictureSize::Fill)
+        .show(ui);
+        IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).show(ui);
+    });
+    let count = u64::from(family.faces.end - family.faces.start);
+    let mut subtitle = words.styles.text(count, &env.format().integer(count)).to_string();
+    if let Some(place) = place_of(library, snapshot, family, words) {
+        subtitle = format!("{subtitle}{}{place}", words.detail_join.as_str());
+    }
+    Text::new(subtitle).shade(Shade::Muted).show(ui);
+}
+
+/// Where the family's files are: the library folder of its first face's preferred copy, or
+/// "Installed" for a family installed on the system.
+fn place_of(library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Option<String> {
+    let activity = library.activation.index().of(snapshot, &family.key);
+    if activity.installed > 0 && activity.installed >= activity.faces {
+        return Some(words.badge_installed.as_str().to_owned());
+    }
+    let face = sample_face(snapshot, family)?;
+    let (file, _) = snapshot.preferred(face)?;
+    let folders = &library.marks().data().folders;
+    let root = folders.iter().filter(|folder| file.key.path.starts_with(&folder.path)).max_by_key(|folder| folder.path.as_os_str().len())?;
+    Some(sidebar::folder_name(&root.path))
+}
+
+/// The family's facts: format, designer, foundry, version, scripts, when it was added and how it
+/// looks. Facts with no value are left out.
+fn about(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+    let faces = snapshot.faces_of(family);
+    let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned);
+    let looks: Vec<&str> = (0..u32::BITS)
+        .map(|bit| 1u32 << bit)
+        .filter(|bit| family.auto_tags & bit != 0)
+        .filter_map(|bit| super::view::tag_word(bit, words))
+        .map(Label::as_str)
+        .collect();
+    let facts = [
+        (&words.fact_format, formats(snapshot, faces)),
+        (&words.fact_designer, scanned.and_then(|face| face.designer.clone())),
+        (&words.fact_foundry, scanned.and_then(|face| face.manufacturer.clone())),
+        (&words.fact_version, scanned.and_then(|face| face.version.clone())),
+        (&words.fact_scripts, scripts(family.scripts, words)),
+        (&words.fact_added, added(ui, faces)),
+        (&words.fact_looks, (!looks.is_empty()).then(|| looks.join(words.outcome_join.as_str()))),
+    ];
+    fact_grid(ui, &facts);
+}
+
+/// Each fact with a value as a muted caption beside its value, which can be selected and copied.
+fn fact_grid(ui: &mut Ui, facts: &[(&Label, Option<String>)]) {
+    Grid::new(&FACT_COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
+        for (caption, value) in facts {
+            let Some(value) = value.as_deref().filter(|value| !value.trim().is_empty()) else { continue };
+            Text::new((*caption).clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+            SelectableText::new((*caption).clone(), value).show(ui);
+        }
+    });
+}
+
+/// The file formats of the faces' preferred copies, from their file names: "TTF", "OTF, TTC".
+fn formats(snapshot: &Snapshot, faces: &[FaceRecord]) -> Option<String> {
+    let formats: BTreeSet<String> = faces.iter().filter_map(|face| format_of(snapshot, face)).collect();
+    (!formats.is_empty()).then(|| formats.into_iter().collect::<Vec<_>>().join(", "))
+}
+
+/// The file format of `face`'s preferred copy, from its file name.
+fn format_of(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
+    let (file, _) = snapshot.preferred(face)?;
+    Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
+}
+
+/// The ISO 15924 codes of the scripts in `scripts`.
+fn scripts(scripts: u128, words: &LibraryWords) -> Option<String> {
+    let codes: Vec<&str> = script_codes().filter(|(_, bit)| scripts & bit != 0).map(|(code, _)| code).collect();
+    (!codes.is_empty()).then(|| codes.join(words.outcome_join.as_str()))
+}
+
+/// The day the library first saw the first of `faces`, in the user's date format.
+fn added(ui: &Ui, faces: &[FaceRecord]) -> Option<String> {
+    let day = faces.iter().map(|face| face.added_day).filter(|&day| day > 0).min()?;
+    let at = DateTime::from_unix(i64::from(day) * 86_400, TimeZone::Utc);
+    Some(Env::of(ui).dates().format(at, DateStyle::DATE))
+}
+
+/// The activation switch with the words for where the family's activation stands, then the
+/// family menu and the favourite star.
+fn activation_line(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+    let env = Env::of(ui);
+    let format = env.format();
+    let activity = library.activation.index().of(snapshot, &family.key);
+    let state = activation_words(&activity, words, format);
+    let refused = library.activation.refused(words);
+    let faces = super::view::faces_of(snapshot, std::slice::from_ref(&family.key));
+    let favourite = marks_ui::favourite_edit(library.marks(), faces);
+    let is_favourite = matches!(favourite, Edit::Remove(..));
+    let writable = library.marks().read_only().is_none();
+    let name = &[("family", &*family.name)];
+    let mut change = None;
+    let mut star = false;
+    let mut menu_opener = None;
+    Grid::new(&ACTIVATION_COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
+        if activity.activatable() == 0 {
+            Text::new(state.clone()).show(ui);
+        } else {
+            let on = activity.on();
+            let value = if on >= activity.activatable() {
+                Mixed::Same(true)
+            } else if on > 0 || activity.pending > 0 || activity.needs_attention() {
+                Mixed::Mixed
+            } else {
+                Mixed::Same(false)
+            };
+            let switch = Switch::new(Bind::given(value)).label(state.clone());
+            let switch = match &refused {
+                Some(why) => switch.enabled(false).tooltip(why.clone()),
+                None => switch,
+            };
+            change = switch.show(ui).value().copied();
+        }
+        menu_opener = Some(IconButton::new(IconId::new("more")).label(words.family_menu.clone()).show(ui));
+        let (icon, label) =
+            if is_favourite { ("star_filled", words.unfavourite_family.fill(name)) } else { ("star", words.favourite_family.fill(name)) };
+        let button = IconButton::new(IconId::new(icon)).label(label).selected(is_favourite).enabled(writable);
+        let button = if writable { button } else { button.tooltip(words.marks_read_only.clone()) };
+        star = button.show(ui).clicked();
+    });
+    if let Some(opener) = menu_opener {
+        let menu = Menu::new(words.family_menu.clone()).opened_by(&opener, Trigger::Click);
+        marks_ui::family_menu_over(ui, library, snapshot, menu, family.key.clone(), vec![family.key.clone()], words);
+    }
+    if let Some(on) = change {
+        let change = if on { Change::Activate } else { Change::Deactivate };
+        library.change_activation(&Target::Families(vec![family.key.clone()]), change);
+    }
+    if star {
+        library.ask(Action::Marks(Request::Edit(favourite)));
+    }
+}
+
+/// Where the family's activation stands, in words.
+fn activation_words(activity: &FamilyActivity, words: &LibraryWords, format: &craft::i18n::Format) -> String {
+    let (on, total) = (activity.on(), activity.activatable());
+    if total == 0 {
+        return if activity.installed > 0 { words.details_system.as_str().to_owned() } else { words.details_not_active.as_str().to_owned() };
+    }
+    if activity.pending > 0 {
+        return words.badge_pending.as_str().to_owned();
+    }
+    if activity.needs_attention() {
+        let n = u64::from(activity.troubled());
+        return words.details_waiting.text(n, &format.integer(n)).to_string();
+    }
+    if on >= total {
+        return words.details_all_active.as_str().to_owned();
+    }
+    if on > 0 {
+        let counts = [("on", format.integer(on)), ("total", format.integer(total))];
+        let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        return words.badge_partly.fill(&counts).to_string();
+    }
+    words.details_not_active.as_str().to_owned()
+}
+
+/// The collections (each with its colour) and the tags that hold some face of the family, as
+/// chips; a click opens that collection or tag.
+fn marks(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+    let faces = super::view::faces_of(snapshot, std::slice::from_ref(&family.key));
+    let holds = |members: &[craft_font_library::FaceId]| members.iter().any(|member| faces.contains(member));
+    let data = library.marks().data();
+    let collections: Vec<_> = data.collections.iter().filter(|c| holds(&c.members)).map(|c| (c.id, c.name.clone(), c.colour)).collect();
+    let tags: Vec<_> = data.tags.iter().filter(|t| holds(&t.members)).map(|t| (t.id, t.name.clone())).collect();
+    if collections.is_empty() && tags.is_empty() {
+        return;
+    }
+    let colours = marks_ui::palette(ui.ctx());
+    let mut open = None;
+    Row::new().wrap(true).gap(Gap::Inline).label(words.details_marks.clone()).show(ui, |ui, _| {
+        for (id, name, colour) in &collections {
+            let mut chip = Button::new(name.clone()).variant(Variant::look(Emphasis::Soft, Tone::Neutral));
+            if let Some((_, swatch)) = colours.get(usize::from(*colour) % colours.len().max(1)) {
+                chip = chip.icon(IconSpec::svg(IconId::new("circle_filled")).color(*swatch));
+            }
+            if chip.show(ui).clicked() {
+                open = Some(View::Collection(*id));
+            }
+        }
+        for (id, name) in &tags {
+            if Button::new(name.clone()).variant(Variant::SECONDARY).show(ui).clicked() {
+                open = Some(View::Tag(*id));
+            }
+        }
+    });
+    if let Some(view) = open {
+        library.place = Place::Library(view);
+    }
+}
+
+/// The Info tab: the family's facts, then each face's: its style, PostScript name, version, file,
+/// file size, format, copies and what the integrity check found.
+fn info(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+    let env = Env::of(ui);
+    let units = env.units();
+    let format = env.format();
+    let faces = snapshot.faces_of(family);
+    let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned);
+    let family_facts = [
+        (&words.fact_designer, scanned.and_then(|face| face.designer.clone())),
+        (&words.fact_foundry, scanned.and_then(|face| face.manufacturer.clone())),
+        (&words.fact_scripts, scripts(family.scripts, words)),
+        (&words.fact_added, added(ui, faces)),
+    ];
+    Section::new(words.details_family.clone()).initially_open(true).show(ui, |ui, _| fact_grid(ui, &family_facts));
+    for face in faces {
+        let Some((file, scanned)) = snapshot.preferred(face) else { continue };
+        let copies = snapshot.copies(face).len() as u64;
+        let findings = match &file.check {
+            Some(Check::Ok) => Some(words.fact_no_findings.as_str().to_owned()),
+            Some(Check::Warn(issues) | Check::Damaged(issues)) => {
+                Some(issues.iter().map(|issue| styles::issue_text(issue, words)).collect::<Vec<_>>().join(words.outcome_join.as_str()))
+            }
+            None => None,
+        };
+        let facts = [
+            (&words.fact_postscript, scanned.postscript_name.clone()),
+            (&words.fact_version, scanned.version.clone()),
+            (&words.fact_file, Some(file.key.path.display().to_string())),
+            (&words.fact_size, Some(units.file_size(file.key.stamp.len))),
+            (&words.fact_format, format_of(snapshot, face)),
+            (&words.fact_copies, (copies > 1).then(|| format.integer(copies))),
+            (&words.fact_checks, findings),
+        ];
+        Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| fact_grid(ui, &facts));
+    }
 }

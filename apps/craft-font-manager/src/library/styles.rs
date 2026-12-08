@@ -1,6 +1,5 @@
-//! The styles list: the body shows the faces of one family in place of the grid, each with its
-//! sample, the words for where its activation stands, what the integrity check found, and a
-//! toggle. Back, or Escape, returns to the grid with the family still selected.
+//! The details pane's Styles tab: the faces of the pane's family, each with its sample, the words
+//! for where its activation stands, what the integrity check found, and a toggle.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -9,33 +8,23 @@ use std::sync::Arc;
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
 use craft::egui::{Id, Ui};
 use craft::theme::variant::Tone;
-use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::Button;
-use craft::ui::contract::{CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
-use craft::ui::display::Text;
+use craft::ui::contract::{CollectionEvent, Props as _, Show as _, ShowCollection as _, Sizing, SpaceAction};
 use craft::ui::list::{List, ListRow, RowEvent, ThumbAspect, ThumbSize, TrailingFace, TrailingPart};
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::style::DataColor;
 use craft_font_activation::{ActivationState, Blocked, FaceState, Waiting};
 use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Snapshot};
 
+use super::Library;
 use super::activation::{Change, Target};
-use super::commands::LibraryCommand;
 use super::faces::{Sample, Shown, paint_sample};
-use super::{Library, Place, samples};
+use super::samples;
 use crate::words::LibraryWords;
 
-/// The family whose styles show, and the view it was opened from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Open {
-    family: FamilyKey,
-    place: Place,
-}
-
-/// What the styles list keeps between frames.
+/// What the Styles tab keeps between frames: the selected faces, of the family it showed last.
 #[derive(Default)]
 pub struct State {
-    pub(super) open: Option<Open>,
+    family: Option<FamilyKey>,
     selection: Selection<FaceId>,
 }
 
@@ -48,34 +37,6 @@ const TOGGLE: TrailingPart = TrailingPart::new(0);
 
 fn list_id() -> Id {
     Id::unique("library-styles")
-}
-
-impl Library {
-    /// Shows the styles of `family` in place of the grid.
-    pub(crate) fn show_styles(&mut self, family: FamilyKey) {
-        self.styles.selection = Selection::default();
-        self.styles.open = Some(Open { family, place: self.place.clone() });
-    }
-
-    /// Opens the styles of the family `ShowStyles` acts on: the one a context menu was opened on,
-    /// else the first selected.
-    pub(crate) fn open_styles_for_command(&mut self, from_menu: bool) {
-        let menu = if from_menu { self.menu_target.take() } else { None };
-        let key = match menu {
-            Some(Target::Families(keys)) => keys.into_iter().next(),
-            _ => self.selection.items.first().cloned(),
-        };
-        if let Some(key) = key {
-            self.show_styles(key);
-        }
-    }
-
-    /// Closes the styles list, keeping its family selected.
-    pub(crate) fn close_styles(&mut self) {
-        if let Some(open) = self.styles.open.take() {
-            self.selection = Selection::single(open.family);
-        }
-    }
 }
 
 /// The faces of one family, in order.
@@ -101,24 +62,16 @@ impl DisplayOrder<FaceId> for Rows {
 
 impl ItemSource<FaceId> for Rows {}
 
-/// Shows the styles list when one is open, and says whether it did. It closes itself when the
-/// family or the view it was opened from is gone.
-pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> bool {
-    let Some(open) = library.styles.open.clone() else { return false };
+/// Shows the faces of the family `key` as a list as tall as its rows.
+pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &FamilyKey) {
     let snapshot = Arc::clone(&library.snapshot);
-    let family = snapshot.family(&open.family);
-    if library.place != open.place || family.is_none() {
-        library.styles.open = None;
-        return false;
+    let Some(family) = snapshot.family(key) else { return };
+    if library.styles.family.as_ref() != Some(key) {
+        library.styles = State { family: Some(key.clone()), selection: Selection::default() };
     }
-    let Some(family) = family else { return false };
     let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
     let name = family.name.to_string();
 
-    Bar::new(words.styles_title.fill(&[("family", &name)]), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        Button::command(LibraryCommand::CloseStyles).icon(IconId::new("chevron_left")).show(ui);
-        Text::new(words.styles_title.fill(&[("family", &name)])).show(ui);
-    });
     if cfg!(windows) && faces.iter().any(|face| library.activation.state().face(face.id) != &FaceState::Inactive) {
         Notice::new(Tone::Info, words.styles_windows_note.clone()).layout(NoticeLayout::Bar).show(ui);
     }
@@ -140,6 +93,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> 
 
     let out = List::<FaceId>::new(words.styles_list.fill(&[("family", &name)]))
         .id(list_id())
+        .sizing(Sizing::FillWidth)
         .header(false)
         .empty(words.styles_none.clone())
         .space(SpaceAction::ActivateLead)
@@ -203,7 +157,6 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> 
         let change = if activate { Change::Activate } else { Change::Deactivate };
         library.change_activation(&Target::Faces(vec![id]), change);
     }
-    true
 }
 
 /// What a toggle of a face in `state` does: `None` while it can't change.

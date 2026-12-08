@@ -157,8 +157,6 @@ craft::ui::words! {
         layout_tiles: "fontLibrary.layoutTiles" = "Tiles";
         too_large: "fontLibrary.tooLarge" = "Too large to preview";
         unreadable: "fontLibrary.unreadable" = "Can't be previewed";
-        show_styles: "fontLibrary.showStyles" = "Show Styles";
-        styles_title: template "fontLibrary.stylesTitle" = "Styles of {family}";
         styles_list: template "fontLibrary.stylesList" = "{family} styles";
         styles_none: "fontLibrary.stylesNone" = "This family has no styles.";
         styles_windows_note: "fontLibrary.stylesWindowsNote" = "An active font's file can't be moved or renamed. Deactivate it first.";
@@ -341,5 +339,30 @@ craft::ui::words! {
         hint_smart_filters: "fontLibrary.hintSmartFilters" = "Saved searches by language, category, activation…";
         hint_tags: "fontLibrary.hintTags" = "Drag fonts onto a tag to mark them";
         hint_folders: "fontLibrary.hintFolders" = "Drop a folder of fonts here or use Add › Add Folder";
+        // The details pane.
+        details_about: "fontLibrary.detailsAbout" = "About this font";
+        details_tabs: "fontLibrary.detailsTabs" = "Details tabs";
+        details_styles_tab: "fontLibrary.detailsStylesTab" = "Styles";
+        details_info_tab: "fontLibrary.detailsInfoTab" = "Info";
+        details_family: "fontLibrary.detailsFamily" = "Family";
+        details_marks: "fontLibrary.detailsMarks" = "Collections and tags";
+        details_activation: "fontLibrary.detailsActivation" = "Activation";
+        details_all_active: "fontLibrary.detailsAllActive" = "Active in all apps";
+        details_not_active: "fontLibrary.detailsNotActive" = "Not active";
+        details_system: "fontLibrary.detailsSystem" = "Installed — always available";
+        details_waiting: count "fontLibrary.detailsWaiting" = "Waiting: {n} wanted style isn't active" | "Waiting: {n} wanted styles aren't active";
+        fact_format: "fontLibrary.factFormat" = "Format";
+        fact_designer: "fontLibrary.factDesigner" = "Designer";
+        fact_foundry: "fontLibrary.factFoundry" = "Foundry";
+        fact_version: "fontLibrary.factVersion" = "Version";
+        fact_scripts: "fontLibrary.factScripts" = "Scripts";
+        fact_added: "fontLibrary.factAdded" = "Added";
+        fact_looks: "fontLibrary.factLooks" = "Looks";
+        fact_postscript: "fontLibrary.factPostscript" = "PostScript name";
+        fact_file: "fontLibrary.factFile" = "File";
+        fact_size: "fontLibrary.factSize" = "File size";
+        fact_copies: "fontLibrary.factCopies" = "Copies";
+        fact_checks: "fontLibrary.factChecks" = "Integrity";
+        fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
     }
 }
