@@ -322,6 +322,22 @@ pub fn paint_wrapped_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: 
     painter.painter.with_clip_rect(clip).galley(Pos2::new(x, top), laid.galley, painter.ink());
 }
 
+/// A sample laid out as a block of lines, and where the block's top left sits.
+pub struct Block {
+    pub galley: Arc<Galley>,
+    pub at: Pos2,
+}
+
+/// `sample` at exactly its size, wrapped to the width of `rect` from its top, the lines placed
+/// across `rect` by `align` in the text's own direction. For text typed in the face: lines that
+/// don't fit the height run past it rather than shrink.
+pub fn lay_out_block(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) -> Block {
+    let side = side_of(align, sample.text);
+    let laid = lay_out(painter, &sample, sample.points, Breaks { wrap: Some(rect.width()), elide: false, side });
+    let x = rect.left() + (rect.width() - laid.size().x).max(0.0) * side.share();
+    Block { galley: laid.galley, at: Pos2::new(x, rect.top()) }
+}
+
 /// The side of a sample's band its lines keep to.
 #[derive(Clone, Copy)]
 enum Side {
