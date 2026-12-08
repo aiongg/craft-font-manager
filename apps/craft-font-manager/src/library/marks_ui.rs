@@ -330,6 +330,29 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
     }
 }
 
+/// The rows of an Add to Collection or Add to Tag menu: one per mark, then the row that makes a
+/// new one. Each asks to put `faces` in its mark.
+pub(super) fn add_rows(ui: &mut Ui, marks: &[(MarkId, String)], collection: bool, new: &Label, faces: &[FaceId], asks: &mut Vec<Request>) {
+    for (id, name) in marks {
+        if MenuItem::new(Label::from(name.clone())).show(ui).ran {
+            let mark = if collection { Mark::Collection(*id) } else { Mark::Tag(*id) };
+            asks.push(Request::Edit(Edit::Add(mark, faces.to_vec())));
+        }
+    }
+    if !marks.is_empty() {
+        Divider::horizontal().show(ui);
+    }
+    if MenuItem::new(new.clone()).show(ui).ran {
+        asks.push(Request::Create { collection, faces: faces.to_vec() });
+    }
+}
+
+/// The collections and the tags as (id, name) pairs, for the rows `add_rows` shows.
+pub(super) fn mark_names(library: &Library) -> (Vec<(MarkId, String)>, Vec<(MarkId, String)>) {
+    let data = library.marks.data();
+    (data.collections.iter().map(|c| (c.id, c.name.clone())).collect(), data.tags.iter().map(|t| (t.id, t.name.clone())).collect())
+}
+
 /// The context menu of the families `request` names: the selection when the request's family is
 /// in it, else that family alone. Each acts on all the faces of those families.
 pub(super) fn family_menu(
@@ -344,9 +367,7 @@ pub(super) fn family_menu(
     let keys = if library.selection.contains(&request.key) { library.selection.items.clone() } else { vec![request.key.clone()] };
     let faces = super::view::faces_of(snapshot, &keys);
     let off = library.marks.read_only().is_some();
-    let data = library.marks.data();
-    let collections: Vec<(MarkId, String)> = data.collections.iter().map(|c| (c.id, c.name.clone())).collect();
-    let tags: Vec<(MarkId, String)> = data.tags.iter().map(|t| (t.id, t.name.clone())).collect();
+    let (collections, tags) = mark_names(library);
     let favourite = favourite_edit(&library.marks, faces.clone());
     let viewing = match &library.place {
         Place::Library(view) => Mark::of_view(view).filter(|mark| *mark != Mark::Favourite),
@@ -367,20 +388,7 @@ pub(super) fn family_menu(
                 item(label.clone(), true, words).show(ui);
                 continue;
             }
-            Menu::submenu_row(ui, label.clone(), |ui, _| {
-                for (id, name) in marks {
-                    if MenuItem::new(Label::from(name.clone())).show(ui).ran {
-                        let mark = if collection { Mark::Collection(*id) } else { Mark::Tag(*id) };
-                        asks.push(Request::Edit(Edit::Add(mark, faces.clone())));
-                    }
-                }
-                if !marks.is_empty() {
-                    Divider::horizontal().show(ui);
-                }
-                if MenuItem::new(new.clone()).show(ui).ran {
-                    asks.push(Request::Create { collection, faces: faces.clone() });
-                }
-            });
+            Menu::submenu_row(ui, label.clone(), |ui, _| add_rows(ui, marks, collection, new, &faces, &mut asks));
         }
         if let Some(mark) = viewing {
             let label = if matches!(mark, Mark::Collection(_)) { &words.remove_from_collection } else { &words.remove_from_tag };
