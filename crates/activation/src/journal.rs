@@ -1,0 +1,396 @@
+//! The journal protocol over the ledger, so a crash at any point leaves a state [`Journal::settle`]
+//! can finish.
+//!
+//! A batch is written in three steps, one ledger write each: (1) the files to register are listed
+//! as `adding` with the artifact they will make, the files to unregister marked `removing`, and the
+//! intents changed; (2) the system calls are made; (3) the outcome is written: `active`, or the
+//! entry dropped. At start, `settle` checks every `adding` entry against the system and the file's
+//! sha256 and keeps it as `active` or undoes it, and undoes every `removing` entry again. Because
+//! every system call is idempotent, undoing again is always safe.
+//!
+//! Nothing is written, and no system call made, while the journal is read-only: when the ledger
+//! can't be used, when another process holds the activation lock, or when the folder can't be.
+
+use std::fmt;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use craft_font_library::{FaceId, Stamp};
+use serde_json::Map;
+
+use crate::backend::{Artifact, FileJob, OsError, OsFonts};
+use crate::ledger::{FileState, Intent, Ledger, LedgerFile, LedgerStore, Unusable};
+use crate::lock::ActivationLock;
+
+/// Why activation can't be changed from this process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadOnly {
+    /// The ledger is unreadable or newer; it is left as it is.
+    Ledger(Unusable),
+    /// Another process holds the activation lock.
+    OtherInstance,
+    /// The activation folder can't be created or locked (the reason).
+    Folder(String),
+}
+
+impl fmt::Display for ReadOnly {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ledger(Unusable::Unreadable(why)) => write!(f, "the activation ledger can't be read: {why}"),
+            Self::Ledger(Unusable::Newer(v)) => write!(f, "a newer version of the app wrote the activation ledger (version {v})"),
+            Self::OtherInstance => f.write_str("another window manages activation"),
+            Self::Folder(why) => write!(f, "the activation folder can't be used: {why}"),
+        }
+    }
+}
+
+/// Why a journal operation did not happen.
+#[derive(Debug)]
+pub enum JournalError {
+    /// The journal is read-only; nothing was changed.
+    ReadOnly(ReadOnly),
+    /// The ledger could not be written. Before the system calls this means nothing changed;
+    /// after them, the in-memory ledger holds the outcome and the next write or `settle` catches
+    /// the file up.
+    Io(io::Error),
+}
+
+impl fmt::Display for JournalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ReadOnly(why) => write!(f, "activation is read-only: {why}"),
+            Self::Io(e) => write!(f, "the activation ledger could not be saved: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for JournalError {}
+
+/// A file to register, with what the ledger records about it.
+#[derive(Clone, Debug)]
+pub struct NewFile {
+    /// What the backend needs.
+    pub job: FileJob,
+    /// The file's stamp when `job.sha256` was computed.
+    pub stamp: Stamp,
+    /// Every face in the file.
+    pub faces: Vec<FaceId>,
+    /// Their PostScript names.
+    pub postscript: Vec<String>,
+}
+
+/// One batch of changes, written and applied together.
+#[derive(Clone, Debug, Default)]
+pub struct Batch {
+    /// Faces the user now wants active.
+    pub want: Vec<FaceId>,
+    /// Faces the user no longer wants.
+    pub unwant: Vec<FaceId>,
+    /// Files to unregister, by path; unregistered before `register` runs.
+    pub unregister: Vec<PathBuf>,
+    /// Files to register.
+    pub register: Vec<NewFile>,
+}
+
+/// What a batch did, per file, in the batch's order.
+#[derive(Debug, Default)]
+pub struct Applied {
+    /// The outcome of each `unregister` path; an unlisted path is `Ok`.
+    pub unregistered: Vec<(PathBuf, Result<(), OsError>)>,
+    /// The outcome of each `register` file; a file already active with the same sha256 is `Ok`
+    /// without a system call.
+    pub registered: Vec<(PathBuf, Result<(), OsError>)>,
+}
+
+/// What `settle` did.
+#[derive(Debug, Default)]
+pub struct Settled {
+    /// Files found registered and unchanged, now `active`.
+    pub kept: Vec<PathBuf>,
+    /// Files unregistered and dropped from the ledger.
+    pub undone: Vec<PathBuf>,
+    /// Files the system would not unregister; their entries stay for the next start.
+    pub failed: Vec<(PathBuf, OsError)>,
+}
+
+/// The ledger of one activation folder, with the lock that lets this process change it.
+#[derive(Debug)]
+pub struct Journal {
+    store: LedgerStore,
+    lock: ActivationLock,
+    ledger: Ledger,
+    read_only: Option<ReadOnly>,
+    stamp: Option<Stamp>,
+}
+
+impl Journal {
+    /// Opens the activation folder `dir` (`<data dir>/activation`), creating it, taking the lock
+    /// and reading the ledger. Never fails: problems make the journal read-only.
+    pub fn open(dir: impl Into<PathBuf>) -> Journal {
+        let store = LedgerStore::new(dir);
+        let lock = match std::fs::create_dir_all(store.dir()) {
+            Ok(()) => ActivationLock::acquire(store.dir()),
+            Err(e) => ActivationLock::Failed(e.to_string()),
+        };
+        let mut journal = Journal { store, lock, ledger: Ledger::default(), read_only: None, stamp: None };
+        journal.load();
+        journal
+    }
+
+    fn load(&mut self) {
+        self.stamp = self.store.stamp();
+        match self.store.load() {
+            Ok(ledger) => {
+                self.ledger = ledger;
+                self.read_only = match &self.lock {
+                    ActivationLock::Held(_) | ActivationLock::Unsupported => None,
+                    ActivationLock::Elsewhere => Some(ReadOnly::OtherInstance),
+                    ActivationLock::Failed(why) => Some(ReadOnly::Folder(why.clone())),
+                };
+            }
+            Err(why) => {
+                log::warn!("activation is read-only: {}", ReadOnly::Ledger(why.clone()));
+                self.read_only = Some(ReadOnly::Ledger(why));
+            }
+        }
+    }
+
+    /// The ledger as last read or written.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    /// Why this process can't change activation; `None` when it can.
+    pub fn read_only(&self) -> Option<&ReadOnly> {
+        self.read_only.as_ref()
+    }
+
+    /// Reads the ledger again if its file changed since the last read or write (another window
+    /// wrote it, or the user replaced it); returns whether it did.
+    pub fn reload_if_changed(&mut self) -> bool {
+        if self.store.stamp() == self.stamp {
+            return false;
+        }
+        self.load();
+        true
+    }
+
+    /// Replaces an unusable ledger with its backup (the unusable one is set aside), and becomes
+    /// writable if this process holds the lock.
+    pub fn restore_backup(&mut self) -> Result<(), Unusable> {
+        self.store.restore_backup()?;
+        self.load();
+        Ok(())
+    }
+
+    fn writable(&self) -> Result<(), JournalError> {
+        match &self.read_only {
+            Some(why) => Err(JournalError::ReadOnly(why.clone())),
+            None => Ok(()),
+        }
+    }
+
+    fn save(&mut self) -> Result<(), JournalError> {
+        let saved = self.store.save(&self.ledger);
+        self.stamp = self.store.stamp();
+        saved.map_err(JournalError::Io)
+    }
+
+    /// Changes intents, integrity results or choices in one write. File entries change only
+    /// through [`Journal::apply`] and [`Journal::settle`].
+    pub fn update(&mut self, change: impl FnOnce(&mut Ledger)) -> Result<(), JournalError> {
+        self.writable()?;
+        let before = self.ledger.clone();
+        change(&mut self.ledger);
+        self.save().inspect_err(|_| self.ledger = before)
+    }
+
+    /// Applies a batch with the journal protocol: one ledger write before the system calls, one
+    /// after, and one `refresh`.
+    pub fn apply(&mut self, os: &dyn OsFonts, batch: Batch) -> Result<Applied, JournalError> {
+        self.writable()?;
+        let before = self.ledger.clone();
+        let mut applied = Applied::default();
+
+        // Step 1: plan and write.
+        let mut removing = Vec::new();
+        for path in batch.unregister {
+            match self.ledger.files.iter_mut().find(|f| f.path == path && f.state == FileState::Active) {
+                Some(entry) => {
+                    entry.state = FileState::Removing;
+                    removing.push((path, entry.artifact.clone()));
+                }
+                None => applied.unregistered.push((path, Ok(()))),
+            }
+        }
+        let mut adding = Vec::new();
+        for new in batch.register {
+            let path = new.job.path.clone();
+            let listed = self.ledger.files.iter().find(|f| f.path == path && f.state != FileState::Removing);
+            if let Some(entry) = listed {
+                let done = entry.state == FileState::Active && entry.sha256 == new.job.sha256;
+                let outcome = if done { Ok(()) } else { Err(OsError::Failed("the ledger already lists this file; unregister it first".into())) };
+                applied.registered.push((path, outcome));
+                continue;
+            }
+            match os.artifact(&new.job) {
+                Ok(artifact) => {
+                    self.ledger.files.push(LedgerFile {
+                        path,
+                        sha256: new.job.sha256.clone(),
+                        stamp: new.stamp,
+                        faces: new.faces,
+                        postscript: new.postscript,
+                        state: FileState::Adding,
+                        artifact,
+                        extra: Map::new(),
+                    });
+                    adding.push(new.job);
+                }
+                Err(e) => applied.registered.push((path, Err(e))),
+            }
+        }
+        self.ledger.intents.retain(|i| !batch.unwant.contains(&i.face));
+        let since = now();
+        for face in batch.want {
+            if !self.ledger.wants(face) {
+                self.ledger.intents.push(Intent { face, since, extra: Map::new() });
+            }
+        }
+        if let Err(e) = self.save() {
+            self.ledger = before;
+            return Err(e);
+        }
+        if removing.is_empty() && adding.is_empty() {
+            return Ok(applied);
+        }
+
+        // Step 2: the system calls.
+        let artifacts: Vec<Artifact> = removing.iter().map(|(_, a)| a.clone()).collect();
+        let unregistered = if artifacts.is_empty() { Vec::new() } else { os.unregister(&artifacts) };
+        let registered = if adding.is_empty() { Vec::new() } else { os.register(&adding) };
+
+        // Step 3: the outcome.
+        for (i, (path, _)) in removing.into_iter().enumerate() {
+            let outcome = unregistered.get(i).cloned().unwrap_or_else(|| Err(OsError::Failed("no answer from the system".into())));
+            let at = self.ledger.files.iter().position(|f| f.path == path && f.state == FileState::Removing);
+            match (&outcome, at) {
+                (Ok(()), Some(at)) => {
+                    self.ledger.files.remove(at);
+                }
+                (Err(_), Some(at)) => {
+                    if let Some(entry) = self.ledger.files.get_mut(at) {
+                        entry.state = FileState::Active;
+                    }
+                }
+                (_, None) => {}
+            }
+            applied.unregistered.push((path, outcome));
+        }
+        for (i, job) in adding.into_iter().enumerate() {
+            let outcome = registered.get(i).cloned().unwrap_or_else(|| Err(OsError::Failed("no answer from the system".into())));
+            let at = self.ledger.files.iter().position(|f| f.path == job.path && f.state == FileState::Adding);
+            match (outcome, at) {
+                (Ok(artifact), Some(at)) => {
+                    if let Some(entry) = self.ledger.files.get_mut(at) {
+                        entry.state = FileState::Active;
+                        entry.artifact = artifact;
+                    }
+                    applied.registered.push((job.path, Ok(())));
+                }
+                (Err(e), Some(at)) => {
+                    self.ledger.files.remove(at);
+                    applied.registered.push((job.path, Err(e)));
+                }
+                (outcome, None) => applied.registered.push((job.path, outcome.map(|_| ()))),
+            }
+        }
+        let saved = self.save();
+        os.refresh();
+        saved.map(|()| applied)
+    }
+
+    /// Finishes whatever a crash interrupted: an `adding` file that is registered and still has
+    /// its sha256 becomes `active`, any other is unregistered and dropped; a `removing` file is
+    /// unregistered again and dropped. Run it at start, before anything else changes activation.
+    pub fn settle(&mut self, os: &dyn OsFonts) -> Result<Settled, JournalError> {
+        self.writable()?;
+        let mut settled = Settled::default();
+        let removing: Vec<&Artifact> = self.ledger.files.iter().filter(|f| f.state == FileState::Removing).map(|f| &f.artifact).collect();
+        let active: Vec<&Artifact> = self.ledger.files.iter().filter(|f| f.state == FileState::Active).map(|f| &f.artifact).collect();
+        let mut keep = Vec::new();
+        let mut undo = Vec::new();
+        let mut drop = Vec::new();
+        for (i, f) in self.ledger.files.iter().enumerate() {
+            match f.state {
+                FileState::Active => {}
+                FileState::Removing => undo.push(i),
+                // An artifact a `removing` entry undoes now would be gone right after the check.
+                FileState::Adding
+                    if !removing.contains(&&f.artifact) && os.is_registered(&f.artifact) && sha256_file(&f.path).as_ref() == Some(&f.sha256) =>
+                {
+                    keep.push(i)
+                }
+                // Another entry still holds this artifact: drop the entry, leave the system alone.
+                FileState::Adding if active.contains(&&f.artifact) => drop.push(i),
+                FileState::Adding => undo.push(i),
+            }
+        }
+        if keep.is_empty() && undo.is_empty() && drop.is_empty() {
+            return Ok(settled);
+        }
+        let artifacts: Vec<Artifact> = undo.iter().filter_map(|&i| self.ledger.files.get(i)).map(|f| f.artifact.clone()).collect();
+        let results = if artifacts.is_empty() { Vec::new() } else { os.unregister(&artifacts) };
+        for &i in &keep {
+            if let Some(f) = self.ledger.files.get_mut(i) {
+                f.state = FileState::Active;
+                settled.kept.push(f.path.clone());
+            }
+        }
+        let mut gone = drop;
+        for (n, &i) in undo.iter().enumerate() {
+            let Some(f) = self.ledger.files.get(i) else { continue };
+            match results.get(n).cloned().unwrap_or_else(|| Err(OsError::Failed("no answer from the system".into()))) {
+                Ok(()) => {
+                    gone.push(i);
+                    settled.undone.push(f.path.clone());
+                }
+                Err(e) => settled.failed.push((f.path.clone(), e)),
+            }
+        }
+        let mut i = 0;
+        self.ledger.files.retain(|_| {
+            i += 1;
+            !gone.contains(&(i - 1))
+        });
+        let saved = self.save();
+        os.refresh();
+        saved.map(|()| settled)
+    }
+}
+
+/// The sha256 of the file at `path`, read in pieces, as lowercase hex; `None` when it can't be
+/// read.
+pub fn sha256_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+
+    use sha2::{Digest, Sha256};
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 1 << 16];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(buf.get(..n)?),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
