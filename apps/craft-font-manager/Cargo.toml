@@ -1,6 +1,6 @@
 [package]
 name = "craft-font-manager-app"
-description = "Craft Font Manager: the fonts installed for the Craft App Suite, and Google Fonts to add"
+description = "Craft Font Manager: the fonts of the Craft App Suite, and the font collections to add to them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,14 +15,22 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-craft-font-manager = { workspace = true, features = ["egui"] }
-# Installed fonts for characters the interface faces lack, such as language names in their own
-# scripts in the language filter.
-craft-ui = { workspace = true, features = ["system_fonts"] }
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "persistence"] }
-egui = { workspace = true }
+craft = { workspace = true, features = [
+    "ui-app",
+    # Installed fonts for characters the interface faces lack, such as language names in their
+    # own scripts in the language filter.
+    "ui-system_fonts",
+    "font-manager",
+    "settings",
+    "theme-store",
+    "window",
+] }
+# Screen reader support in the window.
+eframe = { workspace = true, features = ["accesskit"] }
+env_logger = { workspace = true }
 log = { workspace = true }
-env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+serde = { workspace = true }
 
 [build-dependencies]
-craft-fonts-build = { workspace = true }
+craft-fonts-build = { workspace = true, features = ["subset"] }
+craft-i18n-build = { workspace = true }
