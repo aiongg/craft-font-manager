@@ -4,17 +4,23 @@
 pub mod activation;
 pub(crate) mod activation_ui;
 pub mod commands;
+pub mod details;
 pub mod faces;
 #[cfg(test)]
 mod flow_tests;
 pub mod folders;
+pub mod layout;
 pub mod marks_ui;
+pub mod rail;
+pub mod samplebar;
 pub mod samples;
 pub mod sidebar;
 mod smart_ui;
 pub mod styles;
 #[cfg(debug_assertions)]
 mod synthetic;
+pub mod toolbar;
+pub mod topbar;
 pub mod view;
 
 use std::hash::Hash;
@@ -26,15 +32,16 @@ use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::Context;
 use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::{Folder, Format};
-use craft::settings::SaveStatus;
+use craft::settings::{SaveStatus, SharedSettings};
 use craft_font_library::{
     Counts, FaceId, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot, Status, View,
 };
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
+use craft::ui::patterns::form_dialogs::{AboutInfo, Credits, HostedAbout};
 use craft::ui::runtime::env::Label;
 
-use crate::prefs::{self, DataPlace, LibraryView};
+use crate::prefs::{self, DataPlace, LibraryView, Prefs};
 use crate::words::LibraryWords;
 use folders::FolderNode;
 
@@ -78,6 +85,8 @@ pub enum Action {
     Dismiss,
     /// Change collections, tags or favourites.
     Marks(marks_ui::Request),
+    /// Show the About dialog.
+    About,
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -119,13 +128,16 @@ pub struct Library {
     tree: (u64, Vec<PathBuf>, Vec<FolderNode>),
     /// What the body shows.
     pub place: Place,
-    /// How the families show: the `library_view` settings, which the app keeps in step.
+    /// The app's settings, where the layout commands keep what they change.
+    settings: SharedSettings<Prefs>,
+    /// How the families show: the `library_view` settings, read from `settings` as the library
+    /// opens and saved there by [`Library::save_view`].
     pub view: LibraryView,
     /// The search text.
     pub search: String,
     /// The selected families.
     pub(crate) selection: Selection<FamilyKey>,
-    /// How many families the body shows and how many of them are selected, for the status bar.
+    /// How many families the body shows and how many of them are selected, for the sample bar.
     pub(crate) shown: (usize, usize),
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
@@ -154,30 +166,43 @@ pub struct Library {
     pub(crate) styles: styles::State,
     /// What the activation dialogs, notices and settings keep between frames.
     pub(crate) activation_ui: activation_ui::State,
+    /// Whether the user closed the details pane.
+    pub(crate) details: details::State,
+    /// What the top bar keeps between frames.
+    pub(crate) topbar: topbar::State,
 }
 
 impl Library {
     /// Opens the user's data and starts the library service over its folders; the service wakes
-    /// `ctx` when it has something new. `language` decides how search folds text.
-    pub fn new(ctx: &Context, language: &str) -> Self {
+    /// `ctx` when it has something new. `language` decides how search folds text; `settings` are
+    /// the app's.
+    pub fn new(ctx: &Context, language: &str, settings: SharedSettings<Prefs>) -> Self {
         let place = prefs::data_place();
         let setup = activation::Setup::for_app(&place);
         let (marks, cache) = match place {
             DataPlace::Nowhere => (MarksStore::in_memory(), None),
             DataPlace::At { library, cache } => (MarksStore::open(library), cache),
         };
-        Library::with_marks(ctx, language, marks, cache, setup)
+        Library::with_marks(ctx, language, marks, cache, setup, settings)
     }
 
     /// The library over the user data `marks`, its index cached in the folder `cache`, with
-    /// activation through `setup`.
-    pub fn with_marks(ctx: &Context, language: &str, marks: MarksStore, cache: Option<PathBuf>, setup: activation::Setup) -> Self {
+    /// activation through `setup` and the app's `settings`.
+    pub fn with_marks(
+        ctx: &Context,
+        language: &str,
+        marks: MarksStore,
+        cache: Option<PathBuf>,
+        setup: activation::Setup,
+        settings: SharedSettings<Prefs>,
+    ) -> Self {
         let roots = roots_of(&marks);
         let wake = ctx.clone();
         let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
         let wake = ctx.clone();
         let activation = activation::Activation::start(setup, Arc::clone(&snapshot), Arc::new(move || wake.request_repaint()));
+        let view = settings.lock().get().library_view.clone();
         Library {
             service,
             marks,
@@ -186,7 +211,8 @@ impl Library {
             status: Status::default(),
             tree: (u64::MAX, Vec::new(), Vec::new()),
             place: Place::Library(View::All),
-            view: LibraryView::default(),
+            settings,
+            view,
             search: String::new(),
             selection: Selection::default(),
             shown: (0, 0),
@@ -206,7 +232,44 @@ impl Library {
             menu_target: None,
             styles: styles::State::default(),
             activation_ui: activation_ui::State::default(),
+            details: details::State::default(),
+            topbar: topbar::State::default(),
         }
+    }
+
+    /// Saves how the families show in the settings, when it changed. Call once per frame after the
+    /// window shows.
+    pub fn save_view(&self) {
+        let mut settings = self.settings.lock();
+        if settings.get().library_view != self.view {
+            let view = self.view.clone();
+            settings.update(|prefs| prefs.library_view = view);
+        }
+    }
+
+    /// Which side panes show beside the families.
+    pub fn panes_shown(&self) -> layout::Shown {
+        layout::Shown { sidebar: self.sidebar_shown(), details: self.details_family().is_some() }
+    }
+
+    /// Whether the sidebar shows beside the families.
+    pub fn sidebar_shown(&self) -> bool {
+        self.settings.lock().get().sidebar.shown
+    }
+
+    /// The selected family the details pane is about: the selection's lead, or its last family.
+    pub(crate) fn selection_lead(&self) -> Option<FamilyKey> {
+        let lead = self.selection.lead.as_ref().filter(|key| self.selection.contains(key));
+        lead.or_else(|| self.selection.items.last()).cloned()
+    }
+
+    /// The family the details pane shows: the selection's lead in a library place, unless the
+    /// user closed the pane on it.
+    pub(crate) fn details_family(&self) -> Option<FamilyKey> {
+        if !matches!(self.place, Place::Library(_)) {
+            return None;
+        }
+        self.selection_lead().filter(|key| self.details.closed_on.as_ref() != Some(key))
     }
 
     /// Reads what the service published since the last frame and moves the user's marks of
@@ -241,7 +304,7 @@ impl Library {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
             self.tree = (self.snapshot.generation, roots, nodes);
         }
-        // The status bar reads these counts before the body runs.
+        // The sample bar reads these counts before the body runs.
         if matches!(self.place, Place::Library(_)) {
             let families = self.families();
             self.shown = (families.len(), self.selection.items.len());
@@ -282,6 +345,7 @@ impl Library {
                 other => log::warn!("folder picker: {other:?}"),
             }
         }
+        let _ = dialogs.take::<HostedAbout>();
         if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>() {
             sidebar::take_remove_answer(self, &mut answer);
             smart_ui::take_delete_answer(self, &mut answer);
@@ -307,6 +371,11 @@ impl Library {
                 Action::Smart(ask) => smart_ui::carry_out(self, dialogs, words, cancel, ask),
                 Action::Dismiss => self.problem = None,
                 Action::Marks(request) => marks_ui::run(self, dialogs, words, cancel, format, request),
+                Action::About => {
+                    let info = AboutInfo::new(crate::NAME, words.about_blurb.clone(), env!("CARGO_PKG_VERSION"));
+                    // An About dialog that is open already stays as it is.
+                    let _ = dialogs.open_unless_open(HostedAbout::new(info, Credits::new(Vec::new(), Vec::new(), 0)));
+                }
             }
         }
     }

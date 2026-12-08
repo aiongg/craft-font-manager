@@ -24,7 +24,7 @@ use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 use super::activation::{Setup, Target};
 use super::commands::LibraryCommand;
 use super::marks_ui::{Edit, Mark, Request};
-use super::{Action, Library, Place, sidebar, view};
+use super::{Action, Library, Place, details, layout, sidebar, view};
 use crate::prefs::Prefs;
 use crate::words::LibraryWords;
 
@@ -56,12 +56,22 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
         let settings = &settings;
         AppShell::new(WindowKey::main())
             .body(move |ui, _, library: &mut Library| {
-                sidebar::beside(ui, settings, library, sidebar::show, |ui, library| {
-                    view::notices(ui, library, &body_words);
-                    view::families(ui, library, &body_words);
-                });
+                let shown = library.panes_shown();
+                layout::panes(
+                    ui,
+                    settings,
+                    shown,
+                    library,
+                    sidebar::show,
+                    |ui, library| {
+                        view::notices(ui, library, &body_words);
+                        view::families(ui, library, &body_words);
+                    },
+                    details::show,
+                );
             })
             .show(ui, library);
+        library.save_view();
         library.announce_activation(ui.ctx(), &words, env.format());
         super::activation_ui::show_settings(ui, library, settings);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel, env.format()));
@@ -116,10 +126,10 @@ fn open_library_with(
     marks.add_folder(&fonts.0).expect("the folder is added");
     let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
     let shared: Shared = Rc::new(RefCell::new(None));
-    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings));
+    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone()));
     fx.in_room(Room::Window).host(Arc::clone(&host));
     let setup = Setup::with_installed(Box::new(Arc::clone(fake)), ledger.0.clone(), installed);
-    *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None, setup));
+    *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None, setup, settings));
     // The library lists both families once the service has read the folder.
     let started = Instant::now();
     loop {
@@ -210,6 +220,35 @@ fn dragging_the_sidebar_s_divider_saves_its_width_and_a_new_window_opens_at_it()
 
     let (fx, _shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
     assert!((sidebar_width(&fx) - saved).abs() < 2.0, "a new window opens the sidebar at the saved width");
+}
+
+#[test]
+fn hiding_the_sidebar_by_its_command_keeps_the_selection_and_a_new_window_opens_without_it() {
+    let (fonts, ledger) = (temp_folder("hide-sidebar"), temp_folder("hide-sidebar-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    let hack = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        library.selection = Selection::single(hack.clone());
+        hack
+    };
+    fx.settle();
+    let families_width = |fx: &Fixture| fx.by_label("Font families").expect("the families are named").rect.width();
+    assert!(fx.by_label("Library sidebar").is_some(), "the sidebar starts shown");
+    let before = families_width(&fx);
+
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSidebar, FireSource::Key);
+    fx.settle();
+    assert!(fx.by_label("Library sidebar").is_none(), "the sidebar is hidden");
+    assert!(families_width(&fx) > before, "the families take the sidebar's room");
+    assert_eq!(shared.borrow().as_ref().expect("open").selection.items, [hack], "the family stays selected");
+    assert!(!prefs.lock().get().sidebar.shown, "the choice is in the settings");
+
+    let (fx, _shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    assert!(fx.by_label("Library sidebar").is_none(), "a new window opens without the sidebar");
 }
 
 #[test]

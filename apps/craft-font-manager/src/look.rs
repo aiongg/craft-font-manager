@@ -27,7 +27,7 @@ impl SuiteLook {
         let defaults = AppDefaults {
             theme: ThemePair::same(ThemeId::suite_default()),
             mode: ModeChoice::System,
-            size: Size::Compact,
+            size: Size::Comfortable,
             sizes: AppSizes::default(),
             set: ComponentSet::default(),
         };

@@ -11,11 +11,7 @@ use craft::i18n::Direction;
 use craft::keymap::KeymapCommands;
 use craft::prelude::{AppInfo, Host};
 use craft::settings::{SaveStatus, SharedSettings};
-use craft::ui::bars::{Bar, BarKind, StatusMessage};
-use craft::ui::buttons::Button;
 use craft::ui::contract::CommandSet as _;
-use craft::ui::contract::Show as _;
-use craft::ui::contract::ShowContainer as _;
 use craft::ui::fonts::EmbeddedFace;
 use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{Env, WindowKey};
@@ -23,7 +19,7 @@ use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::app::ShellApp;
 use craft::ui::shell::embed::CloseDecision;
-use craft::ui::shell::{AppShell, WindowDialogs};
+use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
 
 use crate::fonts::FontsView;
 use crate::library::commands::{Commands, LibraryCommand};
@@ -76,6 +72,7 @@ impl FontManager {
         let language = host.language_code().to_owned();
         let direction = if i18n.rtl(host.lang()) { Direction::Rtl } else { Direction::Ltr };
         install_interface_fonts(ctx, &language, CRAFT_FONTS);
+        let library = Library::new(ctx, &language, settings.clone());
         FontManager {
             ctx: ctx.clone(),
             host: Arc::new(host),
@@ -83,7 +80,7 @@ impl FontManager {
             look: SuiteLook::open(ctx),
             direction,
             panels,
-            views: Views { fonts: FontsView::new(ctx, &language), library: Library::new(ctx, &language) },
+            views: Views { fonts: FontsView::new(ctx, &language), library },
             commands: Commands::default(),
         }
     }
@@ -131,31 +128,36 @@ impl ShellApp for FontManager {
         let words = env.words::<LibraryWords>().clone();
         let cancel = env.words::<CommonWords>().cancel.clone();
         let focused = ui.ctx().input(|input| input.focused);
-        let shown = self.settings.lock().get().library_view.clone();
-        self.views.library.view = shown.clone();
         self.views.library.sync(focused);
+        let in_library = matches!(self.views.library.place, Place::Library(_));
         let settings = &self.settings;
         AppShell::new(WindowKey::main())
-            .status(
-                matches!(self.views.library.place, Place::Library(_)),
-                |views: &Views| Some(status_version(&views.library)),
-                |ui, _, views: &mut Views| status(ui, &views.library),
+            .top(Slot::new("top").size(SlotSize::OptionsBar), |_| None, |ui, _, views: &mut Views| library::topbar::show(ui, &mut views.library))
+            .bottom(
+                Slot::new("sample").size(SlotSize::OptionsBar).visible(in_library).label(words.sample_bar.clone()),
+                |views: &Views| Some(library::samplebar::version(&views.library)),
+                |ui, _, views: &mut Views| library::samplebar::show(ui, &mut views.library),
+            )
+            .start(
+                Slot::new("rail").size(SlotSize::RailWidth).label(words.rail.clone()),
+                |views: &Views| Some(library::rail::version(&views.library)),
+                |ui, _, views: &mut Views| library::rail::show(ui, &views.library),
             )
             .body_label(fonts)
             .body(|ui, _, views: &mut Views| {
-                library::sidebar::beside(
+                let shown = views.library.panes_shown();
+                library::layout::panes(
                     ui,
                     settings,
+                    shown,
                     views,
                     |ui, views| library::sidebar::show(ui, &mut views.library),
                     |ui, views| library::view::show(ui, &mut views.library, &mut views.fonts),
+                    |ui, views| library::details::show(ui, &mut views.library),
                 );
             })
             .show(ui, &mut self.views);
-        if self.views.library.view != shown {
-            let view = self.views.library.view.clone();
-            self.settings.lock().update(|prefs| prefs.library_view = view);
-        }
+        self.views.library.save_view();
         self.views.library.announce_activation(ui.ctx(), &words, env.format());
         library::activation_ui::show_settings(ui, &mut self.views.library, &self.settings);
         self.commands.update(&self.views.library, &words);
@@ -167,27 +169,4 @@ impl ShellApp for FontManager {
             panels.pump_with(dialogs, None::<&eframe::Frame>);
         });
     }
-}
-
-/// The version of what the status bar shows.
-fn status_version(library: &Library) -> u64 {
-    let (shown, selected) = library.shown;
-    (shown as u64) << 32 | selected as u64
-}
-
-/// The status bar: how many families the view shows, and how many of them are selected.
-fn status(ui: &mut Ui, library: &Library) {
-    let env = Env::of(ui);
-    let words = env.words::<LibraryWords>();
-    let format = env.format();
-    let (shown, selected) = (library.shown.0 as u64, library.shown.1 as u64);
-    let mut text = words.shown_families.text(shown, &format.integer(shown)).to_string();
-    if selected > 0 {
-        text.push_str(words.detail_join.as_str());
-        text.push_str(&words.selected_families.text(selected, &format.integer(selected)));
-    }
-    Bar::new(words.status.clone(), BarKind::Status).show(ui, |ui, _| {
-        StatusMessage::new(text.clone()).show(ui);
-        Button::command(LibraryCommand::Settings).show(ui);
-    });
 }

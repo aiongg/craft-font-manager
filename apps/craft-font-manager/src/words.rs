@@ -246,7 +246,6 @@ craft::ui::words! {
         match_smart_filter: template "fontLibrary.matchSmartFilter" = "Smart filter: {name}";
         match_folder: template "fontLibrary.matchFolder" = "Folder: {name}";
         detail_join: "fontLibrary.detailJoin" = " · ";
-        status: "fontLibrary.status" = "Library status";
         shown_families: count "fontLibrary.shownFamilies" = "{n} family" | "{n} families";
         selected_families: count "fontLibrary.selectedFamilies" = "{n} selected" | "{n} selected";
         active_view: "fontLibrary.activeView" = "Active";
@@ -314,6 +313,18 @@ craft::ui::words! {
         act_quit: "fontLibrary.actQuit" = "Deactivate all fonts when the app quits";
         act_deactivate_now: "fontLibrary.actDeactivateNow" = "Deactivate All Now";
         act_settings_title: "fontLibrary.actSettingsTitle" = "Settings";
+        panes: "fontLibrary.panes" = "Library panes";
+        details: "fontLibrary.details" = "Details";
+        resize_details: "fontLibrary.resizeDetails" = "Resize details";
+        top_bar: "fontLibrary.topBar" = "Search and menus";
+        app_menu: "fontLibrary.appMenu" = "App Menu";
+        help: "fontLibrary.help" = "Help";
+        about: "fontLibrary.about" = "About Craft Font Manager";
+        about_blurb: "fontLibrary.aboutBlurb" = "The fonts of the Craft App Suite, and the font collections to add to them.";
+        sort_filter: "fontLibrary.sortFilter" = "Sort and Filter";
+        rail: "fontLibrary.rail" = "Window actions";
+        sample_bar: "fontLibrary.sampleBar" = "Sample bar";
+        samples: "fontLibrary.samples" = "Samples";
         act_remove_deactivates: count "fontLibrary.actRemoveDeactivates" = "{n} active font in this folder will be deactivated." | "{n} active fonts in this folder will be deactivated.";
     }
 }

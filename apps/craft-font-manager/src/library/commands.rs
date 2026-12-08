@@ -15,6 +15,7 @@ use craft_font_activation::Request as ActivationRequest;
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
 use super::{Action, Library, Place};
+use crate::prefs::SAMPLE_SIZE;
 use crate::words::LibraryWords;
 
 /// The library's commands.
@@ -69,6 +70,18 @@ pub enum LibraryCommand {
     /// Open the settings.
     #[command(label = "Settings…", icon = "settings", default = "Cmd+,")]
     Settings,
+    /// Show the sidebar beside the families, or hide it.
+    #[command(label = "Show Sidebar", icon = "panel_left", default = "Cmd+Alt+S")]
+    ToggleSidebar,
+    /// Show the details pane of the selected family again after it was closed.
+    #[command(label = "Show Details", icon = "info", default = "Cmd+I")]
+    ShowDetails,
+    /// Close the details pane; the family stays selected.
+    #[command(label = "Close Details", icon = "close")]
+    CloseDetails,
+    /// Set the sample size and the sample text back to their defaults.
+    #[command(label = "Reset Preview", icon = "reset")]
+    ResetPreview,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -78,6 +91,10 @@ struct StatesKey {
     in_library: bool,
     selected: bool,
     styles_open: bool,
+    sidebar_shown: bool,
+    details_shown: bool,
+    /// The sample size and text are their defaults.
+    preview_default: bool,
     /// Why activation can't be changed.
     refused: Option<String>,
 }
@@ -102,6 +119,9 @@ impl Commands {
             in_library: matches!(library.place, Place::Library(_)),
             selected: !library.selection.items.is_empty(),
             styles_open: library.styles.open.is_some(),
+            sidebar_shown: library.sidebar_shown(),
+            details_shown: library.details_family().is_some(),
+            preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
             refused: library.activation.refused(words).map(|why| why.as_str().to_owned()),
         };
         if self.key.as_ref() == Some(&key) {
@@ -120,6 +140,10 @@ impl Commands {
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
             states.set(LibraryCommand::CloseStyles, CommandState::new().enabled(key.styles_open));
             states.set(LibraryCommand::ShowStyles, CommandState::new().enabled(key.in_library));
+            states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
+            states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.in_library && key.selected && !key.details_shown));
+            states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown));
+            states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.in_library && !key.preview_default));
             // A context menu gives these a target of its own, so they don't wait for a selection.
             let activation = match &key.refused {
                 Some(why) => CommandState::new().enabled(false).hint(why.as_str()),
@@ -142,7 +166,7 @@ impl Library {
                     fire(ctx, FontsCommand::Find, source);
                 }
                 Place::Library(_) => {
-                    focus::request(ctx, FocusTarget::Id(super::view::search_id()));
+                    focus::request(ctx, FocusTarget::Id(super::topbar::search_id()));
                 }
             },
             LibraryCommand::ToggleFavourite => {
@@ -173,6 +197,16 @@ impl Library {
             LibraryCommand::RetryActivation => self.activation.request(ActivationRequest::RetryActivation),
             LibraryCommand::RestoreActivationBackup => self.activation.request(ActivationRequest::RestoreBackup),
             LibraryCommand::Settings => self.activation_ui.settings.open = true,
+            LibraryCommand::ToggleSidebar => {
+                self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
+            }
+            LibraryCommand::ShowDetails => self.details.closed_on = None,
+            LibraryCommand::CloseDetails => self.details.closed_on = self.selection_lead(),
+            LibraryCommand::ResetPreview => {
+                self.view.size = SAMPLE_SIZE;
+                self.view.sample.clear();
+                self.save_view();
+            }
         }
     }
 }
