@@ -121,12 +121,7 @@ const SIZES: RangeInclusive<f64> = 12.0..=120.0;
 const SIZE_STEP: f64 = 4.0;
 /// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
 /// size slider change one value, and tiles grow with their samples.
-const ZOOM: TileZoom = TileZoom::bounded(
-    *SIZES.start() / SAMPLE_SIZE as f64,
-    *SIZES.end() / SAMPLE_SIZE as f64,
-    SIZE_STEP / SAMPLE_SIZE as f64,
-    1.0,
-);
+const ZOOM: TileZoom = TileZoom::bounded(*SIZES.start() / SAMPLE_SIZE as f64, *SIZES.end() / SAMPLE_SIZE as f64, SIZE_STEP / SAMPLE_SIZE as f64, 1.0);
 /// A list row's sample band, as a multiple of the sample size.
 const LIST_BAND: f32 = 1.6;
 /// A tile's sample picture, its width over its height.

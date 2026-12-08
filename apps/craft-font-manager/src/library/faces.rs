@@ -15,7 +15,7 @@ use craft::i18n::{Direction, base_direction};
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
 use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, TextLayout};
 use craft::ui::style::DataColor;
-use craft_font_library::{Family, FaceFlags, FaceRecord, Snapshot};
+use craft_font_library::{FaceFlags, FaceRecord, Family, Snapshot};
 
 /// Larger files are not drawn: a whole CJK family can be hundreds of megabytes.
 pub const MAX_FILE_BYTES: u64 = 48 << 20;
