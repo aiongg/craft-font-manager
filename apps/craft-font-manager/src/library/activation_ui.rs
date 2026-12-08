@@ -17,7 +17,8 @@ use craft::ui::display::Text;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
 use craft::ui::patterns::preferences::{
-    PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow, RowKind, RowSpec,
+    PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow, RowKind,
+    RowSpec,
 };
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::{Env, Label};
@@ -75,7 +76,8 @@ impl Summary {
     fn read(state: &ActivationState, unavailable: &[PathBuf]) -> Summary {
         let mut summary = Summary { key: Some((state.generation, unavailable.to_vec())), ..Summary::default() };
         for folder in unavailable {
-            let waiting = state.wanted_in(folder).into_iter().filter(|&face| matches!(state.face(face), FaceState::Waiting(Waiting::Offline))).count();
+            let waiting =
+                state.wanted_in(folder).into_iter().filter(|&face| matches!(state.face(face), FaceState::Waiting(Waiting::Offline))).count();
             if waiting > 0 {
                 summary.waiting.push((folder.clone(), waiting));
             }
@@ -187,7 +189,10 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     let summary = &library.activation_ui.summary;
     for (folder, count) in &summary.waiting {
         let n = *count as u64;
-        Notice::new(Tone::Warn, words.act_waiting.text(n, &env.format().integer(n))).layout(NoticeLayout::Bar).lines([folder.display().to_string()]).show(ui);
+        Notice::new(Tone::Warn, words.act_waiting.text(n, &env.format().integer(n)))
+            .layout(NoticeLayout::Bar)
+            .lines([folder.display().to_string()])
+            .show(ui);
     }
     if summary.missing > 0 {
         let n = summary.missing as u64;
@@ -563,7 +568,13 @@ mod tests {
         let words = LibraryWords::default();
         let mut dialog = DecisionDialog::new(&Arc::new(decision.clone()), &words);
         assert_eq!(dialog.findings.len(), 3);
-        assert!(dialog.findings.iter().all(|row| Some(row.answer.clone()) == decision.conflicts.faces.iter().find(|f| f.path == row.path).and_then(|f| f.conflict.question())));
+        assert!(
+            dialog
+                .findings
+                .iter()
+                .all(|row| Some(row.answer.clone())
+                    == decision.conflicts.faces.iter().find(|f| f.path == row.path).and_then(|f| f.conflict.question()))
+        );
 
         dialog.findings[0].answer = Answer::ActivateAnyway;
         dialog.findings[2].answer = Answer::UseThis;

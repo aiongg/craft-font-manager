@@ -261,6 +261,8 @@ fn a_family_s_styles_list_toggles_its_face_and_says_so() {
     let library = held.as_ref().expect("open");
     assert!(library.styles.open.is_none());
     assert_eq!(library.selection.items, [hack], "the family stays selected");
+}
+
 /// `font` with one byte of its glyph data changed: a different face with the same names.
 fn edited(font: &[u8]) -> Vec<u8> {
     let be32 = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
