@@ -39,8 +39,10 @@ pub struct State {
     selection: Selection<FaceId>,
 }
 
-/// The sample band of a row, as a multiple of the sample size, and its width over its height.
+/// The narrowest sample band of a row, as its width over its height.
 const SAMPLE_ASPECT: f32 = 8.0;
+/// The share of the row's width its sample band takes.
+const SAMPLE_SHARE: f32 = 0.7;
 /// The part number of a row's toggle.
 const TOGGLE: TrailingPart = TrailingPart::new(0);
 
@@ -114,7 +116,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> 
     let name = family.name.to_string();
 
     Bar::new(words.styles_title.fill(&[("family", &name)]), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        Button::command(LibraryCommand::CloseStyles).show(ui);
+        Button::command(LibraryCommand::CloseStyles).icon(IconId::new("chevron_left")).show(ui);
         Text::new(words.styles_title.fill(&[("family", &name)])).show(ui);
     });
     if cfg!(windows) && faces.iter().any(|face| library.activation.state().face(face.id) != &FaceState::Inactive) {
@@ -131,7 +133,10 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> 
     let unavailable = &library.status().unavailable;
     let scripts = faces.iter().fold(0, |all, face| all | face.scripts);
     let text = samples::for_family(&view.sample, scripts);
-    let band = ThumbSize::Custom(craft::ui::list::ThumbPoints::new((view.size * 1.6) as u16));
+    let band_points = (view.size * 1.6).max(1.0);
+    let band = ThumbSize::Custom(craft::ui::list::ThumbPoints::new(band_points as u16));
+    // The sample takes the width the name, state and toggle leave.
+    let aspect = (ui.available_width() * SAMPLE_SHARE / band_points).max(SAMPLE_ASPECT);
 
     let out = List::<FaceId>::new(words.styles_list.fill(&[("family", &name)]))
         .id(list_id())
@@ -145,9 +150,9 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> 
             let line = describe(&snapshot, face, face_state, state, unavailable, words);
             let full = format!("{name} {}", face.style);
             let change = toggle_for(face_state);
-            let (icon, label) = match change {
-                Some(Change::Deactivate) => ("success", &words.deactivate_family),
-                _ => ("circle", &words.activate_family),
+            let (button, label) = match change {
+                Some(Change::Deactivate) => (&words.style_deactivate, &words.deactivate_family),
+                _ => (&words.style_activate, &words.activate_family),
             };
             let mut detail = line.state.clone();
             if let Some(why) = &refused {
@@ -161,13 +166,17 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) -> 
                 .state(icx.row.clone())
                 .detail(detail)
                 .detail_tone(line.tone)
-                .thumb_aspect(band, ThumbAspect::from_ratio(SAMPLE_ASPECT), move |cx, rect| {
+                .thumb_aspect(band, ThumbAspect::from_ratio(aspect), move |cx, rect| {
                     if let Shown::Ready(font) = loader.shown(cx, &sample_face, &record) {
                         paint_sample(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) });
                     }
                 })
-                .trailing_part(TOGGLE, TrailingFace::Icon(IconId::new(icon).into()), label.fill(&[("family", &full)]))
+                .trailing_tone(line.tone)
+                .trailing_part(TOGGLE, TrailingFace::Strong(button.clone()), label.fill(&[("family", &full)]))
                 .part_enabled(TOGGLE, change.is_some() && refused.is_none());
+            if let Some(icon) = state_icon(face_state) {
+                row = row.trailing_icon(IconId::new(icon), line.state.clone());
+            }
             if !line.warnings.is_empty() {
                 row = row.lines(line.warnings.join(words.detail_join.as_str()));
             }
@@ -206,6 +215,16 @@ fn toggle_for(state: &FaceState) -> Option<Change> {
     }
 }
 
+/// The icon that repeats a face's state beside its words, so the tone is not the only signal.
+fn state_icon(state: &FaceState) -> Option<&'static str> {
+    match state {
+        FaceState::Active => Some("check"),
+        FaceState::Pending => Some("clock"),
+        FaceState::Waiting(_) | FaceState::Blocked(_) | FaceState::Failed(_) => Some("warning"),
+        FaceState::Inactive | FaceState::Implied | FaceState::Installed | FaceState::Unsupported(_) => None,
+    }
+}
+
 /// What a row says of a face.
 struct Line {
     /// Where its activation stands, in words.
@@ -230,7 +249,7 @@ fn describe(
     let (state_words, tone) = match state {
         FaceState::Inactive => (words.style_state_inactive.as_str().to_owned(), Tone::Neutral),
         FaceState::Pending => (words.style_state_pending.as_str().to_owned(), Tone::Neutral),
-        FaceState::Active => (words.style_state_active.as_str().to_owned(), Tone::Neutral),
+        FaceState::Active => (words.style_state_active.as_str().to_owned(), Tone::Good),
         FaceState::Implied => {
             let other = file
                 .into_iter()

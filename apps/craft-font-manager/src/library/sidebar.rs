@@ -10,9 +10,10 @@ use craft::behavior::{Axis, DisplayOrder, EditEvent, ItemSource, Selection, Sele
 use craft::egui::{Ui, vec2};
 use craft::i18n::Format;
 use craft::settings::SharedSettings;
+use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
-    Bind, CollectionEvent, PaneEdge, Props as _, ShellPane, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, Sizing,
+    Bind, CollectionEvent, Gap, PaneEdge, Props as _, ShellPane, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, Sizing,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
@@ -394,8 +395,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             _ => {}
         }
         marks_ui::sidebar_menu(ui, library, &words, out.menu.as_ref(), &out.response);
-        Button::command(LibraryCommand::AddFolder).show(ui);
-        Button::command(LibraryCommand::NewSmartFilter).show(ui);
+        Bar::new(words.sidebar_actions.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).wrap().show(ui, |ui, _| {
+            Button::command(LibraryCommand::AddFolder).show(ui);
+            Button::command(LibraryCommand::NewSmartFilter).show(ui);
+        });
     });
 }
 

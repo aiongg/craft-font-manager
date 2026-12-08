@@ -25,7 +25,9 @@ use craft::ui::primitives::{ContentPainterCx, TextRun};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::text::TextField;
-use craft::ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileBadge, TileGrid, TilePartEvent, TileZoom};
+use craft::ui::tile_grid::{
+    BadgeKind, BadgeLook, BadgeSlot, CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileBadge, TileGrid, TilePartEvent, TileZoom,
+};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
     TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
@@ -430,7 +432,7 @@ impl<'a> Card<'a> {
             let label = if activity.all_wanted() { &words.deactivate_family } else { &words.activate_family };
             tile = tile.action_named(IconId::new("success"), LibraryCommand::ToggleActive, label.fill(name));
         }
-        tile.thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
+        tile.badge_look(BadgeLook::Plate).thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
                 Shown::Ready(font) => paint(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) }),
@@ -455,7 +457,7 @@ fn activation_badge(activity: &FamilyActivity, words: &LibraryWords, format: &Fo
     let (kind, tip) = if activity.pending > 0 {
         (BadgeKind::Glyph(IconId::new("clock")), words.badge_pending.clone())
     } else if total > 0 && on >= total {
-        (BadgeKind::Glyph(IconId::new("circle_filled")), words.badge_active.clone())
+        (BadgeKind::Glyph(IconId::new("check")), words.badge_active.clone())
     } else if on > 0 {
         (BadgeKind::Text(Label::from(words.badge_count.fill(&counts).to_string())), Label::from(partly.clone()))
     } else if activity.installed > 0 && !activity.needs_attention() {
@@ -466,7 +468,8 @@ fn activation_badge(activity: &FamilyActivity, words: &LibraryWords, format: &Fo
         return None;
     };
     if !activity.needs_attention() {
-        return Some(TileBadge::new(BadgeSlot::StartTop, kind, Tone::Neutral, Some(tip)));
+        let tone = if matches!(kind, BadgeKind::Glyph(_)) && on > 0 { Tone::Good } else { Tone::Neutral };
+        return Some(TileBadge::new(BadgeSlot::StartTop, kind, tone, Some(tip)));
     }
     let kind = if matches!(kind, BadgeKind::Text(_)) { kind } else { BadgeKind::Glyph(IconId::new("warning")) };
     let tip = if on > 0 {
