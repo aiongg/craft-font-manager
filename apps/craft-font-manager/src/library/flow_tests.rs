@@ -12,6 +12,7 @@ use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::{Key, Modifiers, vec2};
 use craft::host::{AppInfo, Host};
 use craft::settings::{Location, SettingsStore, SharedSettings};
+use craft::ui::contract::Role;
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::egui::access::NodeKey;
 use craft::ui::runtime::env::{Env, WindowKey};
@@ -26,7 +27,7 @@ use super::activation::{Setup, Target};
 use super::commands::LibraryCommand;
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, details, layout, sidebar, view};
-use crate::prefs::Prefs;
+use crate::prefs::{DetailsTab, Prefs};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -516,4 +517,41 @@ fn the_deactivate_on_quit_switch_in_the_settings_window_is_saved() {
     let switch = fx.by_label("Deactivate all fonts when the app quits").expect("the setting is named");
     fx.click(&switch).settle();
     assert!(prefs.lock().get().activation.deactivate_on_quit, "the choice is in the settings");
+}
+
+#[test]
+fn typing_in_the_tester_edits_its_text_in_the_face_and_widens_its_line() {
+    let (fonts, ledger) = (temp_folder("tester"), temp_folder("tester-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Ubuntu"));
+        library.settings.lock().update(|prefs| {
+            prefs.details.tab = DetailsTab::Tester;
+            prefs.tester.text = Some("i".to_owned());
+        });
+    }
+    // The editor shows once the family's face has loaded.
+    let started = Instant::now();
+    let editor = loop {
+        fx.settle();
+        if let Some(editor) = fx.by_role(Role::MULTILINE_TEXT_INPUT).into_iter().next() {
+            break editor;
+        }
+        assert!(started.elapsed() < READ_WAIT, "the tester shows its text: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let line_width = |fx: &Fixture| {
+        let tree = fx.tree();
+        let editor = fx.by_role(Role::MULTILINE_TEXT_INPUT).into_iter().next().expect("the tester stays");
+        tree.children_of(editor.node).into_iter().filter_map(|run| tree.bounds_of(run)).map(|rect| rect.width()).fold(0.0, f32::max)
+    };
+    let before = line_width(&fx);
+    fx.click(&editor).settle();
+    fx.type_text("WW").settle();
+    let saved = shared.borrow().as_ref().expect("open").settings.lock().get().tester.text.clone();
+    assert_eq!(saved.as_deref(), Some("iWW"), "the typed letters are saved after the text");
+    assert!(line_width(&fx) > before, "the line grew with the letters: {before} before");
 }

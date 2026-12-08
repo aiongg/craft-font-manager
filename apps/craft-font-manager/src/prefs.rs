@@ -26,6 +26,8 @@ pub struct Prefs {
     pub sidebar: SidebarPrefs,
     /// The details pane's width and tab.
     pub details: DetailsPrefs,
+    /// The Tester tab's text, size and alignment.
+    pub tester: TesterPrefs,
 }
 
 /// The library sidebar: `[sidebar]`.
@@ -71,6 +73,24 @@ pub enum DetailsTab {
     Tester,
     /// A variable family's axes.
     Variable,
+}
+
+/// The details pane's Tester tab: `[tester]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TesterPrefs {
+    /// The text the user typed; none shows each family's sample sentence.
+    pub text: Option<String>,
+    /// The size the text is drawn at, in points.
+    pub size: f32,
+    /// Where the text's lines sit across the tab, in reading order.
+    pub align: SampleAlign,
+}
+
+impl Default for TesterPrefs {
+    fn default() -> Self {
+        TesterPrefs { text: None, size: SAMPLE_SIZE, align: SampleAlign::default() }
+    }
 }
 
 /// What the app does with active fonts: `[activation]`.

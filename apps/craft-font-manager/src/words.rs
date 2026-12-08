@@ -480,6 +480,9 @@ craft::ui::words! {
         f_kern: "fontLibrary.fKern" = "Kerning";
         feature_set: template "fontLibrary.featureSet" = "Stylistic set {number}";
         feature_variant: template "fontLibrary.featureVariant" = "Character variant {number}";
+        // Details: the Tester tab.
+        tester_style: "fontLibrary.testerStyle" = "Style";
+        tester_reset: "fontLibrary.testerReset" = "Reset Text";
     }
 }
 

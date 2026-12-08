@@ -33,6 +33,8 @@ craft = { workspace = true, features = [
     # The menu bar: the system's on macOS, drawn in the window elsewhere.
     "menu",
     "settings",
+    # The Tester tab's text, typed in the face: craft-text's editor.
+    "text",
     "theme-store",
     "window",
 ] }

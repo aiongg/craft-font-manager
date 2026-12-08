@@ -1,6 +1,6 @@
 //! What the details pane's preview tabs share for the family they show: the style chosen, the
-//! variation coordinates, the enabled OpenType features and the tester's text. It lives in the
-//! session, is not saved, and starts over when the pane shows another family.
+//! variation coordinates and the enabled OpenType features. It lives in the session, is not saved,
+//! and starts over when the pane shows another family.
 
 use std::collections::BTreeMap;
 
@@ -20,8 +20,6 @@ pub struct Preview {
     pub coords: BTreeMap<Tag, f32>,
     /// The features turned on, each with its value (1 for on).
     pub features: BTreeMap<Tag, u32>,
-    /// The tester's text; none shows the family's sample text.
-    pub tester_text: Option<String>,
 }
 
 impl Preview {
