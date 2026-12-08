@@ -63,6 +63,14 @@ pub enum DetailsTab {
     Styles,
     /// What the files say about the family and its faces.
     Info,
+    /// The face's glyphs.
+    Glyphs,
+    /// The text at a ladder of sizes.
+    Waterfall,
+    /// Text typed to try the face.
+    Tester,
+    /// A variable family's axes.
+    Variable,
 }
 
 /// What the app does with active fonts: `[activation]`.

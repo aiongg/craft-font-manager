@@ -25,13 +25,14 @@ use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use craft::ui::text::SelectableText;
 use craft_font_library::traits::script_codes;
-use craft_font_library::{Check, FaceRecord, Family, FamilyActivity, FamilyKey, Snapshot, View};
+use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, Snapshot, View};
 
 use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{Sample, Shown, paint_name, sample_face};
 use super::marks_ui::{self, Edit, Request};
-use super::{Action, Library, Place, sidebar, styles};
+use super::preview::Preview;
+use super::{Action, Library, Place, sidebar, styles, tabs};
 use crate::prefs::DetailsTab;
 use crate::words::LibraryWords;
 
@@ -42,6 +43,8 @@ pub struct State {
     pub(crate) closed_on: Option<FamilyKey>,
     /// Show Details asked for the keys: the activation line takes the focus when the pane shows.
     pub(crate) focus: bool,
+    /// The style, coordinates, features and text the preview tabs share.
+    pub(crate) preview: Preview,
 }
 
 /// A fact's caption beside its value.
@@ -76,37 +79,92 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let Some(key) = library.details_family() else { return };
     let snapshot = Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(&key) else { return };
-    let mut tab = library.settings.lock().get().details.tab;
+    let remembered = library.settings.lock().get().details.tab;
+    let tabs = tabs_for(&snapshot, family, &words);
+    // A remembered tab the family lacks shows Styles without forgetting the choice.
+    let mut tab = if tabs.iter().any(|entry| entry.tab == remembered) { remembered } else { DetailsTab::Styles };
+    let mut picked_tab = None;
+    let mut preview = std::mem::take(&mut library.details.preview);
+    preview.of(&key);
     Panel::new(words.details.clone()).show(ui, |ui, _| {
         header(ui, library, &snapshot, family, &words);
         Section::new(words.details_about.clone()).initially_open(true).show(ui, |ui, _| about(ui, &snapshot, family, &words));
         activation_line(ui, library, &snapshot, family, &words);
         marks(ui, library, &snapshot, family, &words);
-        let tabs = [(DetailsTab::Styles, words.details_styles_tab.clone()), (DetailsTab::Info, words.details_info_tab.clone())];
-        let source = keyed(&tabs[..], |tab: &(DetailsTab, Label)| tab.0).with_text(|tab| Cow::Borrowed(tab.1.as_str()));
-        let strip = TabStrip::new(words.details_tabs.clone())
-            .kind(TabKind::Ribbon)
-            .shown(tab)
-            .show_items(ui, &source, &mut |key, _| Tab::new(tabs.iter().find(|tab| tab.0 == *key).map_or_else(Label::default, |tab| tab.1.clone())));
+        let source = keyed(&tabs[..], |entry: &TabEntry| entry.tab).with_text(|entry| Cow::Borrowed(entry.label.as_str()));
+        let strip = TabStrip::new(words.details_tabs.clone()).kind(TabKind::Ribbon).shown(tab).show_items(ui, &source, &mut |key, _| {
+            Tab::new(tabs.iter().find(|entry| entry.tab == *key).map_or_else(Label::default, |entry| entry.label.clone()))
+        });
         for event in strip.response.events {
             if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
                 && let Some(key) = keys.last()
             {
-                tab = *key;
+                picked_tab = Some(*key);
             }
         }
         if let Some(picked) = strip.picked {
+            picked_tab = Some(picked);
+        }
+        if let Some(picked) = picked_tab {
             tab = picked;
         }
         match tab {
             DetailsTab::Styles => styles::show(ui, library, &words, &key),
             DetailsTab::Info => info(ui, &snapshot, family, &words),
+            DetailsTab::Glyphs => bounded(ui, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Waterfall => tabs::waterfall::show(ui, library, &words, &key, &mut preview),
+            DetailsTab::Tester => bounded(ui, |ui| tabs::tester::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Variable => tabs::variable::show(ui, library, &words, &key, &mut preview),
         }
     });
-    let mut settings = library.settings.lock();
-    if settings.get().details.tab != tab {
-        settings.update(|prefs| prefs.details.tab = tab);
+    library.details.preview = preview;
+    if let Some(picked) = picked_tab {
+        let mut settings = library.settings.lock();
+        if settings.get().details.tab != picked {
+            settings.update(|prefs| prefs.details.tab = picked);
+        }
     }
+}
+
+/// A tab of the pane.
+struct TabEntry {
+    tab: DetailsTab,
+    label: Label,
+}
+
+/// The tabs the pane has for `family`, in order. A preview tab whose module isn't ready for the
+/// family is absent.
+fn tabs_for(snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Vec<TabEntry> {
+    let entry = |tab, label: &Label| TabEntry { tab, label: label.clone() };
+    let candidates = [
+        (DetailsTab::Styles, true, &words.details_styles_tab),
+        (DetailsTab::Glyphs, tabs::glyphs::ready(snapshot, family), &words.details_glyphs_tab),
+        (DetailsTab::Waterfall, tabs::waterfall::ready(snapshot, family), &words.details_waterfall_tab),
+        (DetailsTab::Tester, tabs::tester::ready(snapshot, family), &words.details_tester_tab),
+        (DetailsTab::Variable, tabs::variable::ready(snapshot, family) && has_variable_face(snapshot, family), &words.details_variable_tab),
+        (DetailsTab::Info, true, &words.details_info_tab),
+    ];
+    candidates.into_iter().filter(|(_, ready, _)| *ready).map(|(tab, _, label)| entry(tab, label)).collect()
+}
+
+/// Whether some face of `family` is a variable font.
+fn has_variable_face(snapshot: &Snapshot, family: &Family) -> bool {
+    snapshot.faces_of(family).iter().any(|face| face.flags.contains(FaceFlags::VARIABLE))
+}
+
+/// The least height a bounded tab body gets, in points; the pane scrolls when the header leaves less.
+const BOUNDED_MIN: f32 = 240.0;
+
+/// Fills the rest of the pane's visible height under the tab strip. The pane's body scrolls and
+/// so offers unbounded height; a grid or an editor needs a fixed one, which is the viewport's
+/// bottom edge less where the body starts.
+fn bounded(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(BOUNDED_MIN);
+    let size = craft::egui::vec2(ui.available_width(), height);
+    ui.allocate_ui(size, |ui| {
+        ui.set_min_size(size);
+        body(ui);
+    });
 }
 
 /// The family's name in its own face at the page title's size, the close button, and under them

@@ -12,6 +12,7 @@ mod flow_tests;
 pub mod folders;
 pub mod layout;
 pub mod marks_ui;
+pub mod preview;
 pub mod rail;
 pub mod samplebar;
 pub mod samples;
@@ -20,6 +21,7 @@ mod smart_ui;
 pub mod styles;
 #[cfg(debug_assertions)]
 mod synthetic;
+mod tabs;
 pub mod toolbar;
 pub mod topbar;
 pub mod view;

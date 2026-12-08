@@ -411,6 +411,11 @@ craft::ui::words! {
         script_zsym: "fontLibrary.scriptZsym" = "Symbols";
         script_zmth: "fontLibrary.scriptZmth" = "Math";
         script_zsye: "fontLibrary.scriptZsye" = "Emoji";
+        // Details preview tabs.
+        details_glyphs_tab: "fontLibrary.detailsGlyphsTab" = "Glyphs";
+        details_waterfall_tab: "fontLibrary.detailsWaterfallTab" = "Waterfall";
+        details_tester_tab: "fontLibrary.detailsTesterTab" = "Tester";
+        details_variable_tab: "fontLibrary.detailsVariableTab" = "Variable";
     }
 }
 
