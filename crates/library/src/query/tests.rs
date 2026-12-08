@@ -137,12 +137,12 @@ impl Synthetic {
                     face.index = index;
                 }
                 let path = folder.join("family.ttc");
-                files.push(Arc::new(FileEntry { key: FileKey { path, stamp }, faces: faces_of, analyzed: true }));
+                files.push(Arc::new(FileEntry { key: FileKey { path, stamp }, faces: faces_of, analyzed: true, check: None }));
             } else {
                 for face in faces_of {
                     let ext = if rng.chance(50) { "otf" } else { "ttf" };
                     let path = folder.join(format!("{}.{ext}", face.postscript_name.as_deref().unwrap_or("face")));
-                    files.push(Arc::new(FileEntry { key: FileKey { path, stamp }, faces: vec![face], analyzed: true }));
+                    files.push(Arc::new(FileEntry { key: FileKey { path, stamp }, faces: vec![face], analyzed: true, check: None }));
                 }
             }
         }
