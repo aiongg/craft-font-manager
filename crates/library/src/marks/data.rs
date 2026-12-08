@@ -71,10 +71,10 @@ impl Default for Tag {
     }
 }
 
-/// What a smart-filter rule looks at. A name this build doesn't know reads as `Unknown`, which
-/// matches nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// What a smart-filter rule looks at. A name this build doesn't know reads as `Other` with the
+/// name as written, which matches nothing and is written back unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Field {
     Name,
     Designer,
@@ -90,14 +90,13 @@ pub enum Field {
     Favourite,
     Styles,
     Added,
-    #[default]
-    #[serde(other)]
-    Unknown,
+    Other(String),
 }
 
-/// How a rule compares. `Before` and `After` apply to `Added` and to `Styles` counts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// How a rule compares. `Before` and `After` apply to `Added` and to `Styles` counts. A name this
+/// build doesn't know reads as `Other`, as [`Field`] does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Op {
     #[default]
     Is,
@@ -106,8 +105,73 @@ pub enum Op {
     NotContains,
     Before,
     After,
-    #[serde(other)]
-    Unknown,
+    Other(String),
+}
+
+/// The names the file uses for the known variants of a rule's field or comparison.
+macro_rules! named {
+    ($ty:ident { $($variant:ident = $name:literal,)* }) => {
+        impl $ty {
+            /// The name the file uses.
+            pub fn name(&self) -> &str {
+                match self {
+                    $($ty::$variant => $name,)*
+                    $ty::Other(name) => name,
+                }
+            }
+        }
+
+        impl From<String> for $ty {
+            fn from(name: String) -> Self {
+                match name.as_str() {
+                    $($name => $ty::$variant,)*
+                    _ => $ty::Other(name),
+                }
+            }
+        }
+
+        impl From<$ty> for String {
+            fn from(value: $ty) -> String {
+                match value {
+                    $ty::Other(name) => name,
+                    known => known.name().to_owned(),
+                }
+            }
+        }
+    };
+}
+
+named!(Field {
+    Name = "name",
+    Designer = "designer",
+    Foundry = "foundry",
+    Class = "class",
+    AutoTag = "auto-tag",
+    Tag = "tag",
+    Collection = "collection",
+    Folder = "folder",
+    Script = "script",
+    Format = "format",
+    Variable = "variable",
+    Favourite = "favourite",
+    Styles = "styles",
+    Added = "added",
+});
+
+named!(Op {
+    Is = "is",
+    IsNot = "is-not",
+    Contains = "contains",
+    NotContains = "not-contains",
+    Before = "before",
+    After = "after",
+});
+
+impl Default for Field {
+    /// A rule written without a field: one this build doesn't know.
+    fn default() -> Self {
+        Field::Other(String::new())
+    }
 }
 
 /// One condition of a smart filter. `value` is text; the query engine reads it by field.

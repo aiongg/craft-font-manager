@@ -184,10 +184,10 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Favourite,
         Field::Styles,
         Field::Added,
-        Field::Unknown,
+        Field::Other("optical-size".to_owned()),
     ];
     let ops = [Op::Is, Op::IsNot, Op::Contains, Op::NotContains, Op::Before, Op::After];
-    let field = *rng.pick(&fields);
+    let field = rng.pick(&fields).clone();
     let value = match field {
         Field::Name => rng.pick(&SYLLABLES).to_string(),
         Field::Designer => rng.pick(&DESIGNERS).to_string(),
@@ -202,9 +202,9 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Variable | Field::Favourite => rng.pick(&["", "no", "maybe"]).to_string(),
         Field::Styles => rng.pick(&["1", "4", "x"]).to_string(),
         Field::Added => rng.pick(&["10", "2024-09-01", "soon"]).to_string(),
-        Field::Unknown => String::new(),
+        Field::Other(_) => String::new(),
     };
-    Rule { field, op: *rng.pick(&ops), value }
+    Rule { field, op: rng.pick(&ops).clone(), value }
 }
 
 #[test]

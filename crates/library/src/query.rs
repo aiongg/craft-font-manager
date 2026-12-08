@@ -702,12 +702,12 @@ impl RuleCx<'_> {
         let value = rule.value.trim();
         let facets = &self.library.facets;
         let by_facet = |keep: &dyn Fn(&Facets) -> bool| Bits::from_fn(n, |i| facets.get(i).is_some_and(keep));
-        match rule.field {
-            Field::Unknown => Err(Problem::UnknownField),
+        match &rule.field {
+            Field::Other(_) => Err(Problem::UnknownField),
             Field::Name | Field::Designer | Field::Foundry => {
-                let (whole, negate) = text_op(rule.op)?;
+                let (whole, negate) = text_op(&rule.op)?;
                 let needle = self.folder.key(value);
-                let field = rule.field;
+                let field = &rule.field;
                 let bits = Bits::from_fn(n, |i| {
                     self.library.text.get(i).is_some_and(|t| {
                         let list = match field {
@@ -721,7 +721,7 @@ impl RuleCx<'_> {
                 Ok(bits.negated(negate))
             }
             Field::Class | Field::AutoTag => {
-                let negate = has_op(rule.op)?;
+                let negate = has_op(&rule.op)?;
                 let wanted = self.folder.key(value);
                 let classes = if rule.field == Field::Class { CLASS_TAGS } else { u32::MAX };
                 let mask =
@@ -732,35 +732,35 @@ impl RuleCx<'_> {
                 Ok(by_facet(&|f| f.auto_tags & mask != 0).negated(negate))
             }
             Field::Script => {
-                let negate = has_op(rule.op)?;
+                let negate = has_op(&rule.op)?;
                 let bit = script_codes().find(|(code, _)| code.eq_ignore_ascii_case(value)).map(|(_, bit)| bit).ok_or(Problem::BadValue)?;
                 Ok(by_facet(&|f| f.scripts & bit != 0).negated(negate))
             }
             Field::Format => {
-                let negate = has_op(rule.op)?;
+                let negate = has_op(&rule.op)?;
                 let bit = FORMATS.iter().find(|(name, _)| name.eq_ignore_ascii_case(value)).map(|(_, bit)| *bit).ok_or(Problem::BadValue)?;
                 Ok(by_facet(&|f| f.formats & bit != 0).negated(negate))
             }
             Field::Variable => {
-                let negate = yes_no_op(rule.op, value)?;
+                let negate = yes_no_op(&rule.op, value)?;
                 Ok(by_facet(&|f| f.variable).negated(negate))
             }
             Field::Favourite => {
-                let negate = yes_no_op(rule.op, value)?;
+                let negate = yes_no_op(&rule.op, value)?;
                 Ok(self.marked.favourites.as_ref().clone().negated(negate))
             }
             Field::Styles => {
-                let compare = compare_op(rule.op)?;
+                let compare = compare_op(&rule.op)?;
                 let wanted: u32 = value.parse().map_err(|_| Problem::BadValue)?;
                 Ok(by_facet(&|f| compare(f.styles, wanted)))
             }
             Field::Added => {
-                let compare = compare_op(rule.op)?;
+                let compare = compare_op(&rule.op)?;
                 let day = self.day(value).ok_or(Problem::BadValue)?;
                 Ok(by_facet(&|f| compare(f.added, day)))
             }
             Field::Tag | Field::Collection => {
-                let negate = has_op(rule.op)?;
+                let negate = has_op(&rule.op)?;
                 let marks: Vec<(MarkId, &str)> = if rule.field == Field::Tag {
                     self.data.tags.iter().map(|t| (t.id, t.name.as_str())).collect()
                 } else {
@@ -770,7 +770,7 @@ impl RuleCx<'_> {
                 Ok(self.marked.group(id, n).as_ref().clone().negated(negate))
             }
             Field::Folder => {
-                let negate = has_op(rule.op)?;
+                let negate = has_op(&rule.op)?;
                 if value.is_empty() {
                     return Err(Problem::BadValue);
                 }
@@ -802,34 +802,34 @@ impl RuleCx<'_> {
 }
 
 /// For a text field: whether `op` compares whole text, and whether it negates.
-fn text_op(op: Op) -> Result<(bool, bool), Problem> {
+fn text_op(op: &Op) -> Result<(bool, bool), Problem> {
     match op {
         Op::Is => Ok((true, false)),
         Op::IsNot => Ok((true, true)),
         Op::Contains => Ok((false, false)),
         Op::NotContains => Ok((false, true)),
         Op::Before | Op::After => Err(Problem::WrongOp),
-        Op::Unknown => Err(Problem::UnknownOp),
+        Op::Other(_) => Err(Problem::UnknownOp),
     }
 }
 
 /// For a set (classes, tags, scripts, …): whether `op` negates "has".
-fn has_op(op: Op) -> Result<bool, Problem> {
+fn has_op(op: &Op) -> Result<bool, Problem> {
     match op {
         Op::Is | Op::Contains => Ok(false),
         Op::IsNot | Op::NotContains => Ok(true),
         Op::Before | Op::After => Err(Problem::WrongOp),
-        Op::Unknown => Err(Problem::UnknownOp),
+        Op::Other(_) => Err(Problem::UnknownOp),
     }
 }
 
 /// For a yes-or-no field: whether the rule asks for "no". An empty value is "yes".
-fn yes_no_op(op: Op, value: &str) -> Result<bool, Problem> {
+fn yes_no_op(op: &Op, value: &str) -> Result<bool, Problem> {
     let negate = match op {
         Op::Is => false,
         Op::IsNot => true,
         Op::Contains | Op::NotContains | Op::Before | Op::After => return Err(Problem::WrongOp),
-        Op::Unknown => return Err(Problem::UnknownOp),
+        Op::Other(_) => return Err(Problem::UnknownOp),
     };
     let yes = match value.to_ascii_lowercase().as_str() {
         "" | "yes" | "true" | "1" => true,
@@ -840,14 +840,14 @@ fn yes_no_op(op: Op, value: &str) -> Result<bool, Problem> {
 }
 
 /// For a number or a day: the comparison of a family's value with the rule's.
-fn compare_op(op: Op) -> Result<fn(u32, u32) -> bool, Problem> {
+fn compare_op(op: &Op) -> Result<fn(u32, u32) -> bool, Problem> {
     match op {
         Op::Is => Ok(|a, b| a == b),
         Op::IsNot => Ok(|a, b| a != b),
         Op::Before => Ok(|a, b| a < b),
         Op::After => Ok(|a, b| a > b),
         Op::Contains | Op::NotContains => Err(Problem::WrongOp),
-        Op::Unknown => Err(Problem::UnknownOp),
+        Op::Other(_) => Err(Problem::UnknownOp),
     }
 }
 
