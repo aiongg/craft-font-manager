@@ -1,7 +1,7 @@
 //! macOS: each font file is registered in place with CoreText for the login session. Nothing is
 //! written to disk, and the registrations end at logout.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use craft_font_os_macos_shim as shim;
 
@@ -28,8 +28,7 @@ fn session_url(artifact: &Artifact) -> Option<&Path> {
 
 fn os_error(error: shim::Error, path: &Path) -> OsError {
     match error {
-        // CoreText doesn't say which font holds the name.
-        shim::Error::Conflict => OsError::Conflict(PathBuf::new()),
+        shim::Error::Conflict => OsError::Conflict(None),
         shim::Error::Damaged(why) => OsError::Damaged(why),
         shim::Error::Failed(why) => OsError::Failed(format!("{}: {why}", path.display())),
     }

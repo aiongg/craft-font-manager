@@ -88,7 +88,7 @@ impl Linux {
                 if points_at(link, target) {
                     Ok(artifact)
                 } else {
-                    Err(OsError::Conflict(link.clone()))
+                    Err(OsError::Conflict(Some(link.clone())))
                 }
             }
             Err(e) => Err(OsError::Failed(format!("{}: {e}", link.display()))),
@@ -246,10 +246,10 @@ mod tests {
         let link = link_of(&b.artifact(&j).unwrap());
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::fs::write(&link, b"mine").unwrap();
-        assert_eq!(b.register(std::slice::from_ref(&j)).remove(0), Err(OsError::Conflict(link.clone())));
+        assert_eq!(b.register(std::slice::from_ref(&j)).remove(0), Err(OsError::Conflict(Some(link.clone()))));
         std::fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(t.0.join("other"), &link).unwrap();
-        assert_eq!(b.register(std::slice::from_ref(&j)).remove(0), Err(OsError::Conflict(link.clone())));
+        assert_eq!(b.register(std::slice::from_ref(&j)).remove(0), Err(OsError::Conflict(Some(link.clone()))));
         assert_eq!(std::fs::read_link(&link).unwrap(), t.0.join("other"));
     }
 

@@ -54,7 +54,7 @@ impl Windows {
         let Some((value, path)) = registry_parts(&artifact) else { return Err(OsError::Failed("not a registry artifact".into())) };
         let held = craft::font_os_windows::registered(value);
         if let Some(other) = conflict(held.as_deref(), path) {
-            return Err(OsError::Conflict(other.to_path_buf()));
+            return Err(OsError::Conflict(Some(other.to_path_buf())));
         }
         if held.is_none() {
             craft::font_os_windows::register(value, path)

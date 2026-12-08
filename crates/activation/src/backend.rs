@@ -67,8 +67,9 @@ pub enum Artifact {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OsError {
     /// Another font holds the place: a registry value naming another file, or a font with the
-    /// same name the system refuses to load twice.
-    Conflict(PathBuf),
+    /// same name the system refuses to load twice. The other font's file, when the system names
+    /// it.
+    Conflict(Option<PathBuf>),
     /// The system read the file and refused it as broken.
     Damaged(String),
     /// This system or configuration can't do it.
@@ -80,7 +81,8 @@ pub enum OsError {
 impl fmt::Display for OsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Conflict(path) => write!(f, "another font is in its place: {}", path.display()),
+            Self::Conflict(Some(path)) => write!(f, "another font is in its place: {}", path.display()),
+            Self::Conflict(None) => f.write_str("another font with the same name is already registered"),
             Self::Damaged(why) => write!(f, "the system refused the file: {why}"),
             Self::Unsupported(why) => f.write_str(why),
             Self::Failed(why) => f.write_str(why),
