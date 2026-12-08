@@ -359,10 +359,13 @@ impl Library {
     }
 
     /// What the app does as it quits: with `deactivate_all`, every font is deactivated first.
-    pub fn quit(&self, deactivate_all: bool) {
-        if !self.activation.quit(deactivate_all) {
-            log::warn!("fonts were still being deactivated when the app quit");
+    /// Returns whether every font is inactive, or `true` without `deactivate_all`.
+    pub fn quit(&self, deactivate_all: bool) -> bool {
+        let done = self.activation.quit(deactivate_all);
+        if !done {
+            log::error!("not every font could be deactivated as the app quit");
         }
+        done
     }
 
     /// The user data.
