@@ -1,0 +1,538 @@
+//! The running library: one worker thread that owns what the scans read, keeps it current as the
+//! folders change, and publishes each change as a new [`Snapshot`].
+//!
+//! A start shows the cached index at once ([`crate::cache`]), then walks the folders and reads only
+//! the files that are new or whose [`crate::Stamp`] changed. The UI thread never waits on the
+//! worker: [`LibraryService::snapshot`] holds a lock only to clone an `Arc`, and the worker calls
+//! the app's [`Wake`] after each publish or change of [`Status`].
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
+
+use chrono::{DateTime, Utc};
+
+use crate::cache;
+use crate::id::{FaceId, Stamp};
+use crate::scan::{self, FileEntry};
+use crate::snapshot::{Replaced, Snapshot};
+use crate::watch::{FolderTimes, Hint, Hints, WatchMode};
+
+/// Called from the worker thread when there is something new to read: the app asks for a frame.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The longest a burst of change reports delays a look at the folders.
+const MAX_HINT_DELAY: Duration = Duration::from_secs(2);
+/// How long a file just read is looked at again on each poll: a copy may still be writing it.
+const SETTLING: Duration = Duration::from_secs(5);
+/// How often a long scan publishes what it has read so far.
+const PARTIAL_PUBLISH: Duration = Duration::from_secs(1);
+/// How often a long scan reports its progress.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// How a [`LibraryService`] runs.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The index cache file; `None` keeps no cache.
+    pub cache: Option<PathBuf>,
+    /// How changes in the folders are heard.
+    pub watch: WatchMode,
+    /// How often the folders' modification times are checked: 30 s.
+    pub poll_every: Duration,
+    /// How long change reports must pause before the folders are looked at: 300 ms.
+    pub debounce: Duration,
+    /// How long after the last change the cache is written: 5 s. It is also written on shutdown.
+    pub save_after: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            cache: None,
+            watch: WatchMode::Events,
+            poll_every: Duration::from_secs(30),
+            debounce: Duration::from_millis(300),
+            save_after: Duration::from_secs(5),
+        }
+    }
+}
+
+/// What the worker is doing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// Fonts being read; `None` while idle.
+    pub progress: Option<Progress>,
+    /// The folders that are missing or can't be read, in the library's order. Their fonts stay in
+    /// the library, as last read, until they come back.
+    pub unavailable: Vec<PathBuf>,
+}
+
+/// How far a scan has read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// Files read.
+    pub done: usize,
+    /// Files to read in this scan.
+    pub total: usize,
+}
+
+enum Message {
+    Roots(Vec<PathBuf>),
+    Rescan,
+    Hint(Hint),
+    Stop,
+}
+
+#[derive(Default)]
+struct Shared {
+    snapshot: Mutex<Arc<Snapshot>>,
+    replaced: Mutex<Vec<Replaced>>,
+    status: Mutex<Status>,
+    stop: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The library's worker, seen from the app. Dropping it stops the worker and writes the cache.
+pub struct LibraryService {
+    send: Sender<Message>,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl LibraryService {
+    /// Starts the worker over the folders `roots`, in the user's order.
+    pub fn start(roots: Vec<PathBuf>, options: Options, wake: Wake) -> LibraryService {
+        let (send, receive) = mpsc::channel();
+        let shared = Arc::new(Shared::default());
+        let worker_shared = Arc::clone(&shared);
+        let hint_send = send.clone();
+        let thread = std::thread::Builder::new()
+            .name("font-library".into())
+            .spawn(move || {
+                let hints = Hints::new(options.watch, move |hint| {
+                    let _ = hint_send.send(Message::Hint(hint));
+                });
+                Worker::new(roots, options, wake, worker_shared, hints).run(&receive);
+            })
+            .map_err(|e| log::error!("can't start the font library: {e}"))
+            .ok();
+        LibraryService { send, shared, thread }
+    }
+
+    /// The library's folders from now on, in the user's order. Fonts under folders no longer
+    /// listed leave the library.
+    pub fn set_roots(&self, roots: Vec<PathBuf>) {
+        let _ = self.send.send(Message::Roots(roots));
+    }
+
+    /// Looks at every file now, for changes the system may not have reported (the app calls it
+    /// when its window becomes active).
+    pub fn rescan(&self) {
+        let _ = self.send.send(Message::Rescan);
+    }
+
+    /// The library as last published.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(&lock(&self.shared.snapshot))
+    }
+
+    /// The faces replaced in place since the last call: move the user's marks from each `old` to
+    /// its `new`.
+    pub fn take_replaced(&self) -> Vec<Replaced> {
+        std::mem::take(&mut *lock(&self.shared.replaced))
+    }
+
+    /// What the worker is doing now.
+    pub fn status(&self) -> Status {
+        lock(&self.shared.status).clone()
+    }
+}
+
+impl Drop for LibraryService {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        let _ = self.send.send(Message::Stop);
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("the font library's worker failed");
+        }
+    }
+}
+
+struct Worker {
+    shared: Arc<Shared>,
+    wake: Wake,
+    options: Options,
+    hints: Hints,
+    roots: Vec<PathBuf>,
+    /// The roots' real paths, for change reports that name them so (macOS).
+    real_roots: Vec<Option<PathBuf>>,
+    files: HashMap<PathBuf, Arc<FileEntry>>,
+    first_seen: HashMap<FaceId, u32>,
+    folders: HashMap<PathBuf, FolderTimes>,
+    unavailable: HashSet<PathBuf>,
+    /// Files read lately, and when: polls look at them again until they stop changing.
+    settling: HashMap<PathBuf, Instant>,
+    /// `files` or `roots` changed since the last publish.
+    changed: bool,
+    published: bool,
+    generation: u64,
+    /// The cache is behind `files` and `first_seen`.
+    dirty: bool,
+    save_at: Option<Instant>,
+    hinted: HashSet<PathBuf>,
+    hint_at: Option<Instant>,
+    hint_first: Option<Instant>,
+    next_poll: Instant,
+}
+
+impl Worker {
+    fn new(roots: Vec<PathBuf>, options: Options, wake: Wake, shared: Arc<Shared>, hints: Hints) -> Worker {
+        let next_poll = Instant::now() + options.poll_every;
+        let mut worker = Worker {
+            shared,
+            wake,
+            options,
+            hints,
+            roots: Vec::new(),
+            real_roots: Vec::new(),
+            files: HashMap::new(),
+            first_seen: HashMap::new(),
+            folders: HashMap::new(),
+            unavailable: HashSet::new(),
+            settling: HashMap::new(),
+            changed: false,
+            published: false,
+            generation: 0,
+            dirty: false,
+            save_at: None,
+            hinted: HashSet::new(),
+            hint_at: None,
+            hint_first: None,
+            next_poll,
+        };
+        worker.adopt_roots(roots);
+        worker
+    }
+
+    fn run(mut self, receive: &Receiver<Message>) {
+        self.start_from_cache();
+        let all = self.roots.clone();
+        self.refresh(&all);
+        loop {
+            let deadline = [self.hint_at, self.save_at, Some(self.next_poll)].into_iter().flatten().min().unwrap_or(self.next_poll);
+            match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Message::Roots(roots)) => self.set_roots(roots),
+                Ok(Message::Rescan) => {
+                    let all = self.roots.clone();
+                    self.refresh(&all);
+                }
+                Ok(Message::Hint(hint)) => self.hint(hint),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if self.stopping() {
+                break;
+            }
+            let now = Instant::now();
+            if self.hint_at.is_some_and(|at| at <= now) {
+                self.hint_at = None;
+                self.hint_first = None;
+                let hinted = std::mem::take(&mut self.hinted);
+                let which: Vec<PathBuf> = self.roots.iter().filter(|r| hinted.contains(*r)).cloned().collect();
+                self.refresh(&which);
+            }
+            if self.next_poll <= now {
+                self.poll();
+                self.next_poll = Instant::now() + self.options.poll_every;
+            }
+            if self.save_at.is_some_and(|at| at <= Instant::now()) {
+                self.save();
+            }
+        }
+        self.save();
+    }
+
+    fn stopping(&self) -> bool {
+        self.shared.stop.load(Ordering::Relaxed)
+    }
+
+    /// Publishes the cached index before anything is read; a missing or unusable cache is written
+    /// anew after the first scan.
+    fn start_from_cache(&mut self) {
+        let Some(path) = self.options.cache.clone() else { return };
+        let Some(index) = cache::load(&path) else {
+            self.cache_behind();
+            return;
+        };
+        self.first_seen = index.first_seen;
+        for entry in index.files {
+            if self.in_roots(&entry.key.path) {
+                self.files.insert(entry.key.path.clone(), Arc::new(entry));
+            }
+        }
+        if !self.files.is_empty() {
+            self.changed = true;
+            self.publish();
+        }
+    }
+
+    fn in_roots(&self, path: &Path) -> bool {
+        self.roots.iter().any(|r| path.starts_with(r))
+    }
+
+    fn adopt_roots(&mut self, roots: Vec<PathBuf>) {
+        self.real_roots = roots.iter().map(|r| std::fs::canonicalize(r).ok()).collect();
+        self.roots = roots;
+        self.hints.watch(&self.roots);
+    }
+
+    fn set_roots(&mut self, roots: Vec<PathBuf>) {
+        if roots == self.roots {
+            return;
+        }
+        self.adopt_roots(roots);
+        let before = self.files.len();
+        let roots = self.roots.clone();
+        self.files.retain(|path, _| roots.iter().any(|r| path.starts_with(r)));
+        if self.files.len() != before {
+            self.cache_behind();
+        }
+        self.unavailable.retain(|r| roots.contains(r));
+        self.folders.retain(|r, _| roots.contains(r));
+        self.hinted.clear();
+        // The order of the folders decides each face's preferred copy.
+        self.changed = true;
+        self.refresh(&roots);
+    }
+
+    fn hint(&mut self, hint: Hint) {
+        match hint {
+            Hint::Anywhere => self.hinted.extend(self.roots.iter().cloned()),
+            Hint::Paths(paths) => {
+                for path in paths {
+                    let mut matched = false;
+                    for (root, real) in self.roots.iter().zip(&self.real_roots) {
+                        if path.starts_with(root) || real.as_ref().is_some_and(|real| path.starts_with(real)) {
+                            self.hinted.insert(root.clone());
+                            matched = true;
+                        }
+                    }
+                    if !matched {
+                        self.hinted.extend(self.roots.iter().cloned());
+                    }
+                }
+            }
+        }
+        let now = Instant::now();
+        let first = *self.hint_first.get_or_insert(now);
+        self.hint_at = Some((now + self.options.debounce).min(first + MAX_HINT_DELAY));
+    }
+
+    /// Looks for the changes no report told of: folders whose contents changed, folders that went
+    /// or came back, and files a copy may still be writing.
+    fn poll(&mut self) {
+        let mut stale = Vec::new();
+        for root in &self.roots {
+            let was_there = !self.unavailable.contains(root);
+            let there = root.is_dir();
+            if was_there != there || (there && self.folders.get(root).is_none_or(FolderTimes::changed)) {
+                stale.push(root.clone());
+            }
+        }
+        let now = Instant::now();
+        self.settling.retain(|_, at| now.duration_since(*at) < SETTLING);
+        let settling: Vec<PathBuf> = self.settling.keys().filter(|p| !stale.iter().any(|r| p.starts_with(r))).cloned().collect();
+        self.refresh(&stale);
+        self.recheck(settling);
+    }
+
+    /// Walks `which` of the roots and reads every file there that is new or changed; drops the
+    /// files that went. A root that is missing keeps its files.
+    fn refresh(&mut self, which: &[PathBuf]) {
+        if which.is_empty() {
+            self.publish();
+            return;
+        }
+        let found = scan::walk(which);
+        let gone: HashSet<&PathBuf> = found.unavailable.iter().collect();
+        for root in which {
+            if gone.contains(root) {
+                if self.unavailable.insert(root.clone()) {
+                    log::info!("{}: not available; keeping its fonts", root.display());
+                }
+                self.folders.remove(root);
+            } else {
+                self.unavailable.remove(root);
+                let dirs: Vec<PathBuf> = found.dirs.iter().filter(|d| first_root(d, which) == Some(root)).cloned().collect();
+                self.folders.insert(root.clone(), FolderTimes::of(&dirs));
+            }
+        }
+        self.hints.watch(&self.roots);
+        let progress = lock(&self.shared.status).progress;
+        self.set_progress(progress);
+
+        let walked: Vec<&PathBuf> = which.iter().filter(|r| !gone.contains(r)).collect();
+        let listed: HashSet<&PathBuf> = found.files.iter().collect();
+        let unavailable = &self.unavailable;
+        let before = self.files.len();
+        self.files.retain(|path, _| {
+            !walked.iter().any(|r| path.starts_with(r)) || unavailable.iter().any(|r| path.starts_with(r)) || listed.contains(path)
+        });
+        if self.files.len() != before {
+            self.changed = true;
+            self.cache_behind();
+        }
+        self.recheck(found.files);
+    }
+
+    /// Reads those of `paths` whose stamp differs from the one read; drops those that went.
+    fn recheck(&mut self, paths: Vec<PathBuf>) {
+        let mut to_read = Vec::new();
+        for path in paths {
+            match Stamp::at(&path) {
+                Some(stamp) if self.files.get(&path).is_some_and(|e| e.key.stamp == stamp) => {}
+                Some(_) => to_read.push(path),
+                None => {
+                    if self.files.remove(&path).is_some() {
+                        self.changed = true;
+                        self.cache_behind();
+                    }
+                }
+            }
+        }
+        self.read(&to_read);
+        self.publish();
+    }
+
+    fn read(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        let total = paths.len();
+        self.set_progress(Some(Progress { done: 0, total }));
+        let (mut reported, mut published) = (Instant::now(), Instant::now());
+        for (done, path) in (1..).zip(paths) {
+            if self.stopping() {
+                return;
+            }
+            match scan::read_file(path) {
+                Some(entry) => {
+                    self.files.insert(path.clone(), Arc::new(entry));
+                    self.settling.insert(path.clone(), Instant::now());
+                }
+                None => {
+                    self.files.remove(path);
+                }
+            }
+            self.changed = true;
+            self.cache_behind();
+            if published.elapsed() >= PARTIAL_PUBLISH {
+                self.publish();
+                published = Instant::now();
+            }
+            if reported.elapsed() >= PROGRESS_EVERY {
+                self.set_progress(Some(Progress { done, total }));
+                reported = Instant::now();
+            }
+        }
+        self.set_progress(None);
+    }
+
+    /// Publishes a new snapshot when something changed, or when none was published yet.
+    fn publish(&mut self) {
+        if self.published && !self.changed {
+            return;
+        }
+        self.generation += 1;
+        let mut snapshot = Snapshot::build(self.generation, &self.roots, self.files.values().cloned());
+        let today = day_of(SystemTime::now()).unwrap_or(0);
+        let mut added = false;
+        let days: Vec<u32> = snapshot
+            .faces
+            .iter()
+            .map(|face| {
+                *self.first_seen.entry(face.id).or_insert_with(|| {
+                    added = true;
+                    let created = snapshot.preferred(face).and_then(|(file, _)| std::fs::metadata(&file.key.path).ok()?.created().ok());
+                    created.and_then(day_of).unwrap_or(today).min(today)
+                })
+            })
+            .collect();
+        if added {
+            self.cache_behind();
+        }
+        for (face, day) in snapshot.faces.iter_mut().zip(days) {
+            face.added_day = day;
+        }
+        let snapshot = Arc::new(snapshot);
+        let before = std::mem::replace(&mut *lock(&self.shared.snapshot), Arc::clone(&snapshot));
+        let replaced = snapshot.replaced_since(&before);
+        if !replaced.is_empty() {
+            lock(&self.shared.replaced).extend(replaced);
+        }
+        self.changed = false;
+        self.published = true;
+        // The status is set before the wake, so the frame it brings reads both.
+        let progress = lock(&self.shared.status).progress;
+        self.set_status(progress, false);
+        (self.wake)();
+    }
+
+    fn set_progress(&self, progress: Option<Progress>) {
+        self.set_status(progress, true);
+    }
+
+    fn set_status(&self, progress: Option<Progress>, wake: bool) {
+        let status = Status { progress, unavailable: self.roots.iter().filter(|r| self.unavailable.contains(*r)).cloned().collect() };
+        let mut held = lock(&self.shared.status);
+        if *held != status {
+            *held = status;
+            drop(held);
+            if wake {
+                (self.wake)();
+            }
+        }
+    }
+
+    /// Notes that the cache needs writing, once changes have paused.
+    fn cache_behind(&mut self) {
+        if self.options.cache.is_some() {
+            self.dirty = true;
+            self.save_at = Some(Instant::now() + self.options.save_after);
+        }
+    }
+
+    fn save(&mut self) {
+        self.save_at = None;
+        let Some(path) = &self.options.cache else { return };
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let mut files: Vec<&FileEntry> = self.files.values().map(|e| &**e).collect();
+        files.sort_by(|a, b| a.key.path.cmp(&b.key.path));
+        if let Err(e) = cache::write_parts(path, &files, &self.first_seen) {
+            log::warn!("{}: can't write the library's index: {e}", path.display());
+        }
+    }
+}
+
+/// The first of `which` that holds `path`.
+fn first_root<'a>(path: &Path, which: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    which.iter().find(|r| path.starts_with(r))
+}
+
+/// The day of `time`, in days since 1970-01-01 (UTC).
+fn day_of(time: SystemTime) -> Option<u32> {
+    let date = DateTime::<Utc>::from(time).date_naive();
+    u32::try_from(date.signed_duration_since(DateTime::UNIX_EPOCH.date_naive()).num_days()).ok()
+}
