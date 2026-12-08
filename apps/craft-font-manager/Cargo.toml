@@ -36,6 +36,7 @@ serde = { workspace = true }
 
 [dev-dependencies]
 epaint_default_fonts = "0.37"
+serde_json = "1"
 
 [build-dependencies]
 craft-fonts-build = { workspace = true, features = ["subset"] }

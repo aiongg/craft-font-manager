@@ -8,13 +8,14 @@ use craft::behavior::{DisplayOrder, EditEvent, ItemSource, Selection, SelectionC
 use craft::egui::Ui;
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
-use craft::ui::dialog::{DialogHost, DialogResult, PromptChoice, StandardPrompt};
+use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::layout_components::Stack;
 use craft::ui::list::{List, ListRow, OpenSet, RowInk};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Label};
 use craft_font_library::{Counts, MarkId, View};
 
+use super::smart_ui::Ask;
 use super::{Action, Library, Place, Source, marks_ui};
 use crate::words::LibraryWords;
 
@@ -260,18 +261,52 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 _ => {}
             }
         }
-        if let Some(Row::View(View::Folder(path))) = out.menu.as_ref().map(|request| &request.key)
-            && let Some(id) = root_id(library, path)
-        {
-            Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
-                if MenuItem::new(words.remove_folder.clone()).show(ui).ran {
-                    library.ask(Action::AskRemove(id));
+        let read_only = library.marks().read_only().is_some();
+        match out.menu.as_ref().map(|request| &request.key) {
+            Some(Row::View(View::Folder(path))) => {
+                if let Some(id) = root_id(library, path) {
+                    Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
+                        if MenuItem::new(words.remove_folder.clone()).show(ui).ran {
+                            library.ask(Action::AskRemove(id));
+                        }
+                    });
                 }
-            });
+            }
+            Some(Row::View(View::SmartFilter(id))) => {
+                let id = *id;
+                Menu::context(words.smart_menu.clone(), &out.response).show(ui, |ui, _| {
+                    for (label, ask) in [
+                        (&words.smart_edit, Ask::Edit(id)),
+                        (&words.smart_duplicate, Ask::Duplicate(id)),
+                        (&words.smart_delete_menu, Ask::Delete(id)),
+                    ] {
+                        let item = MenuItem::new(label.clone()).enabled(!read_only);
+                        let item = if read_only { item.tooltip(words.smart_read_only.clone()) } else { item };
+                        if item.show(ui).ran {
+                            library.ask(Action::Smart(ask));
+                        }
+                    }
+                });
+            }
+            Some(Row::Head(Head::SmartFilters)) => {
+                Menu::context(words.smart_menu.clone(), &out.response).show(ui, |ui, _| {
+                    let item = MenuItem::new(words.smart_new.clone()).enabled(!read_only);
+                    let item = if read_only { item.tooltip(words.smart_read_only.clone()) } else { item };
+                    if item.show(ui).ran {
+                        library.ask(Action::Smart(Ask::New));
+                    }
+                });
+            }
+            _ => {}
         }
         marks_ui::sidebar_menu(ui, library, &words, out.menu.as_ref(), &out.response);
         if Button::new(words.add_folder.clone()).show(ui).clicked() {
             library.ask(Action::PickFolder);
+        }
+        let new_filter = Button::new(words.smart_new.clone()).enabled(!read_only);
+        let new_filter = if read_only { new_filter.tooltip(words.smart_read_only.clone()) } else { new_filter };
+        if new_filter.show(ui).clicked() {
+            library.ask(Action::Smart(Ask::New));
         }
     });
 }
@@ -302,14 +337,12 @@ pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &Li
 }
 
 /// Removes the folder the Remove Folder prompt asked about, once the user confirmed it.
-pub(super) fn take_remove_answer(library: &mut Library, dialogs: &mut DialogHost) {
-    if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>()
-        && answer.choice == PromptChoice::Proceed
-    {
+pub(super) fn take_remove_answer(library: &mut Library, answer: &mut PromptAnswer) {
+    if answer.choice == PromptChoice::Proceed {
         if let Some(RemoveFolder(id)) = answer.take_tag::<RemoveFolder>() {
             library.remove_folder(id);
         } else {
-            marks_ui::confirmed(library, &mut answer);
+            marks_ui::confirmed(library, answer);
         }
     }
 }
