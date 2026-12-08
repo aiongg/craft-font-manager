@@ -13,7 +13,7 @@ use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, CollectionEvent, ContextMenuRequest, Entry, Gap, ListDrag, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Gap, ListDrag, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::form::{SliderField, SliderFieldLayout};
 use craft::ui::list::ThumbAspect;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
@@ -23,7 +23,7 @@ use craft::ui::primitives::{ContentPainterCx, TextRun};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::text::TextField;
-use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileZoom};
+use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileMark, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
     TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
@@ -31,6 +31,7 @@ use craft_font_library::traits::{
 use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Results, Snapshot};
 
 use super::faces::{FaceLoader, Sample, Shown, paint_sample, sample_face};
+use super::marks_ui::{self, FamilyMarks};
 use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples};
 use crate::fonts::FontsView;
 use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE, SortBy};
@@ -235,7 +236,13 @@ fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             (grid.column_rule(ColumnRule::Exactly(1)).caption(CaptionPlace::BelowInline).aspect(aspect), aspect, LIST_TAGS)
         }
     };
-    let card = Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags };
+    let shown = match &library.place {
+        Place::Library(shown) => shown.clone(),
+        Place::Source(_) => craft_font_library::View::All,
+    };
+    let in_tag = matches!(shown, craft_font_library::View::Tag(_));
+    let marks = FamilyMarks::of(&mut library.marks, &Place::Library(shown), &snapshot, families.results.keys(&snapshot));
+    let card = Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags, marks: &marks, in_tag };
     let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
         Some(family) => card.tile(family),
         None => Tile::new(Label::Empty),
@@ -243,19 +250,11 @@ fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if factor != before {
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
-    for event in &out.response.events {
-        if let CollectionEvent::ContextMenu(request) = event {
-            family_menu(library, request);
-        }
-    }
+    marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
 }
 
-/// The context menu of the families `request` names. Its items come with the family actions; until
-/// then a request opens nothing.
-fn family_menu(_library: &mut Library, _request: &ContextMenuRequest<FamilyKey>) {}
-
 /// Every face of the families `keys`, in order.
-fn faces_of(snapshot: &Snapshot, keys: &[FamilyKey]) -> Vec<FaceId> {
+pub(super) fn faces_of(snapshot: &Snapshot, keys: &[FamilyKey]) -> Vec<FaceId> {
     keys.iter().filter_map(|key| snapshot.family(key)).flat_map(|family| snapshot.faces_of(family).iter().map(|face| face.id)).collect()
 }
 
@@ -270,6 +269,10 @@ struct Card<'a> {
     aspect: f32,
     /// The most automatic tags the caption names.
     tags: usize,
+    /// The marks of the shown families.
+    marks: &'a FamilyMarks,
+    /// The shown view is a tag.
+    in_tag: bool,
 }
 
 impl<'a> Card<'a> {
@@ -283,9 +286,17 @@ impl<'a> Card<'a> {
         let mut detail = vec![words.styles.text(styles, &self.format.integer(styles)).to_string()];
         detail.extend(face.and_then(|face| file_format(self.snapshot, face)));
         detail.extend(tag_words(family.auto_tags, words).take(self.tags).map(|word| word.as_str().to_owned()));
+        if self.marks.is_partial(&family.key) {
+            let partly = if self.in_tag { &words.partly_tag } else { &words.partly_collection };
+            detail.push(partly.as_str().to_owned());
+        }
         let text = samples::for_family(&self.view.sample, family.scripts);
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
-        Tile::new(family.name.to_string()).detail(detail.join(DETAIL_JOIN)).thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
+        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(DETAIL_JOIN));
+        if self.marks.is_favourite(&family.key) {
+            tile = tile.mark(TileMark::new(IconId::new("star_filled"), words.favourite_mark.clone()));
+        }
+        tile.thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
                 Shown::Ready(font) => paint_sample(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) }),

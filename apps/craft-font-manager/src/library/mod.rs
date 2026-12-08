@@ -3,6 +3,7 @@
 
 pub mod faces;
 pub mod folders;
+pub mod marks_ui;
 pub mod samples;
 pub mod sidebar;
 #[cfg(debug_assertions)]
@@ -67,6 +68,8 @@ pub enum Action {
     StartOver,
     /// Forget the last problem.
     Dismiss,
+    /// Change collections, tags or favourites.
+    Marks(marks_ui::Request),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -122,6 +125,8 @@ pub struct Library {
     synthetic: synthetic::Synthetic,
     /// The sidebar's state that only its own input changes: its open groups.
     pub(crate) sidebar: sidebar::SidebarState,
+    /// What the collections, tags and favourites UI keeps between frames.
+    pub(crate) marks_ui: marks_ui::State,
     actions: Vec<Action>,
     pick: Option<PickId>,
     problem: Option<Problem>,
@@ -157,6 +162,7 @@ impl Library {
             #[cfg(debug_assertions)]
             synthetic: synthetic::Synthetic::from_env(),
             sidebar: sidebar::SidebarState::new(),
+            marks_ui: marks_ui::State::default(),
             actions: Vec::new(),
             pick: None,
             problem: None,
@@ -242,6 +248,7 @@ impl Library {
                 Action::RestoreBackup => self.recover(MarksStore::restore_backup),
                 Action::StartOver => self.recover(MarksStore::start_over),
                 Action::Dismiss => self.problem = None,
+                Action::Marks(request) => marks_ui::run(self, dialogs, words, cancel, request),
             }
         }
     }
