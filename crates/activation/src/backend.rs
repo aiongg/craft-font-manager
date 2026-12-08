@@ -13,6 +13,9 @@ mod linux;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 pub use linux::Linux;
 
+mod windows;
+pub use windows::Windows;
+
 /// One font file to register: what every backend needs to know about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileJob {
