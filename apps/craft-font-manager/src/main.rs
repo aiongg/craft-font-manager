@@ -9,6 +9,7 @@ mod app;
 mod fonts;
 mod library;
 mod look;
+mod menus;
 mod prefs;
 mod words;
 

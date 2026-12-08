@@ -25,6 +25,7 @@ use crate::fonts::FontsView;
 use crate::library::commands::{Commands, LibraryCommand};
 use crate::library::{self, Library, Place};
 use crate::look::SuiteLook;
+use crate::menus::Menus;
 use crate::prefs::{self, Prefs};
 use crate::words::{self, LibraryWords};
 
@@ -49,6 +50,7 @@ pub struct FontManager {
     views: Views,
     /// The library commands' states, handed to the runtime each frame.
     commands: Commands,
+    menus: Menus,
 }
 
 impl FontManager {
@@ -82,6 +84,7 @@ impl FontManager {
             panels,
             views: Views { fonts: FontsView::new(ctx, &language), library },
             commands: Commands::default(),
+            menus: Menus::new(i18n, lang),
         }
     }
 }
@@ -130,8 +133,11 @@ impl ShellApp for FontManager {
         let focused = ui.ctx().input(|input| input.focused);
         self.views.library.sync(focused);
         let in_library = matches!(self.views.library.place, Place::Library(_));
+        self.menus.frame(ui);
         let settings = &self.settings;
+        let menus = &self.menus;
         AppShell::new(WindowKey::main())
+            .top(Slot::new("menu").size(SlotSize::Content).visible(menus.drawn()), |_| None, |ui, _, _: &mut Views| menus.show(ui))
             .top(Slot::new("top").size(SlotSize::OptionsBar), |_| None, |ui, _, views: &mut Views| library::topbar::show(ui, &mut views.library))
             .bottom(
                 Slot::new("sample").size(SlotSize::OptionsBar).visible(in_library).label(words.sample_bar.clone()),

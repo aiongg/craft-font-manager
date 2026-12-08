@@ -109,8 +109,8 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
 
 /// The sample sizes the size slider offers, in points.
 pub(super) const SIZES: RangeInclusive<f64> = 12.0..=120.0;
-/// How far a zoom key changes the sample size, in points.
-const SIZE_STEP: f64 = 4.0;
+/// How far a zoom key or Zoom In and Zoom Out change the sample size, in points.
+pub(super) const SIZE_STEP: f64 = 4.0;
 /// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
 /// size slider change one value, and tiles grow with their samples.
 const ZOOM: TileZoom = TileZoom::bounded(*SIZES.start() / SAMPLE_SIZE as f64, *SIZES.end() / SAMPLE_SIZE as f64, SIZE_STEP / SAMPLE_SIZE as f64, 1.0);

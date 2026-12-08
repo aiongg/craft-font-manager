@@ -54,6 +54,18 @@ pub struct State {
     pub settings: Settings,
 }
 
+impl State {
+    /// Whether active fonts are missing from the library, as the notices last read it.
+    pub(super) fn has_missing(&self) -> bool {
+        self.summary.missing > 0
+    }
+
+    /// Whether the system refused active fonts, as the notices last read it.
+    pub(super) fn has_failed(&self) -> bool {
+        self.summary.failed > 0
+    }
+}
+
 /// The settings window: whether it is open, and what it keeps between passes.
 #[derive(Default)]
 pub struct Settings {
