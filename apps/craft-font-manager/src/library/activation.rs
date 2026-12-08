@@ -58,13 +58,7 @@ impl Setup {
         }
     }
 
-    /// The backend `os` with its ledger in `dir`, and no installed fonts to conflict with.
-    #[cfg(test)]
-    pub fn with(os: Box<dyn OsFonts>, dir: PathBuf) -> Setup {
-        Setup::with_installed(os, dir, Vec::new())
-    }
-
-    /// Like [`Setup::with`], with the font files `installed` on the system.
+    /// The backend `os` with its ledger in `dir`, and the font files `installed` on the system.
     #[cfg(test)]
     pub fn with_installed(os: Box<dyn OsFonts>, dir: PathBuf, installed: Vec<PathBuf>) -> Setup {
         let env = FontEnv::from_process();
