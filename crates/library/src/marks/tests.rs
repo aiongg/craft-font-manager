@@ -1,0 +1,65 @@
+use std::path::PathBuf;
+use std::time::Instant;
+
+use super::*;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("craft-marks-{name}-{}", MarkId::random()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn invalid_section_leaves_the_file_untouched() {
+    let dir = temp_dir("guard");
+    let file = dir.join("config.toml");
+    let text = "schema_version = 1\n# my notes\nfavourites = [\"not a face id\"]\n\n[[tags]]\nid = \"00000000-0000-4000-8000-000000000001\"\nname = \"kept\"\n";
+    std::fs::write(&file, text).unwrap();
+
+    let mut store = MarksStore::open(&dir);
+    let why = store.read_only().expect("read-only").clone();
+    assert!(!why.section_errors.is_empty());
+
+    assert!(matches!(store.toggle_favourite(FaceId(1)), Err(MarksError::ReadOnly)));
+    assert!(matches!(store.create_tag("new"), Err(MarksError::ReadOnly)));
+    assert!(store.flush().is_err());
+    store.tick(Instant::now());
+    assert_eq!(store.revision(), 0);
+
+    assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes());
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 1, "no backup or other file written: {names:?}");
+
+    // Starting over keeps the old file aside and gives a writable store.
+    store.start_over().unwrap();
+    assert!(store.read_only().is_none());
+    store.create_tag("fresh").unwrap();
+    store.flush().unwrap();
+    let aside = std::fs::read_dir(&dir).unwrap().any(|e| std::fs::read(e.unwrap().path()).is_ok_and(|b| b == text.as_bytes()));
+    assert!(aside);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn replaced_face_keeps_its_marks() {
+    let mut store = MarksStore::in_memory();
+    let (old, new, other) = (FaceId(1), FaceId(2), FaceId(3));
+    let collection = store.create_collection("Headings", 4).unwrap();
+    let tag = store.create_tag("Serif").unwrap();
+    store.add_to_collection(collection, &[other, old]).unwrap();
+    store.add_to_tag(tag, &[old]).unwrap();
+    store.toggle_favourite(old).unwrap();
+    assert_eq!(store.index().marks_of(old).count_ones(), 3);
+
+    let before = store.revision();
+    assert_eq!(store.apply_replaced(old, new).unwrap(), 3);
+    assert!(store.revision() > before);
+
+    let index = store.index();
+    assert_eq!(index.marks_of(old), 0);
+    assert_eq!(index.marks_of(new).count_ones(), 3);
+    assert!(index.is_favourite(new));
+    assert!(index.members(collection).unwrap().contains(&new));
+    // The face keeps its place in the collection.
+    assert_eq!(store.data().collections[0].members, vec![other, new]);
+}

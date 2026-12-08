@@ -6,3 +6,7 @@
 pub mod id;
 
 pub use id::FaceId;
+
+pub mod marks;
+
+pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
