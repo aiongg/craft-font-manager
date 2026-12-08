@@ -1,12 +1,12 @@
 //! The suite's appearance: the theme, mode, contrast and sizes the user chose in any Craft app
-//! (`selection.json` of the suite folder), followed while the app runs. The app writes nothing
-//! there; fields nobody chose show the app's defaults.
+//! (`selection.json` of the suite folder), followed while the app runs. The app writes it only
+//! through the Appearance page of the settings; fields nobody chose show the app's defaults.
 
 use std::sync::Arc;
 
 use craft::egui::Context;
 use craft::theme::{AppDefaults, AppSizes, ComponentSet, Mode, ModeChoice, Selection, Size, ThemeId, ThemePair, resolve_selection};
-use craft::theme_store::{StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
+use craft::theme_store::{SelectionChange, StoreOptions, SuiteClient, SuiteDir, SuiteView, SuiteWatch};
 use craft::ui::runtime::env::{RootEnv, system_appearance};
 
 /// The suite's selection as the root values the runtime reads.
@@ -32,6 +32,29 @@ impl SuiteLook {
             set: ComponentSet::default(),
         };
         SuiteLook { client: SuiteClient::new(watch), defaults, built_for: None, root: RootEnv::new() }
+    }
+
+    /// A suite kept in memory, for tests.
+    #[cfg(test)]
+    pub fn memory() -> Self {
+        let defaults = AppDefaults {
+            theme: ThemePair::same(ThemeId::suite_default()),
+            mode: ModeChoice::System,
+            size: Size::Comfortable,
+            sizes: AppSizes::default(),
+            set: ComponentSet::default(),
+        };
+        SuiteLook { client: SuiteClient::new(SuiteWatch::memory()), defaults, built_for: None, root: RootEnv::new() }
+    }
+
+    /// The suite as the Appearance page reads it, with the changes on their way applied.
+    pub fn view(&self) -> SuiteView {
+        self.client.view()
+    }
+
+    /// Sends the user's change to the suite; it shows in the window once the suite accepts it.
+    pub fn change(&mut self, change: SelectionChange) {
+        self.client.change(change);
     }
 
     /// This frame's root values, built again only when the selection or the OS's appearance moved.
