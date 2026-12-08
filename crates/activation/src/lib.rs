@@ -5,6 +5,7 @@
 //! and the recovery that settles the ledger and the system after a crash. It has no UI.
 
 pub mod backend;
+pub mod conflicts;
 pub mod fake;
 pub mod journal;
 pub mod ledger;
