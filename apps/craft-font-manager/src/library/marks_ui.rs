@@ -5,9 +5,11 @@
 //! functions, so it is tested against an in-memory store without a window.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use craft::behavior::IconId;
 use craft::egui::{Context, Id, Response, Ui};
+use craft::i18n::Format;
 use craft::theme::Srgba;
 use craft::ui::contract::{
     ContextMenuRequest, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowContainer as _, TooltipSpec, request_rename,
@@ -16,12 +18,13 @@ use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{StyleColor, StyleCx};
 use craft_font_library::{FaceId, FamilyKey, MarkId, MarksError, MarksStore, Snapshot, View};
 
 use super::commands::LibraryCommand;
 use super::sidebar::{Head, Row};
+use super::view::Families;
 use super::{Action, DraggedFaces, Library, Place, Problem};
 use crate::words::LibraryWords;
 
@@ -135,7 +138,7 @@ fn set_favourites(store: &mut MarksStore, faces: &[FaceId], on: bool) -> Result<
 }
 
 /// Carries out `request`; `dialogs` takes the delete question.
-pub(super) fn run(library: &mut Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, request: Request) {
+pub(super) fn run(library: &mut Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, format: &Format, request: Request) {
     match request {
         Request::Edit(edit) => {
             let result = apply(&mut library.marks, &edit);
@@ -171,7 +174,7 @@ pub(super) fn run(library: &mut Library, dialogs: &mut DialogHost, words: &Libra
             let result = library.marks.recolour_collection(id, colour);
             changed(library, result);
         }
-        Request::AskDelete(mark) => ask_delete(library, dialogs, words, cancel, mark),
+        Request::AskDelete(mark) => ask_delete(library, dialogs, words, cancel, format, mark),
     }
 }
 
@@ -189,7 +192,7 @@ fn changed<T>(library: &mut Library, result: Result<T, MarksError>) -> Option<T>
 /// The tag of the Delete prompt: the collection or tag it asks about.
 struct DeleteMark(Mark);
 
-fn ask_delete(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, mark: Mark) {
+fn ask_delete(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, format: &Format, mark: Mark) {
     let data = library.marks.data();
     let (name, held, question) = match mark {
         Mark::Collection(id) => match data.collections.iter().find(|c| c.id == id) {
@@ -203,7 +206,7 @@ fn ask_delete(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords,
         Mark::Favourite => return,
     };
     let count = held as u64;
-    let formatted = count.to_string();
+    let formatted = format.integer(count);
     dialogs.open(
         StandardPrompt::custom(question.fill(&[("name", &name)]))
             .paragraph(words.delete_holds.text(count, &formatted))
@@ -289,6 +292,8 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
                 _ => None,
             };
             let colours = palette(ui.ctx());
+            let env = Env::of(ui);
+            let format = env.format();
             Menu::context(words.mark_menu.clone(), response).show(ui, |ui, _| {
                 if item(words.rename.clone(), off, words).show(ui).ran {
                     request_rename(ui.ctx(), sidebar_list(), row);
@@ -296,7 +301,7 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
                 if let Mark::Collection(id) = mark {
                     Menu::submenu_row(ui, words.colour.clone(), |ui, _| {
                         for (at, (_, colour)) in colours.iter().enumerate() {
-                            let name = words.colour_n.fill(&[("n", &(at + 1).to_string())]);
+                            let name = words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))]);
                             let swatch = IconSpec::svg(IconId::new("circle_filled")).color(*colour);
                             if item(name, off, words).icon(swatch).radio_mark(current == Some(at as u8)).show(ui).ran {
                                 asks.push(Request::Recolour(id, at as u8));
@@ -380,6 +385,13 @@ pub(super) fn family_menu(
     }
 }
 
+/// What `FamilyMarks` were made from: the families, the shown view and the user data's revision.
+type MarksKey = ((u64, usize), View, u64);
+
+/// The marks of the last families shown, until the families, the view or the marks change.
+#[derive(Default)]
+pub(super) struct MarksCache(Option<(MarksKey, Arc<FamilyMarks>)>);
+
 /// Which families of the shown view carry marks the tiles show.
 #[derive(Default)]
 pub(super) struct FamilyMarks {
@@ -388,10 +400,24 @@ pub(super) struct FamilyMarks {
 }
 
 impl FamilyMarks {
+    /// The marks of `families` in `view`, made again only when the families, the view or the
+    /// user data changed since `cache` was filled.
+    pub(super) fn cached(cache: &mut MarksCache, store: &mut MarksStore, view: &View, families: &Families) -> Arc<Self> {
+        let key = (families.identity(), view.clone(), store.revision());
+        if let Some((have, marks)) = &cache.0
+            && *have == key
+        {
+            return Arc::clone(marks);
+        }
+        let marks = Arc::new(FamilyMarks::of(store, &Place::Library(view.clone()), families.snapshot(), families.keys()));
+        cache.0 = Some((key, Arc::clone(&marks)));
+        marks
+    }
+
     /// The marks of the families `keys` of `snapshot`, for the collection or tag `place` shows:
-    /// families with a favourite face, and families with only some of their faces in the
-    /// shown collection or tag.
-    pub(super) fn of<'a>(store: &mut MarksStore, place: &Place, snapshot: &Snapshot, keys: impl Iterator<Item = &'a FamilyKey>) -> Self {
+    /// families whose faces are all favourites, and families with only some of their faces in
+    /// the shown collection or tag.
+    fn of<'a>(store: &mut MarksStore, place: &Place, snapshot: &Snapshot, keys: impl Iterator<Item = &'a FamilyKey>) -> Self {
         let index = store.index();
         let shown = match place {
             Place::Library(View::Collection(id) | View::Tag(id)) => index.members(*id),
@@ -401,7 +427,7 @@ impl FamilyMarks {
         for key in keys {
             let Some(family) = snapshot.family(key) else { continue };
             let faces = snapshot.faces_of(family);
-            if faces.iter().any(|face| index.is_favourite(face.id)) {
+            if !faces.is_empty() && faces.iter().all(|face| index.is_favourite(face.id)) {
                 marks.favourite.insert(key.clone());
             }
             if let Some(members) = shown {
@@ -414,7 +440,7 @@ impl FamilyMarks {
         marks
     }
 
-    /// Whether a face of the family is a favourite.
+    /// Whether every face of the family is a favourite.
     pub(super) fn is_favourite(&self, key: &FamilyKey) -> bool {
         self.favourite.contains(key)
     }

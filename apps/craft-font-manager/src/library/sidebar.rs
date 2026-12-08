@@ -199,6 +199,8 @@ fn root_id(library: &Library, path: &Path) -> Option<MarkId> {
 pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let counts = library.query_counts();
+    let env = Env::of(ui);
+    let format = env.format();
     let rows = entries(library, &counts, &words);
     let groups: Vec<Row> = rows.iter().filter(|e| e.group).map(|e| e.key.clone()).collect();
     let shown_rows = Shown(shown(&rows, &library.sidebar.open));
@@ -211,7 +213,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             .id(marks_ui::sidebar_list())
             .tree(true)
             .rename(true)
-            .can_rename(|key: &Row| matches!(key, Row::View(View::Collection(_) | View::Tag(_))))
+            .can_rename(|key: &Row| writable && matches!(key, Row::View(View::Collection(_) | View::Tag(_))))
             .takes_drop(marks_ui::drop_kind(writable))
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
@@ -228,13 +230,13 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 {
                     let at = usize::from(c.colour) % colours.len().max(1);
                     if let Some((chip, _)) = colours.get(at) {
-                        row = row.label_chip(*chip, words.colour_n.fill(&[("n", &(at + 1).to_string())]));
+                        row = row.label_chip(*chip, words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))]));
                     }
                 }
                 if entry.unavailable {
                     row = row.ink(RowInk::Muted).trailing(words.unavailable.clone());
                 } else if let Some(count) = entry.count {
-                    row = row.trailing(count.to_string());
+                    row = row.trailing(format.integer(count as u64));
                 }
                 row
             });
@@ -267,7 +269,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             Some(Row::View(View::Folder(path))) => {
                 if let Some(id) = root_id(library, path) {
                     Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
-                        if MenuItem::new(words.remove_folder.clone()).show(ui).ran {
+                        let item = MenuItem::new(words.remove_folder.clone()).enabled(!read_only);
+                        let item = if read_only { item.tooltip(words.marks_read_only.clone()) } else { item };
+                        if item.show(ui).ran {
                             library.ask(Action::AskRemove(id));
                         }
                     });

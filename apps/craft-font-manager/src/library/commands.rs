@@ -43,6 +43,7 @@ pub enum LibraryCommand {
 struct StatesKey {
     writable: bool,
     in_library: bool,
+    selected: bool,
 }
 
 /// The command states the window hands the runtime each frame.
@@ -60,7 +61,11 @@ impl Commands {
 
     /// Brings the states up to date with `library`, in the words of `words`.
     pub fn update(&mut self, library: &Library, words: &LibraryWords) {
-        let key = StatesKey { writable: library.marks().read_only().is_none(), in_library: matches!(library.place, Place::Library(_)) };
+        let key = StatesKey {
+            writable: library.marks().read_only().is_none(),
+            in_library: matches!(library.place, Place::Library(_)),
+            selected: !library.selection.items.is_empty(),
+        };
         if self.key == Some(key) {
             return;
         }
@@ -70,7 +75,7 @@ impl Commands {
             if key.writable { state } else { state.hint(hint.as_str()) }
         };
         self.states.edit(|states| {
-            states.set(LibraryCommand::ToggleFavourite, writable(&words.marks_read_only).enabled(key.writable && key.in_library));
+            states.set(LibraryCommand::ToggleFavourite, writable(&words.marks_read_only).enabled(key.writable && key.in_library && key.selected));
             states.set(LibraryCommand::AddFolder, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewCollection, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));

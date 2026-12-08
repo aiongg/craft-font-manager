@@ -206,6 +206,7 @@ craft::ui::words! {
         match_tag: template "fontLibrary.matchTag" = "Tag: {name}";
         match_smart_filter: template "fontLibrary.matchSmartFilter" = "Smart filter: {name}";
         match_folder: template "fontLibrary.matchFolder" = "Folder: {name}";
+        detail_join: "fontLibrary.detailJoin" = " · ";
         status: "fontLibrary.status" = "Library status";
         shown_families: count "fontLibrary.shownFamilies" = "{n} family" | "{n} families";
         selected_families: count "fontLibrary.selectedFamilies" = "{n} selected" | "{n} selected";
