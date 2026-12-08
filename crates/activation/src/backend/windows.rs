@@ -1,0 +1,138 @@
+//! Windows: each font file is registered in place as a per-user font (a value under the user's
+//! font registry key, also loaded into the session). Nothing is written to disk.
+
+use std::io::Read;
+use std::path::Path;
+
+use crate::backend::{Artifact, FileJob, OsError, OsFonts};
+
+/// The backend that registers font files with Windows for the current user.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Windows;
+
+impl Windows {
+    /// The backend for the current user.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+/// Whether a file starting with `magic` has CFF outlines (an OpenType font with an `OTTO` tag).
+fn is_cff(magic: &[u8]) -> bool {
+    magic.starts_with(b"OTTO")
+}
+
+/// The registry value name of a font file: its faces' full names joined by `" & "` (the file
+/// stem when it has none), then `(OpenType)` for CFF outlines or `(TrueType)` otherwise.
+fn value_name(full_names: &[String], file_stem: &str, cff: bool) -> String {
+    let mut names: Vec<&str> = full_names.iter().map(String::as_str).filter(|n| !n.is_empty()).collect();
+    names.dedup();
+    let name = if names.is_empty() { file_stem.to_owned() } else { names.join(" & ") };
+    format!("{name} ({})", if cff { "OpenType" } else { "TrueType" })
+}
+
+/// Whether two Windows paths name the same file, ignoring letter case.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+/// The path of another font that holds a value `ours` wants, if there is one.
+fn conflict<'a>(held: Option<&'a Path>, ours: &Path) -> Option<&'a Path> {
+    held.filter(|h| !same_path(h, ours))
+}
+
+fn registry_parts(artifact: &Artifact) -> Option<(&str, &Path)> {
+    match artifact {
+        Artifact::Registry { value, path } => Some((value, path)),
+        _ => None,
+    }
+}
+
+impl Windows {
+    fn register_one(&self, job: &FileJob) -> Result<Artifact, OsError> {
+        let artifact = self.artifact(job)?;
+        let Some((value, path)) = registry_parts(&artifact) else { return Err(OsError::Failed("not a registry artifact".into())) };
+        let held = craft::font_os_windows::registered(value);
+        if let Some(other) = conflict(held.as_deref(), path) {
+            return Err(OsError::Conflict(other.to_path_buf()));
+        }
+        if held.is_none() {
+            craft::font_os_windows::register(value, path)
+                .map_err(|e| OsError::Failed(format!("registering {} with Windows: {e}", path.display())))?;
+        }
+        Ok(artifact)
+    }
+}
+
+impl OsFonts for Windows {
+    fn artifact(&self, job: &FileJob) -> Result<Artifact, OsError> {
+        let mut magic = [0u8; 4];
+        let read = std::fs::File::open(&job.path).and_then(|mut f| f.read_exact(&mut magic));
+        read.map_err(|e| OsError::Failed(format!("reading {}: {e}", job.path.display())))?;
+        let stem = job.path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        Ok(Artifact::Registry { value: value_name(&job.full_names, &stem, is_cff(&magic)), path: job.path.clone() })
+    }
+
+    fn register(&self, jobs: &[FileJob]) -> Vec<Result<Artifact, OsError>> {
+        jobs.iter().map(|j| self.register_one(j)).collect()
+    }
+
+    fn unregister(&self, artifacts: &[Artifact]) -> Vec<Result<(), OsError>> {
+        artifacts
+            .iter()
+            .map(|a| {
+                let (value, path) = registry_parts(a).ok_or_else(|| OsError::Failed("not a registry artifact".into()))?;
+                craft::font_os_windows::unregister(value, path)
+                    .map_err(|e| OsError::Failed(format!("unregistering {} from Windows: {e}", path.display())))
+            })
+            .collect()
+    }
+
+    fn is_registered(&self, artifact: &Artifact) -> bool {
+        registry_parts(artifact).is_some_and(|(value, path)| craft::font_os_windows::registered(value).is_some_and(|held| same_path(&held, path)))
+    }
+
+    fn refresh(&self) {
+        craft::font_os_windows::broadcast_font_change();
+    }
+
+    fn check_supported(&self) -> Result<(), String> {
+        craft::font_os_windows::check_supported()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(n: &[&str]) -> Vec<String> {
+        n.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn single_face_name() {
+        assert_eq!(value_name(&names(&["Inter Bold"]), "Inter-Bold", false), "Inter Bold (TrueType)");
+    }
+
+    #[test]
+    fn collection_joins_names_and_skips_repeats() {
+        assert_eq!(value_name(&names(&["Foo Regular", "Foo Regular", "Foo Bold"]), "foo", false), "Foo Regular & Foo Bold (TrueType)");
+    }
+
+    #[test]
+    fn cff_is_open_type_and_missing_names_use_the_stem() {
+        assert!(is_cff(b"OTTO\0"));
+        assert!(!is_cff(&[0, 1, 0, 0]));
+        assert!(!is_cff(b"ttcf"));
+        assert_eq!(value_name(&[], "Plain", true), "Plain (OpenType)");
+    }
+
+    #[test]
+    fn only_another_path_conflicts() {
+        let ours = Path::new(r"C:\Fonts\A.ttf");
+        assert_eq!(conflict(None, ours), None);
+        assert_eq!(conflict(Some(Path::new(r"c:\fonts\a.TTF")), ours), None);
+        let other = Path::new(r"C:\Other\A.ttf");
+        assert_eq!(conflict(Some(other), ours), Some(other));
+    }
+}
