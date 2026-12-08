@@ -24,7 +24,7 @@ use chrono::{DateTime, NaiveDate};
 use craft::i18n::Folder;
 
 use crate::face::{FaceFlags, FamilyKey};
-use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule};
+use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule, SmartFilter};
 use crate::service::day_of;
 use crate::snapshot::{Family, Snapshot};
 use crate::traits::{TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names};
@@ -267,6 +267,14 @@ impl QueryEngine {
         self.state.filter(snapshot, data, filter).1
     }
 
+    /// How many families the unsaved smart filter `filter` matches, and its rules' problems (each
+    /// names `filter.id`), for an editor that shows the result before it saves.
+    pub fn preview_filter(&mut self, snapshot: &Snapshot, marks: &MarksStore, filter: &SmartFilter) -> (usize, Vec<Warning>) {
+        let data = marks.data();
+        self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
+        self.state.run_filter(snapshot, data, filter).map_or((0, Vec::new()), |(bits, warnings)| (bits.count() as usize, warnings))
+    }
+
     /// The collections, tags, smart filters and library folders whose names hold every word of
     /// `query`, in sidebar order; none for an empty query.
     pub fn sidebar_matches(&mut self, marks: &MarksStore, query: &str) -> &[SidebarItem] {
@@ -374,30 +382,36 @@ impl State {
 
     /// The families smart filter `id` matches (none for an unknown id), and its rules' problems.
     fn filter(&mut self, snapshot: &Snapshot, data: &LibraryData, id: MarkId) -> (Arc<Bits>, Vec<Warning>) {
-        let State { library: Some(library), marked: Some(marked), folder, .. } = self else { return (Arc::new(Bits::default()), Vec::new()) };
-        if let Some((bits, warnings)) = marked.filters.get(&id) {
+        if let Some((bits, warnings)) = self.marked.as_ref().and_then(|m| m.filters.get(&id)) {
             return (Arc::clone(bits), warnings.clone());
         }
-        let n = library.len();
-        let mut warnings = Vec::new();
-        let bits = match data.smart_filters.iter().find(|f| f.id == id) {
-            None => Bits::new(n),
-            Some(filter) => {
-                let mut cx = RuleCx { snapshot, data, folder, library, today: marked.key.today, marked: &*marked };
-                let mut acc = if filter.all { Bits::full(n) } else { Bits::new(n) };
-                for (at, rule) in filter.rules.iter().enumerate() {
-                    let bits = cx.rule(rule).unwrap_or_else(|problem| {
-                        warnings.push(Warning { filter: id, rule: at, problem });
-                        Bits::new(n)
-                    });
-                    if filter.all { acc.and(&bits) } else { acc.or(&bits) }
-                }
-                acc
-            }
+        let n = self.library.as_ref().map_or(0, Library::len);
+        let (bits, warnings) = match data.smart_filters.iter().find(|f| f.id == id) {
+            Some(filter) => self.run_filter(snapshot, data, filter).unwrap_or_else(|| (Bits::new(n), Vec::new())),
+            None => (Bits::new(n), Vec::new()),
         };
         let bits = Arc::new(bits);
-        marked.filters.insert(id, (Arc::clone(&bits), warnings.clone()));
+        if let Some(marked) = &mut self.marked {
+            marked.filters.insert(id, (Arc::clone(&bits), warnings.clone()));
+        }
         (bits, warnings)
+    }
+
+    /// The families `filter` matches and its rules' problems, once the layers are built.
+    fn run_filter(&mut self, snapshot: &Snapshot, data: &LibraryData, filter: &SmartFilter) -> Option<(Bits, Vec<Warning>)> {
+        let State { library: Some(library), marked: Some(marked), folder, .. } = self else { return None };
+        let n = library.len();
+        let mut warnings = Vec::new();
+        let mut cx = RuleCx { snapshot, data, folder, library, today: marked.key.today, marked: &*marked };
+        let mut acc = if filter.all { Bits::full(n) } else { Bits::new(n) };
+        for (at, rule) in filter.rules.iter().enumerate() {
+            let bits = cx.rule(rule).unwrap_or_else(|problem| {
+                warnings.push(Warning { filter: filter.id, rule: at, problem });
+                Bits::new(n)
+            });
+            if filter.all { acc.and(&bits) } else { acc.or(&bits) }
+        }
+        Some((acc, warnings))
     }
 
     fn counts(&mut self, snapshot: &Snapshot, data: &LibraryData) -> &Counts {

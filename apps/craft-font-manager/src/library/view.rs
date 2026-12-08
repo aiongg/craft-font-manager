@@ -12,8 +12,11 @@ use craft::font_manager::Tab;
 use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
+use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, CollectionEvent, ContextMenuRequest, Entry, Gap, ListDrag, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{
+    Bind, CollectionEvent, ContextMenuRequest, Entry, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _,
+};
 use craft::ui::form::{SliderField, SliderFieldLayout};
 use craft::ui::list::ThumbAspect;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
@@ -31,6 +34,7 @@ use craft_font_library::traits::{
 use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Results, Snapshot};
 
 use super::faces::{FaceLoader, Sample, Shown, paint_sample, sample_face};
+use super::smart_ui::Ask;
 use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples};
 use crate::fonts::FontsView;
 use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE, SortBy};
@@ -195,6 +199,8 @@ fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
         Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
     ];
+    let read_only = library.marks().read_only().is_some();
+    let mut ask = None;
     let (view, search) = (&mut library.view, &mut library.search);
     Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         TextField::search(words.search.clone(), Bind::bound(search)).placeholder(words.search_hint.clone()).show(ui);
@@ -206,7 +212,22 @@ fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             view.size = size as f32;
         }
         Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
+        let reason = if read_only {
+            Some(words.smart_read_only.clone())
+        } else if search.trim().is_empty() {
+            Some(words.smart_search_needed.clone())
+        } else {
+            None
+        };
+        let save = Button::new(words.smart_save_search.clone()).enabled(reason.is_none());
+        let save = if let Some(reason) = reason { save.tooltip(reason) } else { save };
+        if save.show(ui).clicked() {
+            ask = Some(Action::Smart(Ask::FromSearch(search.clone())));
+        }
     });
+    if let Some(action) = ask {
+        library.ask(action);
+    }
 }
 
 /// The toolbar over the families of the picked view, as a list or as tiles.
@@ -316,8 +337,12 @@ fn file_format(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
     Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
 }
 
-/// The names of the automatic tags in `tags`, the classes first.
-fn tag_words(tags: u32, words: &LibraryWords) -> impl Iterator<Item = &Label> {
+/// The name of the automatic tag `bit`.
+pub(super) fn tag_word(bit: u32, words: &LibraryWords) -> Option<&Label> {
+    tag_table(words).into_iter().find(|(have, _)| *have == bit).map(|(_, word)| word)
+}
+
+fn tag_table(words: &LibraryWords) -> [(u32, &Label); 18] {
     [
         (TAG_SERIF, &words.tag_serif),
         (TAG_SLAB, &words.tag_slab),
@@ -338,7 +363,9 @@ fn tag_words(tags: u32, words: &LibraryWords) -> impl Iterator<Item = &Label> {
         (TAG_BIG_X_HEIGHT, &words.tag_big_x_height),
         (TAG_SMALL_X_HEIGHT, &words.tag_small_x_height),
     ]
-    .into_iter()
-    .filter(move |(bit, _)| tags & bit != 0)
-    .map(|(_, word)| word)
+}
+
+/// The names of the automatic tags in `tags`, the classes first.
+fn tag_words(tags: u32, words: &LibraryWords) -> impl Iterator<Item = &Label> {
+    tag_table(words).into_iter().filter(move |(bit, _)| tags & bit != 0).map(|(_, word)| word)
 }
