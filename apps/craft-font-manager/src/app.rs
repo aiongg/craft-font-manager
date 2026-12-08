@@ -149,6 +149,7 @@ impl ShellApp for FontManager {
             let view = self.views.library.view.clone();
             self.settings.lock().update(|prefs| prefs.library_view = view);
         }
+        self.views.library.announce_activation(ui.ctx(), &words, env.format());
         self.commands.update(&self.views.library, &words);
         let library = &mut self.views.library;
         let (host, panels) = (&self.host, &mut self.panels);

@@ -22,6 +22,7 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{StyleColor, StyleCx};
 use craft_font_library::{FaceId, FamilyKey, MarkId, MarksError, MarksStore, Snapshot, View};
 
+use super::activation::Target;
 use super::commands::LibraryCommand;
 use super::sidebar::{Head, Row};
 use super::view::Families;
@@ -294,7 +295,12 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
             let colours = palette(ui.ctx());
             let env = Env::of(ui);
             let format = env.format();
+            let mut target = None;
             Menu::context(words.mark_menu.clone(), response).show(ui, |ui, _| {
+                if super::sidebar::activation_items(ui) {
+                    target = Some(Target::View(mark.view()));
+                }
+                Divider::horizontal().show(ui);
                 if item(words.rename.clone(), off, words).show(ui).ran {
                     request_rename(ui.ctx(), sidebar_list(), row);
                 }
@@ -314,6 +320,9 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
                     asks.push(Request::AskDelete(mark));
                 }
             });
+            if target.is_some() {
+                library.menu_target = target;
+            }
         }
         _ => {}
     }
@@ -345,7 +354,10 @@ pub(super) fn family_menu(
         Place::Source(_) => None,
     };
     let mut asks: Vec<Request> = Vec::new();
+    let mut activation = false;
     Menu::context(words.family_menu.clone(), response).show(ui, |ui, _| {
+        activation = super::sidebar::activation_items(ui);
+        Divider::horizontal().show(ui);
         let sections =
             [(&words.add_to_collection, &collections, true, &words.new_collection_dots), (&words.add_to_tag, &tags, false, &words.new_tag_dots)];
         for (label, marks, collection, new) in sections {
@@ -380,6 +392,9 @@ pub(super) fn family_menu(
             asks.push(Request::Edit(favourite.clone()));
         }
     });
+    if activation {
+        library.menu_target = Some(Target::Families(keys));
+    }
     for ask in asks {
         library.ask(Action::Marks(ask));
     }

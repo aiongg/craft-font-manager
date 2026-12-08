@@ -23,6 +23,9 @@ craft = { workspace = true, features = [
     # own scripts in the language filter.
     "ui-system_fonts",
     "font-manager",
+    # The suite's font folder and the system's fonts, for activation's conflict checks.
+    "font-catalog",
+    "font-store",
     # Command labels from the catalogs for the Host.
     "keymap",
     "settings",

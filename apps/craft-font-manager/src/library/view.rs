@@ -30,8 +30,9 @@ use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
     TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
 };
-use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Results, SidebarItem, Snapshot, View};
+use craft_font_library::{ActivationIndex, FaceId, FaceRecord, Family, FamilyActivity, FamilyKey, Results, SidebarItem, Snapshot, View};
 
+use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_sample, paint_short_sample, sample_face};
 use super::marks_ui::{self, FamilyMarks, Request};
@@ -281,7 +282,9 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     };
     let in_tag = matches!(shown, craft_font_library::View::Tag(_));
     let marks = FamilyMarks::cached(&mut library.marks_cache, &mut library.marks, &shown, &families);
-    let card = Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags, marks: &marks, in_tag };
+    let activation = Arc::clone(library.activation.index());
+    let card =
+        Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags, marks: &marks, in_tag, activation: &activation };
     let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
         Some(family) => card.tile(family),
         None => Tile::new(Label::Empty),
@@ -296,12 +299,16 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
     for event in &out.response.events {
-        // The tile's favourite action: on the selection when the tile is in it, as the family menu.
-        if let CollectionEvent::Item(key, TilePartEvent::Action(_)) = event {
+        // A tile's actions act on the selection when the tile is in it, as the family menu does.
+        if let CollectionEvent::Item(key, TilePartEvent::Action(action)) = event {
             let keys = if library.selection.contains(key) { library.selection.items.clone() } else { vec![key.clone()] };
-            let faces = faces_of(&snapshot, &keys);
-            let edit = marks_ui::favourite_edit(&library.marks, faces);
-            library.ask(Action::Marks(Request::Edit(edit)));
+            if *action == FAVOURITE_ACTION {
+                let faces = faces_of(&snapshot, &keys);
+                let edit = marks_ui::favourite_edit(&library.marks, faces);
+                library.ask(Action::Marks(Request::Edit(edit)));
+            } else {
+                library.change_activation(&Target::Families(keys), Change::Toggle);
+            }
         }
     }
     marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
@@ -356,6 +363,9 @@ pub(super) fn faces_of(snapshot: &Snapshot, keys: &[FamilyKey]) -> Vec<FaceId> {
     keys.iter().filter_map(|key| snapshot.family(key)).flat_map(|family| snapshot.faces_of(family).iter().map(|face| face.id)).collect()
 }
 
+/// The index of a tile's favourite action; its activation action comes after it.
+const FAVOURITE_ACTION: usize = 0;
+
 /// What every family's tile reads.
 struct Card<'a> {
     snapshot: &'a Snapshot,
@@ -371,12 +381,14 @@ struct Card<'a> {
     marks: &'a FamilyMarks,
     /// The shown view is a tag.
     in_tag: bool,
+    /// Each family's activation.
+    activation: &'a ActivationIndex,
 }
 
 impl<'a> Card<'a> {
     /// The tile of `family`: its sample in its own face, and its name over its number of styles,
-    /// file format and first automatic tags. The picture's start-top corner stays free: the
-    /// family's activation status goes there.
+    /// file format and first automatic tags, with its activation badge in the picture's start-top
+    /// corner.
     fn tile(&self, family: &'a Family) -> Tile<'a> {
         let words = self.words;
         let face = sample_face(self.snapshot, family);
@@ -397,12 +409,19 @@ impl<'a> Card<'a> {
         let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
         let name = &[("family", &*family.name)];
         if self.marks.is_favourite(&family.key) {
-            // The picture's start-top corner stays free for the activation status.
             let badge =
                 TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star_filled")), Tone::Neutral, Some(words.favourite_mark.clone()));
             tile = tile.badge(badge).action_named(IconId::new("star_filled"), LibraryCommand::ToggleFavourite, words.unfavourite_family.fill(name));
         } else {
             tile = tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name));
+        }
+        let activity = self.activation.of(self.snapshot, &family.key);
+        if let Some(badge) = activation_badge(&activity, words, self.format) {
+            tile = tile.badge(badge);
+        }
+        if activity.activatable() > 0 {
+            let label = if activity.all_wanted() { &words.deactivate_family } else { &words.activate_family };
+            tile = tile.action_named(IconId::new("success"), LibraryCommand::ToggleActive, label.fill(name));
         }
         tile.thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
@@ -415,6 +434,40 @@ impl<'a> Card<'a> {
             }
         })
     }
+}
+
+/// The badge of a family's activation: a filled glyph when every face that can be is active, the
+/// count of active faces when some are, "Installed" for a family installed on the system, and
+/// none otherwise. A wanted face that isn't active turns it to the warning tone, with a glyph
+/// and a name that say so.
+fn activation_badge(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> Option<TileBadge> {
+    let (on, total) = (activity.on(), activity.activatable());
+    let counts = [("on", format.integer(on)), ("total", format.integer(total))];
+    let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let partly = words.badge_partly.fill(&counts).to_string();
+    let (kind, tip) = if activity.pending > 0 {
+        (BadgeKind::Glyph(IconId::new("clock")), words.badge_pending.clone())
+    } else if total > 0 && on >= total {
+        (BadgeKind::Glyph(IconId::new("circle_filled")), words.badge_active.clone())
+    } else if on > 0 {
+        (BadgeKind::Text(Label::from(words.badge_count.fill(&counts).to_string())), Label::from(partly.clone()))
+    } else if activity.installed > 0 && !activity.needs_attention() {
+        (BadgeKind::Text(words.badge_installed.clone()), words.badge_installed_tip.clone())
+    } else if activity.needs_attention() {
+        (BadgeKind::Glyph(IconId::new("warning")), words.badge_attention.clone())
+    } else {
+        return None;
+    };
+    if !activity.needs_attention() {
+        return Some(TileBadge::new(BadgeSlot::StartTop, kind, Tone::Neutral, Some(tip)));
+    }
+    let kind = if matches!(kind, BadgeKind::Text(_)) { kind } else { BadgeKind::Glyph(IconId::new("warning")) };
+    let tip = if on > 0 {
+        format!("{}{}{}", words.badge_attention.as_str(), words.outcome_join.as_str(), partly)
+    } else {
+        words.badge_attention.as_str().to_owned()
+    };
+    Some(TileBadge::new(BadgeSlot::StartTop, kind, Tone::Warn, Some(Label::from(tip))))
 }
 
 /// The family name in the interface's face over a muted `note`, for a family whose own face

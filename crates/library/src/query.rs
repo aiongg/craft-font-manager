@@ -5,7 +5,7 @@
 //!
 //! - per snapshot generation: each family's folded search text and its facets (automatic tags,
 //!   class, scripts, formats, variable, italic, number of styles, day added);
-//! - per generation, marks revision and day: the families of every collection and tag, of the
+//! - per generation, marks revision, activation revision and day: the families of every collection and tag, of the
 //!   favourites, of Recent and of each smart filter asked for, and the sidebar counts;
 //! - the last result, by view, query and sort. A query that narrows the last one (each word of
 //!   the last query is inside a word of the new one, as while typing) filters the last result
@@ -23,6 +23,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, NaiveDate};
 use craft::i18n::Folder;
 
+use crate::activity::{ActivationIndex, FamilyActivity};
 use crate::face::{FaceFlags, FamilyKey};
 use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule, SmartFilter};
 use crate::service::day_of;
@@ -39,6 +40,20 @@ const CLASS_TAGS: u32 = TAG_SERIF | TAG_SLAB | TAG_SANS | TAG_SCRIPT | TAG_MONO 
 /// The file formats a family's copies come in, by the names a smart-filter rule uses. A file
 /// without one of these extensions is a Mac suitcase.
 const FORMATS: [(&str, u8); 5] = [("ttf", 1), ("otf", 1 << 1), ("ttc", 1 << 2), ("otc", 1 << 3), ("suitcase", 1 << 4)];
+
+/// Whether a family's activation is one an Activation rule names.
+pub type ActivationTest = fn(&FamilyActivity) -> bool;
+
+/// The values an Activation rule names, and the families each holds.
+pub const ACTIVATION: [(&str, ActivationTest); 7] = [
+    ("active", FamilyActivity::is_active),
+    ("partly-active", FamilyActivity::is_partly_active),
+    ("inactive", FamilyActivity::is_inactive),
+    ("waiting", |f| f.waiting > 0),
+    ("conflict", |f| f.conflict > 0),
+    ("damaged", |f| f.damaged > 0),
+    ("installed", |f| f.installed > 0),
+];
 
 /// Which families to look at.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -59,6 +74,12 @@ pub enum View {
     SmartFilter(MarkId),
     /// Families with a copy of a face in this folder or below it.
     Folder(PathBuf),
+    /// Families with an active face ([`FamilyActivity::is_active`]).
+    Active,
+    /// Families with no active face that are not wholly installed ([`FamilyActivity::is_inactive`]).
+    Inactive,
+    /// Families with a wanted face that is waiting, held back or refused.
+    NeedsAttention,
 }
 
 /// The order of results. Ties are in name order.
@@ -139,6 +160,12 @@ pub struct Counts {
     pub marks: HashMap<MarkId, u32>,
     /// Each library folder, by path.
     pub folders: HashMap<PathBuf, u32>,
+    /// [`View::Active`].
+    pub active: u32,
+    /// [`View::Inactive`].
+    pub inactive: u32,
+    /// [`View::NeedsAttention`].
+    pub attention: u32,
 }
 
 impl Counts {
@@ -150,6 +177,9 @@ impl Counts {
             View::Favourites => Some(self.favourites),
             View::Collection(id) | View::Tag(id) | View::SmartFilter(id) => self.marks.get(id).copied(),
             View::Folder(path) => self.folders.get(path).copied(),
+            View::Active => Some(self.active),
+            View::Inactive => Some(self.inactive),
+            View::NeedsAttention => Some(self.attention),
         }
     }
 }
@@ -214,6 +244,7 @@ impl QueryEngine {
                 recent_days: RECENT_DAYS,
                 auto_names,
                 memo: Memo::default(),
+                activation: Arc::new(ActivationIndex::default()),
                 library: None,
                 marked: None,
             },
@@ -231,6 +262,21 @@ impl QueryEngine {
     /// How many days [`View::Recent`] looks back.
     pub fn set_recent_days(&mut self, days: u32) {
         self.state.recent_days = days;
+    }
+
+    /// Where the faces stand in activation, for the activation views and smart-filter rules. An
+    /// index of another snapshot generation counts every face inactive.
+    pub fn set_activation(&mut self, index: Arc<ActivationIndex>) {
+        self.state.activation = index;
+    }
+
+    /// The families `view` holds in `snapshot` with `marks`, unsearched and in name order. The
+    /// last result [`QueryEngine::results`] keeps stays.
+    pub fn view(&mut self, snapshot: &Snapshot, marks: &MarksStore, view: &View) -> Results {
+        let data = marks.data();
+        self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
+        let bits = self.state.view(snapshot, data, view);
+        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into() }
     }
 
     /// The families `request` finds in `snapshot` with `marks`.
@@ -297,6 +343,7 @@ type MarksRevision = (u64, u64);
 struct MarkedKey {
     generation: u64,
     revision: MarksRevision,
+    activation: u64,
     today: u32,
     recent_days: u32,
 }
@@ -321,6 +368,7 @@ struct State {
     /// Each automatic tag's bit and folded name.
     auto_names: Vec<(u32, String)>,
     memo: Memo,
+    activation: Arc<ActivationIndex>,
     library: Option<Library>,
     marked: Option<Marked>,
 }
@@ -332,11 +380,17 @@ impl State {
             self.library = Some(Library::build(snapshot, &self.folder, &mut self.memo));
             self.marked = None;
         }
-        let key = MarkedKey { generation: snapshot.generation, revision, today: self.today, recent_days: self.recent_days };
+        let key = MarkedKey {
+            generation: snapshot.generation,
+            revision,
+            activation: self.activation.revision(),
+            today: self.today,
+            recent_days: self.recent_days,
+        };
         if self.marked.as_ref().is_none_or(|m| m.key != key)
             && let Some(library) = &self.library
         {
-            self.marked = Some(Marked::build(key, snapshot, data, library, &self.folder));
+            self.marked = Some(Marked::build(key, snapshot, data, library, &self.folder, &self.activation));
         }
         key
     }
@@ -377,6 +431,9 @@ impl State {
             View::Collection(_) | View::Tag(_) => Arc::new(Bits::new(library.len())),
             View::SmartFilter(id) => self.filter(snapshot, data, *id).0,
             View::Folder(path) => library.folder(snapshot, path),
+            View::Active => Arc::clone(&marked.active),
+            View::Inactive => Arc::clone(&marked.inactive),
+            View::NeedsAttention => Arc::clone(&marked.attention),
         }
     }
 
@@ -425,8 +482,16 @@ impl State {
                     marks.insert(id, marked.groups.get(&id).map_or(0, |b| b.count()));
                 }
                 let folders = data.folders.iter().map(|f| (f.path.clone(), library.folder(snapshot, &f.path).count())).collect();
-                marked.counts =
-                    Some(Counts { all: library.all.count(), recent: marked.recent.count(), favourites: marked.favourites.count(), marks, folders });
+                marked.counts = Some(Counts {
+                    all: library.all.count(),
+                    recent: marked.recent.count(),
+                    favourites: marked.favourites.count(),
+                    marks,
+                    folders,
+                    active: marked.active.count(),
+                    inactive: marked.inactive.count(),
+                    attention: marked.attention.count(),
+                });
             }
         }
         static EMPTY: std::sync::OnceLock<Counts> = std::sync::OnceLock::new();
@@ -646,13 +711,18 @@ struct Marked {
     /// Each tag's folded name.
     tag_names: Vec<(MarkId, String)>,
     recent: Arc<Bits>,
+    /// Each family's faces by where they stand in activation.
+    activity: Vec<FamilyActivity>,
+    active: Arc<Bits>,
+    inactive: Arc<Bits>,
+    attention: Arc<Bits>,
     /// The smart filters asked for so far, with their problems.
     filters: HashMap<MarkId, (Arc<Bits>, Vec<Warning>)>,
     counts: Option<Counts>,
 }
 
 impl Marked {
-    fn build(key: MarkedKey, snapshot: &Snapshot, data: &LibraryData, library: &Library, folder: &Folder) -> Marked {
+    fn build(key: MarkedKey, snapshot: &Snapshot, data: &LibraryData, library: &Library, folder: &Folder, activation: &ActivationIndex) -> Marked {
         let n = library.len();
         let families_of = |faces: &[crate::FaceId]| {
             let mut bits = Bits::new(n);
@@ -669,12 +739,20 @@ impl Marked {
             .collect();
         let since = key.today.saturating_sub(key.recent_days);
         let recent = Arc::new(Bits::from_fn(n, |i| library.facet(i as u32).added >= since));
+        let activity: Vec<FamilyActivity> = (0..n as u32).map(|i| activation.family(snapshot, i)).collect();
+        let by_activity = |keep: fn(&FamilyActivity) -> bool| Arc::new(Bits::from_fn(n, |i| activity.get(i).is_some_and(keep)));
+        let (active, inactive, attention) =
+            (by_activity(FamilyActivity::is_active), by_activity(FamilyActivity::is_inactive), by_activity(FamilyActivity::needs_attention));
         Marked {
             key,
             favourites: families_of(&data.favourites),
             groups,
             tag_names: data.tags.iter().map(|t| (t.id, folder.key(&t.name))).collect(),
             recent,
+            activity,
+            active,
+            inactive,
+            attention,
             filters: HashMap::new(),
             counts: None,
         }
@@ -748,6 +826,12 @@ impl RuleCx<'_> {
             Field::Favourite => {
                 let negate = yes_no_op(&rule.op, value)?;
                 Ok(self.marked.favourites.as_ref().clone().negated(negate))
+            }
+            Field::Activation => {
+                let negate = has_op(&rule.op)?;
+                let keep = ACTIVATION.iter().find(|(name, _)| value.eq_ignore_ascii_case(name)).map(|(_, keep)| *keep).ok_or(Problem::BadValue)?;
+                let activity = &self.marked.activity;
+                Ok(Bits::from_fn(n, |i| activity.get(i).is_some_and(keep)).negated(negate))
             }
             Field::Styles => {
                 let compare = compare_op(&rule.op)?;

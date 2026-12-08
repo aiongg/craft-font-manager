@@ -1,5 +1,6 @@
 //! The library in a headless window: a folder of two fonts, a new collection, one family added to
-//! it the way the family menu adds it, and the collection's view.
+//! it the way the family menu adds it, the collection's view, and the collection activated
+//! through its context menu's command.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -15,15 +16,18 @@ use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
 use craft::ui::testing::{Fixture, Room};
-use craft_font_library::{MarksStore, View};
+use craft_font_activation::Fake;
+use craft_font_library::{FamilyKey, MarksStore, View};
 use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
+use super::activation::{Setup, Target};
 use super::commands::LibraryCommand;
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, sidebar, view};
 use crate::words::LibraryWords;
 
-/// How long the library service may take to read the folder.
+/// How long the library service may take to read the folder, and the activation worker to
+/// handle a request.
 const READ_WAIT: Duration = Duration::from_secs(20);
 
 /// A folder of its own under the system's temporary folder, removed when dropped.
@@ -69,27 +73,27 @@ fn seen(fx: &Fixture) -> Vec<String> {
     fx.texts().iter().map(|painted| painted.text.clone()).collect()
 }
 
-fn names(library: &mut Library) -> Vec<String> {
-    let families = library.families();
-    (0..families.len()).filter_map(|at| families.family(at).map(|f| f.name.to_string())).collect()
-}
-
-#[test]
-fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
-    let folder = TempFolder(std::env::temp_dir().join(format!("craft-font-manager-flow-{}", std::process::id())));
+/// A temporary folder named for this process and `what`, empty.
+fn temp_folder(what: &str) -> TempFolder {
+    let folder = TempFolder(std::env::temp_dir().join(format!("craft-font-manager-{what}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder.0);
     std::fs::create_dir_all(&folder.0).expect("the folder is made");
-    std::fs::write(folder.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
-    std::fs::write(folder.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
-    let mut marks = MarksStore::in_memory();
-    marks.add_folder(&folder.0).expect("the folder is added");
+    folder
+}
 
+/// A folder of two fonts, Hack and Ubuntu, and a library of it in a headless window, activating
+/// through `fake` with its ledger in `ledger`.
+fn open_library(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>) -> (Fixture, Shared) {
+    std::fs::write(fonts.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
+    std::fs::write(fonts.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
+    let mut marks = MarksStore::in_memory();
+    marks.add_folder(&fonts.0).expect("the folder is added");
     let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
     let shared: Shared = Rc::new(RefCell::new(None));
     let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host)));
     fx.in_room(Room::Window).host(Arc::clone(&host));
-    *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None));
-
+    let setup = Setup::with(Box::new(Arc::clone(fake)), ledger.0.clone());
+    *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None, setup));
     // The library lists both families once the service has read the folder.
     let started = Instant::now();
     loop {
@@ -100,6 +104,24 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
         std::thread::sleep(Duration::from_millis(50));
     }
     fx.settle();
+    (fx, shared)
+}
+
+/// The key of the family named `name`.
+fn family(library: &Library, name: &str) -> FamilyKey {
+    library.snapshot.families.iter().find(|f| &*f.name == name).map(|f| f.key.clone()).expect("the family is listed")
+}
+
+fn names(library: &mut Library) -> Vec<String> {
+    let families = library.families();
+    (0..families.len()).filter_map(|at| families.family(at).map(|f| f.name.to_string())).collect()
+}
+
+#[test]
+fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
+    let (fonts, ledger) = (temp_folder("flow"), temp_folder("flow-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
     let mut listed = names(shared.borrow_mut().as_mut().expect("the library is open"));
     listed.sort();
     assert_eq!(listed, ["Hack", "Ubuntu"]);
@@ -141,4 +163,61 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
     drop(held);
     fx.settle();
     assert!(on_screen(&fx, "Hack") && !on_screen(&fx, "Ubuntu"), "only the collection's family is on screen: {:?}", seen(&fx));
+}
+
+#[test]
+fn activating_a_collection_from_its_menu_activates_its_families_alone() {
+    let (fonts, ledger) = (temp_folder("activate"), temp_folder("activate-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let (hack, ubuntu) = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let (hack, ubuntu) = (family(library, "Hack"), family(library, "Ubuntu"));
+        let collection = library.marks.create_collection("Posters", 0).expect("the collection is made");
+        let faces = view::faces_of(&library.snapshot, std::slice::from_ref(&hack));
+        library.ask(Action::Marks(Request::Edit(Edit::Add(Mark::Collection(collection), faces))));
+        assert_eq!(library.query_counts().active, 0, "nothing is active yet");
+        (hack, ubuntu)
+    };
+    fx.settle();
+    let active = |library: &Library, key: &FamilyKey| library.activation.index().of(&library.snapshot, key);
+    // The collection's context menu runs Activate with the collection as its target.
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let collection = library.marks.data().collections.first().map(|c| c.id).expect("made");
+        library.menu_target = Some(Target::View(View::Collection(collection)));
+        library.run(fx.ctx(), LibraryCommand::Activate, FireSource::Menu);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack_now = active(library, &hack);
+        assert!(hack_now.on() > 0 && hack_now.on() >= hack_now.activatable(), "every face of Hack is active: {hack_now:?}");
+        assert!(!active(library, &ubuntu).is_active(), "Ubuntu, outside the collection, stays inactive");
+        assert!(!fake.registered().is_empty(), "the system registered the file");
+        assert_eq!(library.query_counts().active, 1, "the sidebar counts one active family");
+        library.place = Place::Library(View::Active);
+        assert_eq!(names(library), ["Hack"]);
+        library.selection = Selection::single(hack.clone());
+    }
+    fx.settle();
+    assert!(fx.by_label("Deactivate Hack").is_some(), "the selected tile's action deactivates Hack");
+
+    // Its command deactivates the selected family again.
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.run(fx.ctx(), LibraryCommand::ToggleActive, FireSource::Key);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+    let mut held = shared.borrow_mut();
+    let library = held.as_mut().expect("open");
+    assert!(!active(library, &hack).is_active(), "Hack is inactive again");
+    assert!(fake.registered().is_empty(), "nothing stays registered");
+    assert_eq!(library.query_counts().active, 0);
 }

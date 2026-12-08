@@ -90,6 +90,7 @@ pub enum Field {
     Favourite,
     Styles,
     Added,
+    Activation,
     Other(String),
 }
 
@@ -156,6 +157,7 @@ named!(Field {
     Favourite = "favourite",
     Styles = "styles",
     Added = "added",
+    Activation = "activation",
 });
 
 named!(Op {

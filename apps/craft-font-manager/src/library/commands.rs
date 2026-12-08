@@ -1,4 +1,4 @@
-//! The library's commands: what the keys, the buttons, the menus and the tiles' favourite action
+//! The library's commands: what the keys, the buttons, the menus and the tiles' hover actions
 //! run, and the state each shows. They are app commands: the window hands them to
 //! [`Library::run`] after the pass that fired them.
 
@@ -9,6 +9,7 @@ use craft::ui::runtime::commands::{CommandState, CommandStates, FireSource, fire
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::focus::{self, FocusTarget};
 
+use super::activation::{Change, Target};
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
 use super::{Action, Library, Place};
@@ -36,14 +37,28 @@ pub enum LibraryCommand {
     /// Open the smart filter editor on a new filter.
     #[command(label = "New Smart Filter…", icon = "funnel")]
     NewSmartFilter,
+    /// Activate the selected families, or the sidebar item a context menu was opened on.
+    #[command(label = "Activate", icon = "success", default = "Cmd+Shift+A")]
+    Activate,
+    /// Deactivate the selected families, or the sidebar item a context menu was opened on.
+    #[command(label = "Deactivate", icon = "circle", default = "Cmd+Shift+D")]
+    Deactivate,
+    /// Deactivate the selected families when all their faces are active, else activate them.
+    #[command(label = "Toggle Active", icon = "success")]
+    ToggleActive,
+    /// Deactivate every font the app activated.
+    #[command(label = "Deactivate All", icon = "circle")]
+    DeactivateAll,
 }
 
 /// What the command states were made from, so they change only when it does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct StatesKey {
     writable: bool,
     in_library: bool,
     selected: bool,
+    /// Why activation can't be changed.
+    refused: Option<String>,
 }
 
 /// The command states the window hands the runtime each frame.
@@ -65,11 +80,12 @@ impl Commands {
             writable: library.marks().read_only().is_none(),
             in_library: matches!(library.place, Place::Library(_)),
             selected: !library.selection.items.is_empty(),
+            refused: library.activation.refused(words).map(|why| why.as_str().to_owned()),
         };
-        if self.key == Some(key) {
+        if self.key.as_ref() == Some(&key) {
             return;
         }
-        self.key = Some(key);
+        self.key = Some(key.clone());
         let writable = |hint: &Label| {
             let state = CommandState::new().enabled(key.writable);
             if key.writable { state } else { state.hint(hint.as_str()) }
@@ -80,6 +96,14 @@ impl Commands {
             states.set(LibraryCommand::NewCollection, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
+            // A context menu gives these a target of its own, so they don't wait for a selection.
+            let activation = match &key.refused {
+                Some(why) => CommandState::new().enabled(false).hint(why.as_str()),
+                None => CommandState::new(),
+            };
+            for command in [LibraryCommand::Activate, LibraryCommand::Deactivate, LibraryCommand::ToggleActive, LibraryCommand::DeactivateAll] {
+                states.set(command, activation.clone());
+            }
         });
     }
 }
@@ -108,6 +132,17 @@ impl Library {
             LibraryCommand::NewCollection => self.ask(Action::Marks(Request::Create { collection: true, faces: Vec::new() })),
             LibraryCommand::NewTag => self.ask(Action::Marks(Request::Create { collection: false, faces: Vec::new() })),
             LibraryCommand::NewSmartFilter => self.ask(Action::Smart(Ask::New)),
+            LibraryCommand::Activate | LibraryCommand::Deactivate | LibraryCommand::ToggleActive => {
+                let change = match command {
+                    LibraryCommand::Activate => Change::Activate,
+                    LibraryCommand::Deactivate => Change::Deactivate,
+                    _ => Change::Toggle,
+                };
+                let menu = if source == FireSource::Menu { self.menu_target.take() } else { None };
+                let target = menu.unwrap_or_else(|| Target::Families(self.selection.items.clone()));
+                self.change_activation(&target, change);
+            }
+            LibraryCommand::DeactivateAll => self.deactivate_all(),
         }
     }
 }
