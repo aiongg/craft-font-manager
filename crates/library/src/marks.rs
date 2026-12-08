@@ -63,7 +63,8 @@ pub struct ReadOnlyWhy {
     pub section_errors: Vec<(String, String)>,
     /// Where an unreadable `config.toml` was moved to when it was not valid TOML.
     pub broken_moved_to: Option<PathBuf>,
-    /// craft-settings' own reason: a newer file, a failed migration, an unwritable folder.
+    /// craft-settings' own reason (a newer file, a failed migration, an unwritable folder, a file
+    /// over the size limit), or that `config.toml` is missing beside its backup.
     pub store: Option<String>,
 }
 
@@ -76,6 +77,33 @@ impl ReadOnlyWhy {
         };
         (why != Self::default()).then_some(why)
     }
+}
+
+/// An earlier damaged load the user has not resolved yet: `config.toml` is missing while its
+/// backup or a moved-aside broken file is there, or a broken file is newer than it. Opening such a
+/// folder normally would save the empty data and, on the save after, rotate it into the backup.
+fn unresolved_damage(dir: &Path) -> Option<ReadOnlyWhy> {
+    let path = dir.join(CONFIG_FILE);
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let stem = Path::new(CONFIG_FILE).file_stem().and_then(|s| s.to_str()).unwrap_or("config");
+    let prefix = format!("{stem}.broken-");
+    let broken = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".toml")))
+        .max_by_key(|p| modified(p));
+    let config = std::fs::metadata(&path).ok();
+    let unresolved = match &config {
+        None => broken.is_some() || recovery::backup_path(&path).exists(),
+        Some(meta) => broken.as_deref().and_then(modified).is_some_and(|b| meta.modified().is_ok_and(|c| b > c)),
+    };
+    if !unresolved {
+        return None;
+    }
+    let store = broken.is_none().then(|| format!("{CONFIG_FILE} is missing beside its backup"));
+    Some(ReadOnlyWhy { section_errors: Vec::new(), broken_moved_to: broken, store })
 }
 
 /// The user data with a revision and its marks index.
@@ -128,22 +156,29 @@ fn replace_face(members: &mut Vec<FaceId>, old: FaceId, new: FaceId) -> bool {
 impl MarksStore {
     /// Opens the data in `dir` (`config.toml` inside it). Never fails: a file that did not load
     /// cleanly gives a read-only store, see [`MarksStore::read_only`].
+    ///
+    /// The guard outlasts the session that found the problem: while `config.toml` is missing
+    /// beside a backup or a moved-aside broken file, or a broken file is newer than it, the store
+    /// stays read-only until [`MarksStore::restore_backup`] or [`MarksStore::start_over`].
     pub fn open(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
-        Self::open_in(Some(dir))
+        Self::open_in(Some(dir), true)
     }
 
     /// A store that reads and writes nothing, for tests and for an isolated profile.
     pub fn in_memory() -> Self {
-        Self::open_in(None)
+        Self::open_in(None, false)
     }
 
-    fn open_in(dir: Option<PathBuf>) -> Self {
+    /// `check_leftovers`: keep the guard while an earlier damaged load is unresolved.
+    fn open_in(dir: Option<PathBuf>, check_leftovers: bool) -> Self {
         let (store, report) = match &dir {
             Some(dir) => SettingsStore::<LibraryData>::open_at(dir),
             None => SettingsStore::open_with(OpenOptions::new(Location::Memory)),
         };
-        let guard = ReadOnlyWhy::from_report(&report).or_else(|| store.is_read_only().then(ReadOnlyWhy::default));
+        let guard = ReadOnlyWhy::from_report(&report)
+            .or_else(|| dir.as_deref().filter(|_| check_leftovers).and_then(unresolved_damage))
+            .or_else(|| store.is_read_only().then(ReadOnlyWhy::default));
         if let Some(why) = &guard {
             log::warn!("library data is read-only: {why:?}");
         }
@@ -184,6 +219,14 @@ impl MarksStore {
         let result = self.store.tick(now);
         if self.store.take_merged_change() {
             self.revision += 1;
+            self.check_merged_file();
+        }
+        if self.store.is_read_only() {
+            let why = match &result.status {
+                SaveStatus::Failed(SettingsError::ReadOnly(why)) => Some(why.as_str()),
+                _ => None,
+            };
+            self.went_read_only(why);
         }
         result
     }
@@ -193,7 +236,42 @@ impl MarksStore {
         if self.guard.is_some() {
             return Err(SettingsError::ReadOnly("the library data did not load cleanly".to_owned()));
         }
-        self.store.flush()
+        let result = self.store.flush();
+        if self.store.is_read_only() {
+            let why = match &result {
+                Err(SettingsError::ReadOnly(why)) => Some(why.as_str()),
+                _ => None,
+            };
+            self.went_read_only(why);
+        }
+        result
+    }
+
+    /// craft-settings stopped saving while running (a newer or oversized file appeared, or its
+    /// migration failed): guard every later edit too, so none is accepted and then lost.
+    fn went_read_only(&mut self, why: Option<&str>) {
+        if self.guard.is_some() {
+            return;
+        }
+        let why = ReadOnlyWhy { store: Some(why.unwrap_or("the library data can no longer be saved").to_owned()), ..ReadOnlyWhy::default() };
+        log::warn!("library data went read-only: {why:?}");
+        self.guard = Some(why);
+        self.revision += 1;
+    }
+
+    /// Another instance's edit was just merged in. A value in it that this build can't read
+    /// merged in as its default, and the next edit would write that default over it; guard
+    /// instead, as at startup.
+    fn check_merged_file(&mut self) {
+        let Some(dir) = &self.dir else { return };
+        let (_, report) = SettingsStore::<LibraryData>::read(&OpenOptions::new(Location::Dir(dir.clone())));
+        if report.section_errors.is_empty() && report.read_only.is_none() {
+            return;
+        }
+        if let Some(why) = ReadOnlyWhy::from_report(&report) {
+            log::warn!("library data merged from another instance did not load cleanly: {why:?}");
+            self.guard = Some(why);
+        }
     }
 
     /// Recovery 1: puts `config.toml.bak` back. The current file is moved aside, not deleted.
@@ -209,25 +287,33 @@ impl MarksStore {
         })?;
         let moved = Self::move_current_aside(&path)?;
         std::fs::write(&path, text).map_err(MarksError::Io)?;
-        self.reopen();
+        self.reopen(true);
         if self.guard.is_some() {
             // Put the original back so a failed recovery changes nothing.
             let _ = std::fs::remove_file(&path);
             if let Some(moved) = moved {
                 std::fs::rename(moved, &path).map_err(MarksError::Io)?;
             }
-            self.reopen();
+            self.reopen(true);
             return Err(MarksError::BackupUnusable);
         }
         Ok(())
     }
 
-    /// Recovery 2: moves `config.toml` aside and starts with empty data.
+    /// Recovery 2: moves `config.toml` aside and starts with empty data, written at once so the
+    /// next start sees the choice was made.
     pub fn start_over(&mut self) -> Result<(), MarksError> {
         if let Some(dir) = &self.dir {
             Self::move_current_aside(&dir.join(CONFIG_FILE))?;
         }
-        self.reopen();
+        self.reopen(false);
+        if self.guard.is_none() {
+            self.store.flush().map_err(|e| match e {
+                SettingsError::Io(e) => MarksError::Io(e),
+                SettingsError::ReadOnly(_) => MarksError::ReadOnly,
+                SettingsError::Serialize(e) => MarksError::Io(io::Error::other(e)),
+            })?;
+        }
         Ok(())
     }
 
@@ -235,8 +321,8 @@ impl MarksStore {
         if path.exists() { recovery::move_aside(path).map(Some).map_err(MarksError::Io) } else { Ok(None) }
     }
 
-    fn reopen(&mut self) {
-        let fresh = Self::open_in(self.dir.clone());
+    fn reopen(&mut self, check_leftovers: bool) {
+        let fresh = Self::open_in(self.dir.clone(), check_leftovers);
         self.store = fresh.store;
         self.guard = fresh.guard;
         self.revision += 1;
