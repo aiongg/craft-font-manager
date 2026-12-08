@@ -84,13 +84,9 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
                            over the Views
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store
   src/library/             the library in the window: state and actions (mod.rs), commands,
-                           the shell's top bar, rail and sample bar (topbar.rs, rail.rs,
-                           samplebar.rs), the three panes (layout.rs), sidebar, body with
-                           notices and search matches (view.rs), toolbar, details pane, folder tree,
-                           collections, tags and favourites (marks_ui.rs), smart filter editor
-                           (smart_ui.rs), sample faces and texts (faces.rs, samples.rs),
-                           activation (activation.rs, activation_ui.rs: notices, decision dialog,
-                           settings), styles list (styles.rs)
+                           shell bars (topbar.rs, rail.rs, samplebar.rs), panes (layout.rs),
+                           sidebar, body (view.rs), toolbar, details pane, marks_ui.rs,
+                           smart_ui.rs, faces.rs, samples.rs, activation(_ui).rs, styles.rs
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
@@ -104,8 +100,8 @@ crates/os-macos            craft-font-os-macos-shim: the CoreText calls
 - The library's actions are commands (`LibraryCommand`): buttons, menus and keys fire them, and
   `ShellApp::output` runs them. Their labels come from the catalogs through the Host.
 - A new view is a field of `Views` with its own module, shown by the `AppShell` in `app.rs`;
-  `layout::panes` splits its body into the sidebar, the middle and the details pane. App
-  settings are fields of `Prefs`, one `config.toml` section each. Strings go in the app's craft-i18n catalog, `craft-font-manager.tsv`.
+  `layout::panes` splits its body into three panes. App settings are fields of `Prefs`, one
+  `config.toml` section each. Strings go in the app's catalog, `craft-font-manager.tsv`.
 - `unsafe` is allowed only in crates/os-macos; the workspace forbids it.
 - Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and
   the panel enforce this. The app adds no network use of its own and names no preview service.
