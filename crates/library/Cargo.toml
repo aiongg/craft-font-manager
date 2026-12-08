@@ -1,0 +1,20 @@
+[package]
+name = "craft-font-library"
+description = "The user's font library: folders, scanning, identity, user data and queries, with no UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+craft = { workspace = true, default-features = false, features = ["font-catalog", "atomic", "settings", "platform"] }
+log = { workspace = true }
+notify = { workspace = true }
+postcard = { workspace = true }
+serde = { workspace = true }
+skrifa = { workspace = true }
+xxhash-rust = { workspace = true }

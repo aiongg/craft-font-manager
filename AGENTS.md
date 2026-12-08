@@ -87,6 +87,7 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
+crates/library             craft-font-library: the user's font library, no UI
 ```
 
 - Features read their services from the `Host` the app passes in each frame's `FrameInput`: the
@@ -109,4 +110,8 @@ Checks:
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+craft-design-lint check-clippy && craft-design-lint check --summary
 ```
+
+`craft-design-lint` comes from craft-libs at the `rev` in `Cargo.toml`:
+`cargo install --git https://github.com/storytold/craft-libs --rev <rev> craft-design-lint`.
