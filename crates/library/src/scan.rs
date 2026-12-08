@@ -1,0 +1,180 @@
+//! Finding the font files in the library's folders and reading their faces.
+
+use std::collections::HashSet;
+use std::fs::DirEntry;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use craft::font_catalog::{Catalog, FaceInfo, Source, is_font_file, read_faces};
+
+use crate::face::ScannedFace;
+use crate::id::{FileKey, Sfnt};
+
+/// How deep a walk goes below a library folder.
+const MAX_DEPTH: usize = 12;
+
+/// One font file as a scan read it. A file that isn't a readable font has no faces, so it is not
+/// read again until it changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileEntry {
+    /// The file and its stamp when it was read.
+    pub key: FileKey,
+    /// Its faces in file order, named instances after their font's own face.
+    pub faces: Vec<ScannedFace>,
+}
+
+/// What a walk of the library's folders found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The font files, each once, in the order of the folders and then by path.
+    pub files: Vec<PathBuf>,
+    /// Every folder listed, the roots included: their modification times tell a poll when to walk
+    /// again.
+    pub dirs: Vec<PathBuf>,
+    /// The roots that are missing or can't be read.
+    pub unavailable: Vec<PathBuf>,
+}
+
+/// The font files in `roots` and their subfolders, down to 12 levels. Hidden files and folders and
+/// unfinished saves are skipped, and a link is followed only when it leads to a place inside its
+/// own root.
+pub fn walk(roots: &[PathBuf]) -> Found {
+    let mut walk = Walk::default();
+    for root in roots {
+        match std::fs::canonicalize(root) {
+            Ok(real) if real.is_dir() => walk.dir(root, &real, 0),
+            _ => walk.found.unavailable.push(root.clone()),
+        }
+    }
+    walk.found
+}
+
+/// Reads every font file in `roots`: [`walk`] then [`read_file`], in the walk's order.
+pub fn scan(roots: &[PathBuf]) -> Vec<FileEntry> {
+    walk(roots).files.iter().filter_map(|path| read_file(path)).collect()
+}
+
+/// The faces of the font file at `path`; `None` when it is missing or not a regular file. A
+/// damaged font gives an entry without faces, and a warning in the log.
+pub fn read_file(path: &Path) -> Option<FileEntry> {
+    let key = FileKey::at(path)?;
+    let infos = read_faces(path, Source::User);
+    let faces = if suitcase(path) { suitcase_faces(infos) } else { file_faces(path, infos) };
+    if faces.is_empty() {
+        log::warn!("{}: no readable font in it", path.display());
+    }
+    Some(FileEntry { key, faces })
+}
+
+fn file_faces(path: &Path, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
+    let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
+    let mut read: Option<(u32, Option<Sfnt>)> = None;
+    let mut faces = Vec::with_capacity(infos.len());
+    for info in infos {
+        // A file's faces come in index order, each followed by its named instances.
+        if read.as_ref().is_none_or(|(index, _)| *index != info.index) {
+            read = Some((info.index, Sfnt::read(&mut file, info.index)));
+        }
+        let Some((_, Some(sfnt))) = &read else { continue };
+        let id = sfnt.face_id(&info.variations, info.postscript_name.as_deref());
+        faces.push(ScannedFace::new(info, id, sfnt.name_table()));
+    }
+    faces
+}
+
+/// A suitcase font's faces, each identified by the bytes of its `sfnt` resource.
+fn suitcase_faces(infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
+    // The catalog only reads a suitcase's resource here; it scans nothing.
+    let loader = Catalog::of_files(Vec::new());
+    let mut faces = Vec::with_capacity(infos.len());
+    let mut read: Option<(u32, Option<Sfnt>)> = None;
+    for info in infos {
+        if read.as_ref().is_none_or(|(index, _)| *index != info.index) {
+            read = Some((info.index, loader.load(&info).ok().and_then(|font| Sfnt::of_bytes(&font.bytes))));
+        }
+        let Some((_, Some(sfnt))) = &read else { continue };
+        let id = sfnt.face_id(&info.variations, info.postscript_name.as_deref());
+        faces.push(ScannedFace::new(info, id, sfnt.name_table()));
+    }
+    faces
+}
+
+/// Whether the file at `path` is a Mac suitcase font: an empty data fork and fonts in its resource
+/// fork.
+fn suitcase(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0)
+        && std::fs::metadata(path.join("..namedfork/rsrc")).is_ok_and(|m| m.len() > 0)
+}
+
+/// Hidden files and folders, and the staging files of unfinished saves.
+fn hidden(entry: &DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if entry.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0) {
+            return true;
+        }
+    }
+    let name = entry.file_name();
+    let name = name.to_string_lossy();
+    name.starts_with('.') || name.ends_with(".craft_tmp")
+}
+
+#[derive(Default)]
+struct Walk {
+    /// The real paths of the folders and files met, so links that lead back are read once.
+    seen: HashSet<Arc<Path>>,
+    found: Found,
+}
+
+impl Walk {
+    /// Lists `dir`, inside the root whose real path is `root`.
+    fn dir(&mut self, dir: &Path, root: &Path, depth: usize) {
+        let Ok(real) = std::fs::canonicalize(dir) else { return };
+        if !self.seen.insert(real.into()) {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            if depth == 0 {
+                self.found.unavailable.push(dir.to_path_buf());
+            }
+            return;
+        };
+        self.found.dirs.push(dir.to_path_buf());
+        let mut items: Vec<(PathBuf, bool)> = Vec::new();
+        for entry in entries.flatten() {
+            if hidden(&entry) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = entry.path();
+            let real = if kind.is_symlink() {
+                match std::fs::canonicalize(&path) {
+                    Ok(real) if real.starts_with(root) => Some(real),
+                    _ => continue,
+                }
+            } else {
+                None
+            };
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            if meta.is_dir() {
+                items.push((path, true));
+            } else if meta.is_file() && (is_font_file(&path) || suitcase(&path)) {
+                let real = real.or_else(|| std::fs::canonicalize(&path).ok()).unwrap_or_else(|| path.clone());
+                if self.seen.insert(real.into()) {
+                    items.push((path, false));
+                }
+            }
+        }
+        items.sort();
+        for (path, is_dir) in items {
+            if !is_dir {
+                self.found.files.push(path);
+            } else if depth < MAX_DEPTH {
+                self.dir(&path, root, depth + 1);
+            }
+        }
+    }
+}
