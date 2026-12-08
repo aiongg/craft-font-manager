@@ -1,4 +1,4 @@
-//! Sample text: the text a family shows, chosen from the scripts it covers, and the toolbar's
+//! Sample text: the text a family shows, chosen from the scripts it covers, and the sample bar's
 //! presets.
 
 use craft_font_library::traits::{SCRIPT_EMOJI, SCRIPT_LATIN, script_codes};
@@ -29,33 +29,6 @@ const BY_SCRIPT: &[(&str, &str)] = &[
     ("Zsye", "😀 👍 ❤ 🌍 🎉 🍕"),
 ];
 
-/// A few letters by ISO 15924 script, for a tile: the start of the script's sentence, or letter
-/// pairs where the script has cases.
-const SHORT_BY_SCRIPT: &[(&str, &str)] = &[
-    ("Arab", "صف خلق"),
-    ("Beng", "সমস্ত"),
-    ("Cyrl", "Аа Бб"),
-    ("Deva", "सभी"),
-    ("Grek", "Αα Ββ"),
-    ("Hang", "다람쥐"),
-    ("Hebr", "דג סקרן"),
-    ("Hira", "いろは"),
-    ("Kana", "いろは"),
-    ("Hani", "天地玄黄"),
-    ("Taml", "மனிதப்"),
-    ("Thai", "มนุษย์"),
-    ("Zsym", "← ★ ✓"),
-    ("Zmth", "∑ ∫ √"),
-    ("Zsye", "😀 👍"),
-];
-
-/// The Latin sample of a tile for the pangram and the alphabet.
-const SHORT_LATIN: &str = "Aa Bb";
-/// The tile sample for the numerals.
-const SHORT_NUMERALS: &str = "0123";
-/// The most characters of the user's own text a tile shows, in whole words.
-const SHORT_CHARS: usize = 8;
-
 /// A sentence in the ISO 15924 script `script`.
 fn for_script(script: &str) -> Option<&'static str> {
     BY_SCRIPT.iter().find(|(code, _)| *code == script).map(|(_, text)| *text)
@@ -75,40 +48,6 @@ pub fn for_family(text: &str, scripts: u128) -> &str {
         return latin();
     }
     script_codes().filter(|(_, bit)| scripts & bit != 0).find_map(|(code, _)| for_script(code)).unwrap_or_else(latin)
-}
-
-/// The short sample of a family's tile, as [`for_family`] picks the sentence: a few letters of
-/// the same script, or the first words of the user's own text, so the sample fits a tile at its
-/// size without being cut.
-pub fn short_for_family(text: &str, scripts: u128) -> &str {
-    if scripts & SCRIPT_EMOJI != 0 {
-        return SHORT_BY_SCRIPT.iter().find(|(code, _)| *code == "Zsye").map_or(SHORT_LATIN, |(_, text)| text);
-    }
-    if scripts == 0 || scripts & SCRIPT_LATIN != 0 {
-        return match text {
-            "" | PANGRAM | ALPHABET => SHORT_LATIN,
-            NUMERALS => SHORT_NUMERALS,
-            own => first_words(own),
-        };
-    }
-    script_codes()
-        .filter(|(_, bit)| scripts & bit != 0)
-        .find_map(|(code, _)| SHORT_BY_SCRIPT.iter().find(|(have, _)| *have == code).map(|(_, text)| *text))
-        .unwrap_or(SHORT_LATIN)
-}
-
-/// The words at the start of `text` that hold at most [`SHORT_CHARS`] characters, and at least
-/// its first word.
-fn first_words(text: &str) -> &str {
-    let text = text.trim();
-    let fits = |end: usize| text[..end].chars().count() <= SHORT_CHARS;
-    if fits(text.len()) {
-        return text;
-    }
-    let mut breaks = text.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(at, _)| at);
-    let first = breaks.next().unwrap_or(text.len());
-    let end = breaks.take_while(|&at| fits(at)).last().unwrap_or(first);
-    text[..end].trim_end()
 }
 
 #[cfg(test)]
@@ -133,17 +72,5 @@ mod tests {
 
         // An emoji font with incidental ASCII still gets the emoji sample.
         assert!(for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI).contains('😀'));
-        assert!(short_for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI).contains('😀'));
-
-        // A tile's sample is shorter, in the same script, and never cut inside a word.
-        for (text, scripts) in [("", SCRIPT_LATIN), (PANGRAM, SCRIPT_LATIN), ("", SCRIPT_ARABIC), ("", SCRIPT_CYRILLIC), (mine, 0)] {
-            let short = short_for_family(text, scripts);
-            assert!(short.chars().count() < for_family(text, scripts).chars().count() || short == mine, "{short}");
-            assert!(!short.contains('…'));
-        }
-        assert!(short_for_family("", SCRIPT_ARABIC).chars().all(|c| c == ' ' || ('\u{600}'..='\u{6FF}').contains(&c)));
-        assert_eq!(short_for_family("Sphinx of black quartz", SCRIPT_LATIN), "Sphinx");
-        assert_eq!(short_for_family("Aa Bb Cc Dd", SCRIPT_LATIN), "Aa Bb Cc");
-        assert_eq!(short_for_family("Hamburgefonstiv sample", SCRIPT_LATIN), "Hamburgefonstiv");
     }
 }

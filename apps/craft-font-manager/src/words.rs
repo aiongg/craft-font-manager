@@ -364,5 +364,18 @@ craft::ui::words! {
         fact_copies: "fontLibrary.factCopies" = "Copies";
         fact_checks: "fontLibrary.factChecks" = "Integrity";
         fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
+        // Rows and cards.
+        badge_inactive: "fontLibrary.badgeInactive" = "Inactive";
+        empty_collection_title: "fontLibrary.emptyCollectionTitle" = "This collection is empty";
+        empty_tag_title: "fontLibrary.emptyTagTitle" = "No fonts have this tag";
+        empty_mark_text: "fontLibrary.emptyMarkText" = "Drag fonts onto it in the sidebar.";
+        empty_filter_title: "fontLibrary.emptyFilterTitle" = "No fonts match this filter";
+        empty_filter_text: "fontLibrary.emptyFilterText" = "Edit its rules from its menu in the sidebar.";
+        empty_favourites_title: "fontLibrary.emptyFavouritesTitle" = "No favourites yet";
+        empty_favourites_text: "fontLibrary.emptyFavouritesText" = "Mark a family with its star.";
+        empty_active_title: "fontLibrary.emptyActiveTitle" = "No active fonts";
+        empty_active_text: "fontLibrary.emptyActiveText" = "Activate a family with its circle.";
+        empty_search_title: "fontLibrary.emptySearchTitle" = "No fonts match the search";
+        empty_search_text: "fontLibrary.emptySearchText" = "Try other words.";
     }
 }

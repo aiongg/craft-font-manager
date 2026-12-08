@@ -6,36 +6,32 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use craft::behavior::{DisplayOrder, IconId, ItemSource};
-use craft::egui::{Rect, Ui};
+use craft::behavior::{DisplayOrder, ItemSource};
+use craft::egui::{PointerButton, Ui};
 use craft::font_manager::Tab;
-use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Link;
 use craft::ui::contract::{Bind, CollectionEvent, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::layout_components::Row;
-use craft::ui::list::ThumbAspect;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
 use craft::ui::popover::DropVeil;
-use craft::ui::primitives::{ContentPainterCx, TextRun};
+use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::style::{DataColor, TypeRole};
-use craft::ui::tile_grid::{
-    BadgeKind, BadgeLook, BadgeSlot, CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileBadge, TileGrid, TilePartEvent, TileZoom,
-};
+use craft::ui::style::StyleCx;
+use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
     TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
 };
-use craft_font_library::{ActivationIndex, FaceId, FaceRecord, Family, FamilyActivity, FamilyKey, Results, SidebarItem, Snapshot, View};
+use craft_font_library::{FaceId, Family, FamilyKey, MarkId, Results, SidebarItem, Snapshot, View};
 
 use super::activation::{Change, Target};
+use super::cards::{Card, Shape};
 use super::commands::LibraryCommand;
-use super::faces::{FaceLoader, Sample, Shown, paint_sample, paint_short_sample, sample_face};
 use super::marks_ui::{self, FamilyMarks, Request};
-use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples, sidebar};
+use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, sidebar};
 use crate::fonts::FontsView;
-use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE};
+use crate::prefs::{Layout, SAMPLE_SIZE};
 use crate::words::LibraryWords;
 
 /// Fills the body with the library's notices and the place the sidebar picked.
@@ -118,14 +114,6 @@ const SIZE_STEP: f64 = 4.0;
 /// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
 /// size slider change one value, and tiles grow with their samples.
 const ZOOM: TileZoom = TileZoom::bounded(*SIZES.start() / SAMPLE_SIZE as f64, *SIZES.end() / SAMPLE_SIZE as f64, SIZE_STEP / SAMPLE_SIZE as f64, 1.0);
-/// A list row's sample band, as a multiple of the sample size.
-const LIST_BAND: f32 = 1.6;
-/// A tile's sample picture, its width over its height.
-const TILE_ASPECT: f32 = 1.5;
-/// The most automatic tags a list row's caption names.
-const LIST_TAGS: usize = 3;
-/// The most automatic tags a tile's narrower caption names.
-const TILE_TAGS: usize = 1;
 /// The most sidebar entries a search names over the families.
 const MOST_MATCHES: usize = 6;
 
@@ -202,30 +190,50 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     let format = env.format();
     let before = f64::from(view.size / SAMPLE_SIZE);
     let mut factor = before;
+    let shown = match &library.place {
+        Place::Library(shown) => shown.clone(),
+        Place::Source(_) => View::All,
+    };
+    if families.is_empty() {
+        if library.shown != (0, 0) {
+            library.shown = (0, 0);
+            ui.ctx().request_repaint();
+        }
+        empty(ui, &shown, !library.search.trim().is_empty(), words);
+        return;
+    }
     let dragged = Arc::clone(&snapshot);
+    let shape = Shape::of(&StyleCx::of_env(ui.ctx(), &env), view.layout, ui.available_width(), view.size);
     let grid = TileGrid::new(words.families.clone())
-        .empty(words.no_families.clone())
         .type_ahead(true)
         .selection(Bind::bound(&mut library.selection))
         .zoom(GridZoom::Bound(Bind::bound(&mut factor), ZOOM))
-        .drag_payload(move |drag: &ListDrag<FamilyKey>| Some(DraggedFaces(faces_of(&dragged, &drag.keys))));
-    let (grid, aspect, tags) = match view.layout {
-        Layout::Tiles => (grid.card().card_text(CardText::Library).detail_line().aspect(TILE_ASPECT), TILE_ASPECT, TILE_TAGS),
-        Layout::List => {
-            // One column as wide as the body, each row's picture the sample's band high.
-            let aspect = (ui.available_width() / (view.size * LIST_BAND)).max(1.0);
-            (grid.column_rule(ColumnRule::Exactly(1)).caption(CaptionPlace::BelowInline).aspect(aspect), aspect, LIST_TAGS)
-        }
+        .drag_payload(move |drag: &ListDrag<FamilyKey>| Some(DraggedFaces(faces_of(&dragged, &drag.keys))))
+        .column_rule(ColumnRule::Exactly(shape.columns))
+        .caption(CaptionPlace::None)
+        .aspect(shape.aspect);
+    let grid = match view.layout {
+        Layout::Tiles => grid.card().card_text(CardText::Library),
+        Layout::List => grid,
     };
-    let shown = match &library.place {
-        Place::Library(shown) => shown.clone(),
-        Place::Source(_) => craft_font_library::View::All,
-    };
-    let in_tag = matches!(shown, craft_font_library::View::Tag(_));
+    let in_tag = matches!(shown, View::Tag(_));
     let marks = FamilyMarks::cached(&mut library.marks_cache, &mut library.marks, &shown, &families);
     let activation = Arc::clone(library.activation.index());
-    let card =
-        Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags, marks: &marks, in_tag, activation: &activation };
+    let user_tags: Vec<(MarkId, String)> = library.marks.data().tags.iter().map(|tag| (tag.id, tag.name.clone())).collect();
+    let index = library.marks.index();
+    let card = Card {
+        snapshot: &snapshot,
+        view: &view,
+        loader: &loader,
+        words,
+        format,
+        shape,
+        marks: &marks,
+        in_tag,
+        activation: &activation,
+        user_tags: &user_tags,
+        index,
+    };
     let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
         Some(family) => card.tile(family),
         None => Tile::new(Label::Empty),
@@ -239,7 +247,16 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     if factor != before {
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
+    let double_click = ui.input(|input| input.pointer.button_double_clicked(PointerButton::Primary));
     for event in &out.response.events {
+        // A double click toggles the family's activation; Enter takes the keys to its details.
+        if let CollectionEvent::Activate(key) = event {
+            if double_click {
+                library.change_activation(&Target::Families(vec![key.clone()]), Change::Toggle);
+            } else {
+                fire(ui.ctx(), LibraryCommand::ShowDetails, FireSource::Key);
+            }
+        }
         // A tile's actions act on the selection when the tile is in it, as the family menu does.
         if let CollectionEvent::Item(key, TilePartEvent::Action(action)) = event {
             let keys = if library.selection.contains(key) { library.selection.items.clone() } else { vec![key.clone()] };
@@ -253,6 +270,25 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         }
     }
     marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
+}
+
+/// The notice in place of the families when the view `shown` lists none: what the view would
+/// hold and how to fill it. `searching` says a search left nothing.
+fn empty(ui: &mut Ui, shown: &View, searching: bool, words: &LibraryWords) {
+    let (title, text) = match shown {
+        _ if searching => (Some(&words.empty_search_title), &words.empty_search_text),
+        View::Collection(_) => (Some(&words.empty_collection_title), &words.empty_mark_text),
+        View::Tag(_) => (Some(&words.empty_tag_title), &words.empty_mark_text),
+        View::SmartFilter(_) => (Some(&words.empty_filter_title), &words.empty_filter_text),
+        View::Favourites => (Some(&words.empty_favourites_title), &words.empty_favourites_text),
+        View::Active => (Some(&words.empty_active_title), &words.empty_active_text),
+        _ => (None, &words.no_families),
+    };
+    let mut notice = Notice::new(Tone::Neutral, text.clone()).layout(NoticeLayout::Centred);
+    if let Some(title) = title {
+        notice = notice.title(title.clone());
+    }
+    notice.show(ui);
 }
 
 /// The collections, tags, smart filters and folders whose names hold the search, as links that
@@ -307,129 +343,6 @@ pub(super) fn faces_of(snapshot: &Snapshot, keys: &[FamilyKey]) -> Vec<FaceId> {
 /// The index of a tile's favourite action; its activation action comes after it.
 const FAVOURITE_ACTION: usize = 0;
 
-/// What every family's tile reads.
-struct Card<'a> {
-    snapshot: &'a Snapshot,
-    view: &'a LibraryView,
-    loader: &'a FaceLoader,
-    words: &'a LibraryWords,
-    format: &'a Format,
-    /// The picture's width over its height.
-    aspect: f32,
-    /// The most automatic tags the caption names.
-    tags: usize,
-    /// The marks of the shown families.
-    marks: &'a FamilyMarks,
-    /// The shown view is a tag.
-    in_tag: bool,
-    /// Each family's activation.
-    activation: &'a ActivationIndex,
-}
-
-impl<'a> Card<'a> {
-    /// The tile of `family`: its sample in its own face, and its name over its number of styles,
-    /// file format and first automatic tags, with its activation badge in the picture's start-top
-    /// corner.
-    fn tile(&self, family: &'a Family) -> Tile<'a> {
-        let words = self.words;
-        let face = sample_face(self.snapshot, family);
-        let styles = u64::from(family.faces.end - family.faces.start);
-        let mut detail = vec![words.styles.text(styles, &self.format.integer(styles)).to_string()];
-        detail.extend(face.and_then(|face| file_format(self.snapshot, face)));
-        detail.extend(tag_words(family.auto_tags, words).take(self.tags).map(|word| word.as_str().to_owned()));
-        if self.marks.is_partial(&family.key) {
-            let partly = if self.in_tag { &words.partly_tag } else { &words.partly_collection };
-            detail.push(partly.as_str().to_owned());
-        }
-        // A tile shows a few letters whole; a list row has room for the line.
-        let tiles = self.view.layout == Layout::Tiles;
-        let text =
-            if tiles { samples::short_for_family(&self.view.sample, family.scripts) } else { samples::for_family(&self.view.sample, family.scripts) };
-        let paint = if tiles { paint_short_sample } else { paint_sample };
-        let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
-        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
-        let name = &[("family", &*family.name)];
-        if self.marks.is_favourite(&family.key) {
-            let badge =
-                TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star_filled")), Tone::Neutral, Some(words.favourite_mark.clone()));
-            tile = tile.badge(badge).action_named(IconId::new("star_filled"), LibraryCommand::ToggleFavourite, words.unfavourite_family.fill(name));
-        } else {
-            tile = tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name));
-        }
-        let activity = self.activation.of(self.snapshot, &family.key);
-        if let Some(badge) = activation_badge(&activity, words, self.format) {
-            tile = tile.badge(badge);
-        }
-        if activity.activatable() > 0 {
-            let label = if activity.all_wanted() { &words.deactivate_family } else { &words.activate_family };
-            tile = tile.action_named(IconId::new("success"), LibraryCommand::ToggleActive, label.fill(name));
-        }
-        tile.badge_look(BadgeLook::Plate).thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
-            let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
-            match shown {
-                Shown::Ready(font) => paint(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) }),
-                // The sample shows once the face lands; the registry wakes the window.
-                Shown::Loading => {}
-                Shown::TooLarge => stand_in(cx, rect, &family.name, &words.too_large),
-                Shown::Unavailable => stand_in(cx, rect, &family.name, &words.unreadable),
-            }
-        })
-    }
-}
-
-/// The badge of a family's activation: a filled glyph when every face that can be is active, the
-/// count of active faces when some are, "Installed" for a family installed on the system, and
-/// none otherwise. A wanted face that isn't active turns it to the warning tone, with a glyph
-/// and a name that say so.
-fn activation_badge(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> Option<TileBadge> {
-    let (on, total) = (activity.on(), activity.activatable());
-    let counts = [("on", format.integer(on)), ("total", format.integer(total))];
-    let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let partly = words.badge_partly.fill(&counts).to_string();
-    let (kind, tip) = if activity.pending > 0 {
-        (BadgeKind::Glyph(IconId::new("clock")), words.badge_pending.clone())
-    } else if total > 0 && on >= total {
-        (BadgeKind::Glyph(IconId::new("check")), words.badge_active.clone())
-    } else if on > 0 {
-        (BadgeKind::Text(Label::from(words.badge_count.fill(&counts).to_string())), Label::from(partly.clone()))
-    } else if activity.installed > 0 && !activity.needs_attention() {
-        (BadgeKind::Text(words.badge_installed.clone()), words.badge_installed_tip.clone())
-    } else if activity.needs_attention() {
-        (BadgeKind::Glyph(IconId::new("warning")), words.badge_attention.clone())
-    } else {
-        return None;
-    };
-    if !activity.needs_attention() {
-        let tone = if matches!(kind, BadgeKind::Glyph(_)) && on > 0 { Tone::Good } else { Tone::Neutral };
-        return Some(TileBadge::new(BadgeSlot::StartTop, kind, tone, Some(tip)));
-    }
-    let kind = if matches!(kind, BadgeKind::Text(_)) { kind } else { BadgeKind::Glyph(IconId::new("warning")) };
-    let tip = if on > 0 {
-        format!("{}{}{}", words.badge_attention.as_str(), words.outcome_join.as_str(), partly)
-    } else {
-        words.badge_attention.as_str().to_owned()
-    };
-    Some(TileBadge::new(BadgeSlot::StartTop, kind, Tone::Warn, Some(Label::from(tip))))
-}
-
-/// The family name in the interface's face over a muted `note`, for a family whose own face
-/// isn't drawn.
-fn stand_in(cx: &ContentPainterCx<'_>, rect: Rect, name: &str, note: &Label) {
-    let style = cx.style_cx();
-    let muted = style.color(style.tokens.color.text.muted);
-    let (name_band, note_band) = rect.split_top_bottom_at_fraction(0.5);
-    cx.with_draw(|draw| {
-        draw.text(name_band, &TextRun::new(name).role(TypeRole::BodyStrong).elide());
-        draw.text(note_band, &TextRun::new(note.as_str()).role(TypeRole::Caption).color(muted).elide());
-    });
-}
-
-/// The file format of `face`'s preferred copy, from its file name: "TTF", "OTC".
-fn file_format(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
-    let (file, _) = snapshot.preferred(face)?;
-    Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
-}
-
 /// The name of the automatic tag `bit`.
 pub(super) fn tag_word(bit: u32, words: &LibraryWords) -> Option<&Label> {
     tag_table(words).into_iter().find(|(have, _)| *have == bit).map(|(_, word)| word)
@@ -459,6 +372,6 @@ fn tag_table(words: &LibraryWords) -> [(u32, &Label); 18] {
 }
 
 /// The names of the automatic tags in `tags`, the classes first.
-fn tag_words(tags: u32, words: &LibraryWords) -> impl Iterator<Item = &Label> {
+pub(super) fn tag_words(tags: u32, words: &LibraryWords) -> impl Iterator<Item = &Label> {
     tag_table(words).into_iter().filter(move |(bit, _)| tags & bit != 0).map(|(_, word)| word)
 }
