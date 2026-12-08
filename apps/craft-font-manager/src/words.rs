@@ -38,6 +38,7 @@ craft::ui::words! {
     /// The words of the library: the sidebar, the library view and their notices and prompts.
     pub struct LibraryWords {
         sidebar: "fontLibrary.sidebar" = "Library sidebar";
+        resize_sidebar: "fontLibrary.resizeSidebar" = "Resize sidebar";
         places: "fontLibrary.places" = "Places";
         library: "fontLibrary.library" = "Library";
         all_fonts: "fontLibrary.allFonts" = "All Fonts";

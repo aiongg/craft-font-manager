@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use craft::behavior::{DisplayOrder as _, Selection};
-use craft::egui::{Key, Modifiers};
+use craft::egui::{Key, Modifiers, vec2};
 use craft::host::{AppInfo, Host};
+use craft::settings::{Location, SettingsStore, SharedSettings};
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::runtime::words::CommonWords;
-use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
+use craft::ui::shell::{AppShell, WindowDialogs};
 use craft::ui::testing::{Fixture, Room};
 use craft_font_activation::Fake;
 use craft_font_library::{FamilyKey, MarksStore, View};
@@ -24,6 +25,7 @@ use super::activation::{Setup, Target};
 use super::commands::LibraryCommand;
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, sidebar, view};
+use crate::prefs::Prefs;
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -42,7 +44,7 @@ impl Drop for TempFolder {
 type Shared = Rc<RefCell<Option<Library>>>;
 
 /// The window the app shows over `library`: the sidebar beside the families, and the dialogs.
-fn window(library: Shared, host: Arc<Host>) -> impl FnMut(&mut craft::egui::Ui) + 'static {
+fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> impl FnMut(&mut craft::egui::Ui) + 'static {
     move |ui| {
         let mut held = library.borrow_mut();
         let Some(library) = held.as_mut() else { return };
@@ -51,13 +53,11 @@ fn window(library: Shared, host: Arc<Host>) -> impl FnMut(&mut craft::egui::Ui) 
         let words = env.words::<LibraryWords>().clone();
         let cancel = env.words::<CommonWords>().cancel.clone();
         let body_words = words.clone();
+        let settings = &settings;
         AppShell::new(WindowKey::main())
-            .start(
-                Slot::new("library").size(SlotSize::Content),
-                |library: &Library| Some(library.sidebar_version()),
-                |ui, _, library: &mut Library| sidebar::show(ui, library),
-            )
-            .body(move |ui, _, library: &mut Library| view::families(ui, library, &body_words))
+            .body(move |ui, _, library: &mut Library| {
+                sidebar::beside(ui, settings, library, sidebar::show, |ui, library| view::families(ui, library, &body_words));
+            })
             .show(ui, library);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel, env.format()));
     }
@@ -89,13 +89,29 @@ fn open_library(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>) -> (F
 
 /// [`open_library`] with the font files `installed` on the system.
 fn open_library_over(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>, installed: Vec<PathBuf>) -> (Fixture, Shared) {
+    open_library_with(fonts, ledger, fake, installed, settings())
+}
+
+/// Settings kept in memory alone.
+fn settings() -> SharedSettings<Prefs> {
+    SharedSettings::new(SettingsStore::<Prefs>::open(Location::Memory).0)
+}
+
+/// [`open_library_over`] with the app's settings in `settings`.
+fn open_library_with(
+    fonts: &TempFolder,
+    ledger: &TempFolder,
+    fake: &Arc<Fake>,
+    installed: Vec<PathBuf>,
+    settings: SharedSettings<Prefs>,
+) -> (Fixture, Shared) {
     std::fs::write(fonts.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
     std::fs::write(fonts.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
     let mut marks = MarksStore::in_memory();
     marks.add_folder(&fonts.0).expect("the folder is added");
     let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
     let shared: Shared = Rc::new(RefCell::new(None));
-    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host)));
+    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings));
     fx.in_room(Room::Window).host(Arc::clone(&host));
     let setup = Setup::with_installed(Box::new(Arc::clone(fake)), ledger.0.clone(), installed);
     *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None, setup));
@@ -168,6 +184,27 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
     drop(held);
     fx.settle();
     assert!(on_screen(&fx, "Hack") && !on_screen(&fx, "Ubuntu"), "only the collection's family is on screen: {:?}", seen(&fx));
+}
+
+#[test]
+fn dragging_the_sidebar_s_divider_saves_its_width_and_a_new_window_opens_at_it() {
+    let (fonts, ledger) = (temp_folder("resize"), temp_folder("resize-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, _shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    let sidebar_width = |fx: &Fixture| fx.by_label("Library sidebar").expect("the sidebar is named").rect.width();
+    let before = sidebar_width(&fx);
+    assert_eq!(prefs.lock().get().sidebar.width, None, "the sidebar starts at the theme's width");
+
+    let divider = fx.by_label("Resize sidebar").expect("the divider is named");
+    fx.drag(&divider, vec2(60.0, 0.0)).settle();
+    let after = sidebar_width(&fx);
+    assert!((after - before - 60.0).abs() < 2.0, "the sidebar follows the drag: {before} to {after}");
+    let saved = prefs.lock().get().sidebar.width.expect("the width is saved");
+    assert!((saved - after).abs() < 2.0, "the saved width is the shown one: {saved}, {after}");
+
+    let (fx, _shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    assert!((sidebar_width(&fx) - saved).abs() < 2.0, "a new window opens the sidebar at the saved width");
 }
 
 #[test]

@@ -22,6 +22,16 @@ pub struct Prefs {
     pub library_view: LibraryView,
     /// What the app does with active fonts.
     pub activation: ActivationPrefs,
+    /// The library sidebar's width.
+    pub sidebar: SidebarPrefs,
+}
+
+/// The library sidebar: `[sidebar]`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarPrefs {
+    /// The width the user dragged the sidebar to, in points; none is the theme's dock column width.
+    pub width: Option<f32>,
 }
 
 /// What the app does with active fonts: `[activation]`.

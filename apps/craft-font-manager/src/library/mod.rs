@@ -17,8 +17,7 @@ pub mod styles;
 mod synthetic;
 pub mod view;
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -141,6 +140,8 @@ pub struct Library {
     /// What the collections, tags and favourites UI keeps between frames.
     pub(crate) marks_ui: marks_ui::State,
     actions: Vec<Action>,
+    /// Repaints the window when an action changed what the views showed this pass.
+    repaint: Context,
     pick: Option<PickId>,
     problem: Option<Problem>,
     /// Whether the window had the focus last frame.
@@ -197,6 +198,7 @@ impl Library {
             sidebar: sidebar::SidebarState::new(),
             marks_ui: marks_ui::State::default(),
             actions: Vec::new(),
+            repaint: ctx.clone(),
             pick: None,
             problem: None,
             focused: true,
@@ -286,7 +288,11 @@ impl Library {
         }
         smart_ui::pump(self, dialogs);
         activation_ui::pump(self, dialogs, words);
-        for action in std::mem::take(&mut self.actions) {
+        let actions = std::mem::take(&mut self.actions);
+        if !actions.is_empty() {
+            self.repaint.request_repaint();
+        }
+        for action in actions {
             match action {
                 Action::PickFolder => {
                     if self.pick.is_none() {
@@ -407,19 +413,6 @@ impl Library {
     /// The folder tree of the library folders.
     pub fn folder_tree(&self) -> &[FolderNode] {
         &self.tree.2
-    }
-
-    /// The version of what the sidebar shows: the snapshot, the user data, the folders that
-    /// can't be reached, the picked place, the sidebar's own state and the activation counts.
-    pub fn sidebar_version(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.snapshot.generation.hash(&mut hasher);
-        self.marks.revision().hash(&mut hasher);
-        self.status.unavailable.hash(&mut hasher);
-        self.place.hash(&mut hasher);
-        self.sidebar.revision.hash(&mut hasher);
-        self.activation.index().revision().hash(&mut hasher);
-        hasher.finish()
     }
 }
 
