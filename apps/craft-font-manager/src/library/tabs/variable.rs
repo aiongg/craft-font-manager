@@ -15,6 +15,7 @@ use craft_font_library::{FaceFlags, FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::faces::{Sample, Shown, paint_wrapped_sample};
 use crate::library::facts_cache::Facts;
+use crate::library::features_ui;
 use crate::library::preview::{Preview, Tag};
 use crate::library::{Library, samples};
 use crate::prefs::SampleAlign;
@@ -63,6 +64,9 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
                 preview.face = Some(chosen.id);
             }
         }
+        // The popover lists the features of the style this tab shows.
+        preview.face.get_or_insert(face.id);
+        features_ui::button(ui, library, words, key, preview);
         match library.facts.get(&snapshot, face) {
             Facts::Loading => {
                 Text::new(words.variable_loading.clone()).shade(Shade::Muted).show(ui);

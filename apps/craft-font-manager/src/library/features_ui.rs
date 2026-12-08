@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use craft::egui::Ui;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Switch;
-use craft::ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Gap, Props as _, Scroll, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::Stack;
 use craft::ui::popover::Popover;
@@ -186,7 +186,7 @@ pub fn button(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &Family
     if !list.is_empty() {
         let mut reset = false;
         Popover::new(words.features.clone(), Bind::bound(&mut open)).opened_by(&opener).show(ui, |ui, _| {
-            Stack::new().gap(Gap::Item).show(ui, |ui, _| {
+            Stack::new().gap(Gap::Item).scroll(Scroll::vertical()).show(ui, |ui, _| {
                 let mut previous = None;
                 for entry in &list {
                     if previous != Some(entry.group) {

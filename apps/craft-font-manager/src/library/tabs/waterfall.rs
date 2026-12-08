@@ -13,6 +13,7 @@ use craft_font_library::{FaceId, Family, FamilyKey, Snapshot};
 
 use crate::library::Library;
 use crate::library::faces::{Sample, Shown, paint_exact, sample_face};
+use crate::library::features_ui;
 use crate::library::preview::Preview;
 use crate::library::samples;
 use crate::prefs::SampleAlign;
@@ -40,6 +41,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let mut pick: FaceId = current;
     let entries: Vec<Entry<FaceId>> = faces.iter().map(|face| Entry::new(face.id, Label::from(face.style.to_string()))).collect();
     Select::new(words.waterfall_style.clone(), Bind::bound(&mut pick), &entries).show(ui);
+    features_ui::button(ui, library, words, key, preview);
     if pick != current {
         preview.face = Some(pick);
     }
