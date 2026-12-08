@@ -19,7 +19,8 @@ collections to add to them. A native Rust app on the craft-libs framework, MIT O
   Drag families onto a collection, a tag or Favourites in the sidebar to add them there.
   **Search** finds families by name in the view shown, and names the collections, tags, smart
   filters and folders that match. Families show as a **list** of full sample lines or as **tiles**
-  with a few letters each; set the sample text, size and order in the toolbar. Find (Cmd or Ctrl+F)
+  with a few letters each; a family's **styles list** shows each style with its state and a switch
+  to activate it; set the sample text, size and order in the toolbar. Find (Cmd or Ctrl+F)
   goes to the search field.
 - **Browse**: the Google Fonts and Noto collections, from indexes built into the app, so browsing
   and searching work offline. Search by name, and filter by category, language (by its English
@@ -43,7 +44,26 @@ collections to add to them. A native Rust app on the craft-libs framework, MIT O
 The app follows the theme, mode and sizes chosen in any Craft app, and shows its interface in the
 system's language where it has translations (English otherwise).
 
-Planned: activating fonts on demand.
+## Activation
+
+Activating a font makes it available to every program on the computer, from the file where it
+is. Nothing in your folders is copied, moved or deleted. Activate or deactivate a family, a
+selection, a collection, a tag or a folder from a tile's button, a context menu or Cmd or Ctrl+Shift+A. Active
+fonts stay active when the app quits, unless you turn on "Deactivate all fonts when the app quits"
+in Settings (the Settings button in the status bar, or Cmd or Ctrl+,).
+
+- **macOS**: fonts are on until you log out. The app turns them back on when it starts.
+- **Windows**: fonts are active for your user and stay on. A file of an active font can't be
+  moved or renamed until the font is deactivated.
+- **Linux**: the app links the files in `~/.local/share/fonts/craft-font-manager`. Programs that
+  are already running may need a restart. Flatpak and Snap programs may not see the fonts.
+
+Damaged fonts are never activated. A font that would replace a font of the system is not
+activated either, unless you choose "Activate anyway" in the dialog that asks. A folder that is
+not connected keeps its active fonts waiting, and the library says so.
+
+To deactivate everything without opening the app, for example in an uninstaller, run
+`craft-font-manager --deactivate-all`.
 
 ## Network use
 

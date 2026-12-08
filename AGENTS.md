@@ -67,8 +67,8 @@ Craft Font Manager is the Craft App Suite's font app: a native Rust app on the c
 framework (egui). It lists the fonts the suite's apps see (the system's and the suite's font
 store), and installs and removes fonts from the Google Fonts and Noto collections in the font
 store. The product name is **Craft Font Manager** in user-facing text; machine names are the
-binary `craft-font-manager`, the app id `ai.storyteller.craft-font-manager` and the settings
-folder `craft-font-manager`. No Tauri, Electron or webview shells.
+binary, the settings folder `craft-font-manager` and the app id `ai.storyteller.craft-font-manager`.
+No Tauri, Electron or webview shells.
 
 Shared code lives in [craft-libs](https://github.com/storytold/craft-libs); its
 `docs/craft-framework.md` (sections 2.2 and 3.5) describes how an app hosts the framework. The
@@ -78,8 +78,7 @@ craft-libs (`crates/font-manager`).
 
 ```text
 apps/craft-font-manager    package craft-font-manager-app, binary craft-font-manager
-  build.rs                 craft-i18n catalogs (CRAFT_I18N_DIR) and craft-fonts interface faces
-                           (CRAFT_FONTS_DIR), both optional
+  build.rs                 craft-i18n catalogs (CRAFT_I18N_DIR), craft-fonts faces (CRAFT_FONTS_DIR)
   src/main.rs              --version, --deactivate-all, window spec and placement, app runner
   src/app.rs               FontManager (ShellApp): the Host, settings, appearance, and the AppShell
                            over the Views
@@ -87,7 +86,9 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/library/             the library in the window: state and actions (mod.rs), commands,
                            sidebar, body with notices and search matches (view.rs), folder tree,
                            collections, tags and favourites (marks_ui.rs), smart filter editor
-                           (smart_ui.rs), sample faces and texts (faces.rs, samples.rs)
+                           (smart_ui.rs), sample faces and texts (faces.rs, samples.rs),
+                           activation (activation.rs, activation_ui.rs: notices, decision dialog,
+                           settings), styles list (styles.rs)
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
@@ -106,7 +107,6 @@ crates/os-macos            craft-font-os-macos-shim: the CoreText calls
 - `unsafe` is allowed only in crates/os-macos; the workspace forbids it.
 - Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and
   the panel enforce this. The app adds no network use of its own and names no preview service.
-- A missing translation never fails the build: the word shows in English.
 - Every craft-libs dependency and patch in `Cargo.toml` names the same `rev`. `[patch.crates-io]`
   copies craft-libs' patches at that revision (its vendored crates and the egui and winit forks
   `craft::egui_fork` names); move them together. A test checks `Cargo.lock` against the forks.
