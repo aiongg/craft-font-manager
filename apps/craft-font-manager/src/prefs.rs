@@ -20,6 +20,16 @@ pub(crate) const SAMPLE_SIZE: f32 = 32.0;
 pub struct Prefs {
     /// How the library's families show.
     pub library_view: LibraryView,
+    /// What the app does with active fonts.
+    pub activation: ActivationPrefs,
+}
+
+/// What the app does with active fonts: `[activation]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActivationPrefs {
+    /// Deactivate every font when the app quits.
+    pub deactivate_on_quit: bool,
 }
 
 /// How the library's families show: `[library_view]`.

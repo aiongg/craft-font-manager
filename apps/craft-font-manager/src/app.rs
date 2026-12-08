@@ -118,6 +118,8 @@ impl ShellApp for FontManager {
             log::warn!("settings not saved: {e}");
         }
         self.views.library.flush();
+        let deactivate = self.settings.lock().get().activation.deactivate_on_quit;
+        self.views.library.quit(deactivate);
         CloseDecision::Close
     }
 
@@ -150,6 +152,7 @@ impl ShellApp for FontManager {
             self.settings.lock().update(|prefs| prefs.library_view = view);
         }
         self.views.library.announce_activation(ui.ctx(), &words, env.format());
+        library::activation_ui::show_settings(ui, &mut self.views.library, &self.settings);
         self.commands.update(&self.views.library, &words);
         let library = &mut self.views.library;
         let (host, panels) = (&self.host, &mut self.panels);
