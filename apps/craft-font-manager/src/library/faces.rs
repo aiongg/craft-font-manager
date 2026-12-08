@@ -297,7 +297,6 @@ pub fn paint_line(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>
 
 /// [`paint_line`] at exactly the asked size: ink past the band is clipped, never shrunk. For
 /// previews whose size is the point, such as a waterfall of sizes.
-#[expect(dead_code, reason = "the size previews of the details pane draw with it")]
 pub fn paint_exact(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
     let line = sample_line(painter, sample, rect.height(), None, Fit::Exact);
     place(painter, rect, line, sample.text, align);
