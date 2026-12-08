@@ -1296,6 +1296,7 @@ version = "0.1.0"
 dependencies = [
  "craft",
  "craft-font-library",
+ "epaint_default_fonts",
  "log",
  "serde",
  "serde_json",
