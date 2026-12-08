@@ -426,6 +426,14 @@ craft::ui::words! {
         variable_loading: "fontLibrary.variableLoading" = "Reading the axes";
         variable_unavailable: "fontLibrary.variableUnavailable" = "The axes of this style could not be read.";
         variable_sample: "fontLibrary.variableSample" = "Sample in the chosen axes";
+        // Colour fonts.
+        tag_colour: "fontLibrary.tagColour" = "Colour";
+        fact_colour: "fontLibrary.factColour" = "Colour";
+        colour_colr: template "fontLibrary.colourColr" = "COLR v{version}";
+        colour_palettes: count "fontLibrary.colourPalettes" = "{n} palette" | "{n} palettes";
+        colour_sbix: "fontLibrary.colourSbix" = "Bitmap (sbix)";
+        colour_cbdt: "fontLibrary.colourCbdt" = "Bitmap (CBDT)";
+        colour_svg: "fontLibrary.colourSvg" = "SVG (not shown)";
     }
 }
 

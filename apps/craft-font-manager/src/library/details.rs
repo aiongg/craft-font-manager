@@ -30,6 +30,7 @@ use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, F
 use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{Sample, Shown, paint_name, sample_face};
+use super::facts_cache::Facts;
 use super::marks_ui::{self, Edit, Request};
 use super::preview::Preview;
 use super::{Action, Library, Place, sidebar, styles, tabs};
@@ -88,7 +89,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     preview.of(&key);
     Panel::new(words.details.clone()).show(ui, |ui, _| {
         header(ui, library, &snapshot, family, &words);
-        Section::new(words.details_about.clone()).initially_open(true).show(ui, |ui, _| about(ui, &snapshot, family, &words));
+        Section::new(words.details_about.clone()).initially_open(true).show(ui, |ui, _| about(ui, library, &snapshot, family, &words));
         activation_line(ui, library, &snapshot, family, &words);
         marks(ui, library, &snapshot, family, &words);
         let source = keyed(&tabs[..], |entry: &TabEntry| entry.tab).with_text(|entry| Cow::Borrowed(entry.label.as_str()));
@@ -217,7 +218,7 @@ fn place_of(library: &Library, snapshot: &Snapshot, family: &Family, words: &Lib
 
 /// The family's facts: format, designer, foundry, version, scripts, when it was added and how it
 /// looks. Facts with no value are left out.
-fn about(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+fn about(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let faces = snapshot.faces_of(family);
     let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned);
     let looks: Vec<&str> = (0..u32::BITS)
@@ -232,6 +233,7 @@ fn about(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords
         (&words.fact_foundry, scanned.and_then(|face| face.manufacturer.clone())),
         (&words.fact_version, scanned.and_then(|face| face.version.clone())),
         (&words.fact_scripts, scripts(family.scripts, words)),
+        (&words.fact_colour, colour(ui, library, snapshot, family, words)),
         (&words.fact_added, added(ui, faces)),
         (&words.fact_looks, (!looks.is_empty()).then(|| looks.join(words.outcome_join.as_str()))),
     ];
@@ -259,6 +261,34 @@ fn formats(snapshot: &Snapshot, faces: &[FaceRecord]) -> Option<String> {
 fn format_of(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
     let (file, _) = snapshot.preferred(face)?;
     Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
+}
+
+/// The colour tables of the family's sample face: "COLR v1 · 3 palettes", "Bitmap (sbix)". `None`
+/// for a face without colour tables or while its facts load.
+fn colour(ui: &Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Option<String> {
+    let face = sample_face(snapshot, family)?;
+    let Facts::Ready(facts) = library.facts.get(snapshot, face) else { return None };
+    let colour = facts.colour;
+    let env = Env::of(ui);
+    let format = env.format();
+    let mut parts = Vec::new();
+    if let Some(version) = colour.colr {
+        parts.push(words.colour_colr.fill(&[("version", &format.integer(u64::from(version)))]).to_string());
+        if colour.palettes > 0 {
+            let n = u64::from(colour.palettes);
+            parts.push(words.colour_palettes.text(n, &format.integer(n)).to_string());
+        }
+    }
+    if colour.sbix {
+        parts.push(words.colour_sbix.as_str().to_owned());
+    }
+    if colour.cbdt {
+        parts.push(words.colour_cbdt.as_str().to_owned());
+    }
+    if colour.svg {
+        parts.push(words.colour_svg.as_str().to_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// The names of the scripts in `scripts`.

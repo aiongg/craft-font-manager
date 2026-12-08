@@ -113,6 +113,7 @@ impl Synthetic {
                     weight: *weight as u16,
                     italic: *italic,
                     variable,
+                    colour: false,
                     own_sample: String::new(),
                 };
                 faces_of.push(ScannedFace {

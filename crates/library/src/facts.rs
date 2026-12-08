@@ -137,6 +137,13 @@ fn feature_name(font: &FontRef, feature: Result<skrifa::raw::tables::layout::Fea
     font.localized_strings(id).english_or_first().map(|name| name.to_string()).filter(|name| !name.is_empty())
 }
 
+/// Whether the face has colour glyphs that draw in colour: COLR, sbix or CBDT. SVG glyphs are not
+/// drawn.
+pub(crate) fn drawn_in_colour(font: &FontRef) -> bool {
+    let colour = read_colour(font);
+    colour.colr.is_some() || colour.sbix || colour.cbdt
+}
+
 fn read_colour(font: &FontRef) -> ColourFacts {
     let has = |tag: &[u8; 4]| font.data_for_tag(Tag::new(tag)).is_some();
     ColourFacts {
@@ -149,12 +156,12 @@ fn read_colour(font: &FontRef) -> ColourFacts {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
     use super::*;
 
-    fn u16s(words: &[u16]) -> Vec<u8> {
+    pub(crate) fn u16s(words: &[u16]) -> Vec<u8> {
         words.iter().flat_map(|w| w.to_be_bytes()).collect()
     }
 
@@ -205,7 +212,7 @@ mod tests {
     }
 
     /// `font` with its `replace` tables swapped for the given data, each added when missing.
-    fn with_tables(font: &[u8], replace: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    pub(crate) fn with_tables(font: &[u8], replace: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
         let mut tables: Vec<([u8; 4], Vec<u8>)> = Vec::new();
         for i in 0..count {

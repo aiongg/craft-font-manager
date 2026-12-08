@@ -53,6 +53,9 @@ pub struct Traits {
     pub italic: bool,
     /// The font has variation axes.
     pub variable: bool,
+    /// The font has glyphs that draw in colour (COLR, sbix or CBDT); SVG glyphs do not count, as
+    /// they are not drawn.
+    pub colour: bool,
     /// A short sample made only of characters the face maps, separated by spaces; empty when the
     /// face has Latin letters, which a sample text can use.
     pub own_sample: String,
@@ -101,6 +104,8 @@ bits! { u32;
     TAG_BIG_X_HEIGHT = 16, "big x-height";
     /// X-height under 0.45 em.
     TAG_SMALL_X_HEIGHT = 17, "small x-height";
+    /// Colour glyphs that draw in colour.
+    TAG_COLOUR = 18, "colour";
 }
 
 /// Every automatic tag with the English name search matches against, in bit order.
@@ -124,6 +129,7 @@ pub fn tag_names() -> &'static [(u32, &'static str)] {
         (TAG_MONOLINE, "monoline"),
         (TAG_BIG_X_HEIGHT, "big x-height"),
         (TAG_SMALL_X_HEIGHT, "small x-height"),
+        (TAG_COLOUR, "colour"),
     ]
 }
 
@@ -442,6 +448,7 @@ fn tags_of(t: &Traits) -> u32 {
     let regular_width = (0.875..=1.125).contains(&t.width_ratio);
     let flags = [
         (t.variable, TAG_VARIABLE),
+        (t.colour, TAG_COLOUR),
         (t.italic, TAG_ITALIC),
         (regular_width && t.weight < 350, TAG_LIGHT),
         (t.weight >= 550, TAG_HEAVY),
@@ -479,6 +486,7 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
         weight: face.weight.clamp(1.0, 1000.0) as u16,
         italic: face.flags.contains(FaceFlags::ITALIC),
         variable: face.flags.contains(FaceFlags::VARIABLE),
+        colour: crate::facts::drawn_in_colour(&font),
         own_sample: if letters { String::new() } else { own_sample(&font) },
     };
     traits.auto_tags = tags_of(&traits);
@@ -534,6 +542,20 @@ mod tests {
             traits: None,
         };
         analyze(data, 0, &face).expect("fixture parses")
+    }
+
+    #[test]
+    fn colour_tag_follows_the_drawn_colour_tables() {
+        use crate::facts::tests::{u16s, with_tables};
+        // An empty COLR v0 table: version, no base glyph records, no layers.
+        let colr = u16s(&[0, 0, 0, 0, 0, 0, 0]);
+        let svg = u16s(&[0, 0, 0, 0, 0]);
+        let coloured = with_tables(HACK_REGULAR, &[(b"COLR", colr)]);
+        let svg_only = with_tables(HACK_REGULAR, &[(b"SVG ", svg)]);
+        assert!(analyzed(&coloured, "Hack").auto_tags & TAG_COLOUR != 0);
+        assert_eq!(analyzed(HACK_REGULAR, "Hack").auto_tags & TAG_COLOUR, 0);
+        // SVG glyphs are not drawn, so they do not make a colour font.
+        assert_eq!(analyzed(&svg_only, "Hack").auto_tags & TAG_COLOUR, 0);
     }
 
     #[test]

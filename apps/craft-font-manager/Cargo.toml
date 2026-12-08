@@ -17,6 +17,8 @@ workspace = true
 [dependencies]
 craft = { workspace = true, features = [
     "ui-app",
+    # COLR, sbix and CBDT glyphs draw in colour.
+    "ui-color_fonts",
     # The folder picker of Add Folder.
     "dialogs",
     # Installed fonts for characters the interface faces lack, such as language names in their
