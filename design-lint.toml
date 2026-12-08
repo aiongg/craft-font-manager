@@ -1,0 +1,3 @@
+[lint]
+paths = ["apps/craft-font-manager/src", "crates/library/src"]
+deny-unused = true
