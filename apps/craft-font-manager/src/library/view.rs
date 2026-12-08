@@ -20,8 +20,8 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::StyleCx;
 use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
-    TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
-    TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
+    TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_COLOUR, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC,
+    TAG_LIGHT, TAG_MONO, TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
 };
 use craft_font_library::{FaceId, Family, FamilyKey, MarkId, Results, SidebarItem, Snapshot, View};
 
@@ -359,7 +359,7 @@ pub(super) fn tag_word(bit: u32, words: &LibraryWords) -> Option<&Label> {
     tag_table(words).into_iter().find(|(have, _)| *have == bit).map(|(_, word)| word)
 }
 
-fn tag_table(words: &LibraryWords) -> [(u32, &Label); 18] {
+fn tag_table(words: &LibraryWords) -> [(u32, &Label); 19] {
     [
         (TAG_SERIF, &words.tag_serif),
         (TAG_SLAB, &words.tag_slab),
@@ -379,6 +379,7 @@ fn tag_table(words: &LibraryWords) -> [(u32, &Label); 18] {
         (TAG_MONOLINE, &words.tag_monoline),
         (TAG_BIG_X_HEIGHT, &words.tag_big_x_height),
         (TAG_SMALL_X_HEIGHT, &words.tag_small_x_height),
+        (TAG_COLOUR, &words.tag_colour),
     ]
 }
 

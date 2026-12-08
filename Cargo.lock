@@ -1924,6 +1924,7 @@ dependencies = [
  "craft-ui-macros",
  "craft-window",
  "egui",
+ "epaint",
  "epaint_default_fonts",
  "flate2",
  "fontique",
@@ -3076,6 +3077,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "peniko",
+ "png 0.18.1",
  "skrifa 0.44.0",
  "smallvec",
  "vello_common",
@@ -6782,6 +6784,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png 0.18.1",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -6795,6 +6798,7 @@ dependencies = [
  "bytemuck",
  "glifo",
  "hashbrown 0.17.1",
+ "png 0.18.1",
  "vello_common",
 ]
 
