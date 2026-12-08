@@ -354,10 +354,7 @@ pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &Li
         prompt = prompt.paragraph(words.act_remove_deactivates.text(active, &format.integer(active)));
     }
     dialogs.open(
-        prompt
-            .button(PromptChoice::Proceed, words.remove.clone())
-            .button(PromptChoice::Cancel, cancel.clone())
-            .tag(Box::new(RemoveFolder(id))),
+        prompt.button(PromptChoice::Proceed, words.remove.clone()).button(PromptChoice::Cancel, cancel.clone()).tag(Box::new(RemoveFolder(id))),
     );
 }
 
