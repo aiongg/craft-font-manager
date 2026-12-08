@@ -25,7 +25,7 @@ use craft::ui::runtime::words::CommonWords;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft_font_activation::conflicts::{Answer, Clash, Conflict, InstalledFace, Origin, version};
 use craft_font_activation::{ActivationState, Answers, DamagedFile, Decision, FaceState, Refused, Resolution, Waiting};
-use craft_font_library::{FaceId, Issue};
+use craft_font_library::FaceId;
 
 use super::Library;
 use super::commands::LibraryCommand;
@@ -449,36 +449,7 @@ fn installed_detail(words: &LibraryWords, other: &InstalledFace) -> String {
 
 /// The reasons a damaged file can't be activated, in words.
 fn issue_lines(file: &DamagedFile, words: &LibraryWords) -> Vec<String> {
-    file.issues.iter().map(|issue| issue_text(issue, words)).collect()
-}
-
-fn tag(tag: &[u8; 4]) -> String {
-    String::from_utf8_lossy(tag).trim_end().to_owned()
-}
-
-/// One phrase for `issue`.
-pub(super) fn issue_text(issue: &Issue, words: &LibraryWords) -> String {
-    match issue {
-        Issue::Unreadable => words.act_issue_unreadable.as_str().to_owned(),
-        Issue::TableOutsideFile(t) => words.act_issue_table_outside.fill(&[("table", &tag(t))]).to_string(),
-        Issue::TablesOverlap(a, b) => words.act_issue_tables_overlap.fill(&[("first", &tag(a)), ("second", &tag(b))]).to_string(),
-        Issue::MissingTable(t) => words.act_issue_missing_table.fill(&[("table", &tag(t))]).to_string(),
-        Issue::NoOutlines => words.act_issue_no_outlines.as_str().to_owned(),
-        Issue::UnreadableTable(t) => words.act_issue_unreadable_table.fill(&[("table", &tag(t))]).to_string(),
-        Issue::BadMagic => words.act_issue_bad_magic.as_str().to_owned(),
-        Issue::BadUnitsPerEm(units) => words.act_issue_bad_units.fill(&[("units", &units.to_string())]).to_string(),
-        Issue::LocaNotAscending => words.act_issue_loca_order.as_str().to_owned(),
-        Issue::LocaPastGlyf => words.act_issue_loca_past.as_str().to_owned(),
-        Issue::GlyphCountMismatch => words.act_issue_glyph_count.as_str().to_owned(),
-        Issue::CmapGlyphOutOfRange => words.act_issue_cmap_range.as_str().to_owned(),
-        Issue::NoPostScriptName => words.act_issue_no_ps_name.as_str().to_owned(),
-        Issue::BadPostScriptName => words.act_issue_bad_ps_name.as_str().to_owned(),
-        Issue::ChecksumMismatch(t) => words.act_issue_checksum.fill(&[("table", &tag(t))]).to_string(),
-        Issue::AdjustmentWrong => words.act_issue_adjustment.as_str().to_owned(),
-        Issue::MissingOptionalTable(t) => words.act_issue_optional_table.fill(&[("table", &tag(t))]).to_string(),
-        Issue::NoWindowsFamilyName => words.act_issue_no_windows_name.as_str().to_owned(),
-        Issue::NoVersion => words.act_issue_no_version.as_str().to_owned(),
-    }
+    file.issues.iter().map(|issue| super::styles::issue_text(issue, words)).collect()
 }
 
 /// The Activation page of the settings, over the saved settings.
