@@ -51,6 +51,8 @@ impl fmt::Display for ReadOnly {
 pub enum JournalError {
     /// The journal is read-only; nothing was changed.
     ReadOnly(ReadOnly),
+    /// The backup can't replace the ledger: it is unusable too.
+    Backup(Unusable),
     /// The ledger could not be written. Before the system calls this means nothing changed;
     /// after them, the in-memory ledger holds the outcome and the next write or `settle` catches
     /// the file up.
@@ -61,6 +63,7 @@ impl fmt::Display for JournalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ReadOnly(why) => write!(f, "activation is read-only: {why}"),
+            Self::Backup(why) => write!(f, "the backup can't be used: {}", ReadOnly::Ledger(why.clone())),
             Self::Io(e) => write!(f, "the activation ledger could not be saved: {e}"),
         }
     }
@@ -139,22 +142,24 @@ impl Journal {
         journal
     }
 
+    /// Reads the ledger. Without the lock the journal is read-only for that reason, whatever the
+    /// ledger holds: the process with the lock deals with an unusable ledger.
     fn load(&mut self) {
         self.stamp = self.store.stamp();
-        match self.store.load() {
-            Ok(ledger) => {
-                self.ledger = ledger;
-                self.read_only = match &self.lock {
-                    ActivationLock::Held(_) | ActivationLock::Unsupported => None,
-                    ActivationLock::Elsewhere => Some(ReadOnly::OtherInstance),
-                    ActivationLock::Failed(why) => Some(ReadOnly::Folder(why.clone())),
-                };
-            }
-            Err(why) => {
-                log::warn!("activation is read-only: {}", ReadOnly::Ledger(why.clone()));
-                self.read_only = Some(ReadOnly::Ledger(why));
-            }
+        let loaded = self.store.load();
+        let unusable = loaded.as_ref().err().cloned();
+        if let Ok(ledger) = loaded {
+            self.ledger = ledger;
         }
+        self.read_only = match (&self.lock, unusable) {
+            (ActivationLock::Elsewhere, _) => Some(ReadOnly::OtherInstance),
+            (ActivationLock::Failed(why), _) => Some(ReadOnly::Folder(why.clone())),
+            (ActivationLock::Held(_) | ActivationLock::Unsupported, Some(why)) => {
+                log::warn!("activation is read-only: {}", ReadOnly::Ledger(why.clone()));
+                Some(ReadOnly::Ledger(why))
+            }
+            (ActivationLock::Held(_) | ActivationLock::Unsupported, None) => None,
+        };
     }
 
     /// The ledger as last read or written.
@@ -177,10 +182,28 @@ impl Journal {
         true
     }
 
+    /// Takes the activation lock if another process held it and has let it go, and reads the
+    /// ledger again; returns whether it did.
+    pub fn take_over(&mut self) -> bool {
+        if !matches!(self.lock, ActivationLock::Elsewhere) {
+            return false;
+        }
+        let lock = ActivationLock::acquire(self.store.dir());
+        if !lock.held() {
+            return false;
+        }
+        self.lock = lock;
+        self.load();
+        true
+    }
+
     /// Replaces an unusable ledger with its backup (the unusable one is set aside), and becomes
-    /// writable if this process holds the lock.
-    pub fn restore_backup(&mut self) -> Result<(), Unusable> {
-        self.store.restore_backup()?;
+    /// writable. Only the process that holds the lock may.
+    pub fn restore_backup(&mut self) -> Result<(), JournalError> {
+        if !self.lock.held() {
+            return Err(JournalError::ReadOnly(self.read_only.clone().unwrap_or(ReadOnly::OtherInstance)));
+        }
+        self.store.restore_backup().map_err(JournalError::Backup)?;
         self.load();
         Ok(())
     }
