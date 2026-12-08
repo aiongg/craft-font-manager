@@ -357,6 +357,9 @@ pub(super) fn family_menu(
     let mut activation = false;
     Menu::context(words.family_menu.clone(), response).show(ui, |ui, _| {
         activation = super::sidebar::activation_items(ui);
+        if MenuItem::command(LibraryCommand::ShowStyles).show(ui).ran {
+            library.menu_target = Some(Target::Families(vec![request.key.clone()]));
+        }
         Divider::horizontal().show(ui);
         let sections =
             [(&words.add_to_collection, &collections, true, &words.new_collection_dots), (&words.add_to_tag, &tags, false, &words.new_tag_dots)];

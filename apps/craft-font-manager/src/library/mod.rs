@@ -11,6 +11,7 @@ pub mod marks_ui;
 pub mod samples;
 pub mod sidebar;
 mod smart_ui;
+pub mod styles;
 #[cfg(debug_assertions)]
 mod synthetic;
 pub mod view;
@@ -147,6 +148,8 @@ pub struct Library {
     pub(crate) activation: activation::Activation,
     /// What the activation command a context menu ran acts on.
     pub(crate) menu_target: Option<activation::Target>,
+    /// The styles list of a family, when it shows in place of the grid.
+    pub(crate) styles: styles::State,
 }
 
 impl Library {
@@ -196,6 +199,7 @@ impl Library {
             focused: true,
             activation,
             menu_target: None,
+            styles: styles::State::default(),
         }
     }
 

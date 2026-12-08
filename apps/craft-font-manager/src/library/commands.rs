@@ -46,6 +46,12 @@ pub enum LibraryCommand {
     /// Deactivate the selected families when all their faces are active, else activate them.
     #[command(label = "Toggle Active", icon = "success")]
     ToggleActive,
+    /// Show the styles of the selected family, or of the family a context menu was opened on.
+    #[command(label = "Show Styles", icon = "list")]
+    ShowStyles,
+    /// Close the styles list and show the families again.
+    #[command(label = "Back to Families", icon = "back", default = "Escape")]
+    CloseStyles,
     /// Deactivate every font the app activated.
     #[command(label = "Deactivate All", icon = "circle")]
     DeactivateAll,
@@ -57,6 +63,7 @@ struct StatesKey {
     writable: bool,
     in_library: bool,
     selected: bool,
+    styles_open: bool,
     /// Why activation can't be changed.
     refused: Option<String>,
 }
@@ -80,6 +87,7 @@ impl Commands {
             writable: library.marks().read_only().is_none(),
             in_library: matches!(library.place, Place::Library(_)),
             selected: !library.selection.items.is_empty(),
+            styles_open: library.styles.open.is_some(),
             refused: library.activation.refused(words).map(|why| why.as_str().to_owned()),
         };
         if self.key.as_ref() == Some(&key) {
@@ -96,6 +104,8 @@ impl Commands {
             states.set(LibraryCommand::NewCollection, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
+            states.set(LibraryCommand::CloseStyles, CommandState::new().enabled(key.styles_open));
+            states.set(LibraryCommand::ShowStyles, CommandState::new().enabled(key.in_library));
             // A context menu gives these a target of its own, so they don't wait for a selection.
             let activation = match &key.refused {
                 Some(why) => CommandState::new().enabled(false).hint(why.as_str()),
@@ -142,6 +152,8 @@ impl Library {
                 let target = menu.unwrap_or_else(|| Target::Families(self.selection.items.clone()));
                 self.change_activation(&target, change);
             }
+            LibraryCommand::ShowStyles => self.open_styles_for_command(source == FireSource::Menu),
+            LibraryCommand::CloseStyles => self.close_styles(),
             LibraryCommand::DeactivateAll => self.deactivate_all(),
         }
     }
