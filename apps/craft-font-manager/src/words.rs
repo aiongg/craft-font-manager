@@ -327,5 +327,13 @@ craft::ui::words! {
         sample_bar: "fontLibrary.sampleBar" = "Sample bar";
         samples: "fontLibrary.samples" = "Samples";
         act_remove_deactivates: count "fontLibrary.actRemoveDeactivates" = "{n} active font in this folder will be deactivated." | "{n} active fonts in this folder will be deactivated.";
+        // The toolbar and the selection bar.
+        swap_colours: "fontLibrary.swapColours" = "Swap Colours";
+        align: "fontLibrary.align" = "Alignment";
+        align_start: "fontLibrary.alignStart" = "Start";
+        align_centre: "fontLibrary.alignCentre" = "Centre";
+        align_end: "fontLibrary.alignEnd" = "End";
+        selection_bar: "fontLibrary.selectionBar" = "Selection";
+        clear_selection: "fontLibrary.clearSelection" = "Clear";
     }
 }
