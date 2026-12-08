@@ -5,6 +5,7 @@ pub mod faces;
 pub mod folders;
 pub mod samples;
 pub mod sidebar;
+mod smart_ui;
 #[cfg(debug_assertions)]
 mod synthetic;
 pub mod view;
@@ -24,7 +25,7 @@ use craft_font_library::{
     Counts, FaceId, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot, Status, View,
 };
 
-use craft::ui::dialog::DialogHost;
+use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
 use craft::ui::runtime::env::Label;
 
 use crate::prefs::{self, DataPlace, LibraryView};
@@ -65,6 +66,8 @@ pub enum Action {
     RestoreBackup,
     /// Start over with empty user data.
     StartOver,
+    /// A smart filter change.
+    Smart(smart_ui::Ask),
     /// Forget the last problem.
     Dismiss,
 }
@@ -228,7 +231,11 @@ impl Library {
                 other => log::warn!("folder picker: {other:?}"),
             }
         }
-        sidebar::take_remove_answer(self, dialogs);
+        if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>() {
+            sidebar::take_remove_answer(self, &mut answer);
+            smart_ui::take_delete_answer(self, &mut answer);
+        }
+        smart_ui::pump(self, dialogs);
         for action in std::mem::take(&mut self.actions) {
             match action {
                 Action::PickFolder => {
@@ -241,6 +248,7 @@ impl Library {
                 Action::AskRemove(id) => sidebar::ask_remove(self, dialogs, words, cancel, id),
                 Action::RestoreBackup => self.recover(MarksStore::restore_backup),
                 Action::StartOver => self.recover(MarksStore::start_over),
+                Action::Smart(ask) => smart_ui::carry_out(self, dialogs, words, cancel, ask),
                 Action::Dismiss => self.problem = None,
             }
         }
