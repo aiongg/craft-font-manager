@@ -77,7 +77,7 @@ pub struct NewFile {
     pub stamp: Stamp,
     /// Every face in the file.
     pub faces: Vec<FaceId>,
-    /// Their PostScript names.
+    /// Their PostScript names, in the same order; empty for a face without one.
     pub postscript: Vec<String>,
 }
 

@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use craft_font_library::marks::Time;
-use craft_font_library::{FaceId, Stamp};
+use craft_font_library::{Check, FaceId, Stamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -40,9 +40,10 @@ pub struct Ledger {
     /// The files registered with the system, or on their way in or out; one entry per path.
     #[serde(default)]
     pub files: Vec<LedgerFile>,
-    /// Integrity results by file sha256, oldest first.
-    #[serde(default)]
-    pub checks: Vec<Check>,
+    /// Integrity results by file sha256, oldest first. An entry this version can't read is
+    /// dropped on load, so its file is checked again.
+    #[serde(default, deserialize_with = "readable_checks")]
+    pub checks: Vec<CheckEntry>,
     /// Conflicts the user chose to activate anyway.
     #[serde(default)]
     pub choices: Vec<Choice>,
@@ -93,7 +94,7 @@ pub struct LedgerFile {
     pub stamp: Stamp,
     /// Every face in the file, wanted or not.
     pub faces: Vec<FaceId>,
-    /// The PostScript names of those faces.
+    /// The PostScript names of those faces, in the same order; empty for a face without one.
     pub postscript: Vec<String>,
     /// Where the file is in the journal protocol.
     pub state: FileState,
@@ -104,13 +105,23 @@ pub struct LedgerFile {
     pub extra: Map<String, Value>,
 }
 
-/// A cached integrity result, as the integrity check stores it.
+/// A cached integrity result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Check {
+pub struct CheckEntry {
     /// The checked file's sha256.
     pub sha256: String,
     /// The result.
-    pub result: Value,
+    pub result: Check,
+    /// Fields of a later version.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The ledger's checks, without the entries this version can't read (a result a later version
+/// added): they are a cache, and a ledger must not become unreadable over one.
+fn readable_checks<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<CheckEntry>, D::Error> {
+    let entries = Vec::<Value>::deserialize(deserializer)?;
+    Ok(entries.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect())
 }
 
 /// "Activate anyway" for one conflict, so a restore doesn't ask again.
@@ -140,14 +151,14 @@ impl Ledger {
     }
 
     /// The cached integrity result for a file with this sha256.
-    pub fn check(&self, sha256: &str) -> Option<&Value> {
+    pub fn check(&self, sha256: &str) -> Option<&Check> {
         self.checks.iter().rev().find(|c| c.sha256 == sha256).map(|c| &c.result)
     }
 
     /// Caches an integrity result, dropping the oldest past [`MAX_CHECKS`].
-    pub fn remember_check(&mut self, sha256: &str, result: Value) {
+    pub fn remember_check(&mut self, sha256: &str, result: Check) {
         self.checks.retain(|c| c.sha256 != sha256);
-        self.checks.push(Check { sha256: sha256.to_owned(), result });
+        self.checks.push(CheckEntry { sha256: sha256.to_owned(), result, extra: Map::new() });
         let over = self.checks.len().saturating_sub(MAX_CHECKS);
         self.checks.drain(..over);
     }
@@ -296,5 +307,21 @@ pub(crate) mod path_text {
             }
             self.visit_bytes(&bytes)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_result_of_a_later_version_is_dropped_and_the_rest_kept() {
+        let mut ledger = Ledger::default();
+        ledger.remember_check("aa", Check::Ok);
+        let mut json = serde_json::to_value(&ledger).unwrap();
+        json["checks"].as_array_mut().unwrap().push(serde_json::json!({ "sha256": "bb", "result": { "Unknown": [] } }));
+        let read = parse(&serde_json::to_vec(&json).unwrap()).unwrap();
+        assert_eq!(read.check("aa"), Some(&Check::Ok));
+        assert_eq!(read.check("bb"), None);
     }
 }
