@@ -416,6 +416,9 @@ craft::ui::words! {
         details_waterfall_tab: "fontLibrary.detailsWaterfallTab" = "Waterfall";
         details_tester_tab: "fontLibrary.detailsTesterTab" = "Tester";
         details_variable_tab: "fontLibrary.detailsVariableTab" = "Variable";
+        // The Waterfall tab.
+        waterfall_style: "fontLibrary.waterfallStyle" = "Style";
+        waterfall_line: template "fontLibrary.waterfallLine" = "{size} pt: {text}";
     }
 }
 
