@@ -347,8 +347,11 @@ pub(super) fn add_rows(ui: &mut Ui, marks: &[(MarkId, String)], collection: bool
     }
 }
 
-/// The collections and the tags as (id, name) pairs, for the rows `add_rows` shows.
-pub(super) fn mark_names(library: &Library) -> (Vec<(MarkId, String)>, Vec<(MarkId, String)>) {
+/// Marks as (id, name) pairs.
+pub(super) type MarkNames = Vec<(MarkId, String)>;
+
+/// The collections and the tags, for the rows `add_rows` shows.
+pub(super) fn mark_names(library: &Library) -> (MarkNames, MarkNames) {
     let data = library.marks.data();
     (data.collections.iter().map(|c| (c.id, c.name.clone())).collect(), data.tags.iter().map(|t| (t.id, t.name.clone())).collect())
 }
