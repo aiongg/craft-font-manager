@@ -35,19 +35,21 @@ fn for_script(script: &str) -> Option<&'static str> {
 }
 
 /// The sample of a family that covers the script set `scripts` (bits of
-/// `craft_font_library::traits`), when the sample text is `text`: `text` (or the pangram while it
-/// is empty) for a family with Latin or whose scripts are not known yet, else a sentence in the
-/// first of its scripts there is one for, so a sample never comes out as boxes.
-pub fn for_family(text: &str, scripts: u128) -> &str {
+/// `craft_font_library::traits`) and maps the characters `own` (its own-character sample, empty
+/// when it has none), when the sample text is `text`: `text` (or the pangram while it is empty)
+/// for a family with Latin or whose scripts are not known yet, else a sentence in the first of its
+/// scripts there is one for, else `own`, so a sample never comes out as boxes.
+pub fn for_family<'a>(text: &'a str, scripts: u128, own: &'a str) -> &'a str {
     let latin = || if text.is_empty() { PANGRAM } else { text };
     // An emoji font often carries a few ASCII characters, which the Latin sample would draw as boxes.
     if scripts & SCRIPT_EMOJI != 0 {
         return for_script("Zsye").unwrap_or_else(latin);
     }
-    if scripts == 0 || scripts & SCRIPT_LATIN != 0 {
+    if scripts & SCRIPT_LATIN != 0 || (scripts == 0 && own.is_empty()) {
         return latin();
     }
-    script_codes().filter(|(_, bit)| scripts & bit != 0).find_map(|(code, _)| for_script(code)).unwrap_or_else(latin)
+    let sentence = script_codes().filter(|(_, bit)| scripts & bit != 0).find_map(|(code, _)| for_script(code));
+    sentence.or_else(|| Some(own).filter(|own| !own.is_empty())).unwrap_or_else(latin)
 }
 
 #[cfg(test)]
@@ -58,19 +60,25 @@ mod tests {
     #[test]
     fn the_sample_follows_the_scripts_a_family_covers() {
         let mine = "Hamburgefonstiv";
-        assert_eq!(for_family(mine, SCRIPT_LATIN | SCRIPT_CYRILLIC), mine);
-        assert_eq!(for_family("", SCRIPT_LATIN), PANGRAM);
+        assert_eq!(for_family(mine, SCRIPT_LATIN | SCRIPT_CYRILLIC, ""), mine);
+        assert_eq!(for_family("", SCRIPT_LATIN, ""), PANGRAM);
         // Not analyzed yet: the user's text.
-        assert_eq!(for_family(mine, 0), mine);
-        let cyrillic = for_family(mine, SCRIPT_CYRILLIC);
-        let arabic = for_family(mine, SCRIPT_ARABIC);
+        assert_eq!(for_family(mine, 0, ""), mine);
+        let cyrillic = for_family(mine, SCRIPT_CYRILLIC, "");
+        let arabic = for_family(mine, SCRIPT_ARABIC, "");
         assert_ne!(cyrillic, mine);
         assert!(cyrillic.chars().any(|c| ('\u{400}'..='\u{4FF}').contains(&c)));
         assert!(arabic.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c)));
         // The first covered script with a sentence: Greek comes before Cyrillic.
-        assert!(for_family("", SCRIPT_CYRILLIC | SCRIPT_GREEK).chars().any(|c| ('\u{370}'..='\u{3FF}').contains(&c)));
+        assert!(for_family("", SCRIPT_CYRILLIC | SCRIPT_GREEK, "").chars().any(|c| ('\u{370}'..='\u{3FF}').contains(&c)));
 
         // An emoji font with incidental ASCII still gets the emoji sample.
-        assert!(for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI).contains('😀'));
+        assert!(for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI, "").contains('😀'));
+
+        // A family none of whose scripts has a sentence shows its own characters; Latin still wins.
+        assert_eq!(for_family(mine, 0, "ᚠ ᚢ ᚦ"), "ᚠ ᚢ ᚦ");
+        assert_eq!(for_family(mine, 1 << 100, "ᚠ ᚢ ᚦ"), "ᚠ ᚢ ᚦ");
+        assert_eq!(for_family(mine, 1 << 100, ""), mine);
+        assert_eq!(for_family(mine, SCRIPT_LATIN, "ᚠ"), mine);
     }
 }
