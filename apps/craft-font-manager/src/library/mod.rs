@@ -7,7 +7,7 @@ mod cards;
 pub mod commands;
 pub mod details;
 pub mod faces;
-#[expect(dead_code, reason = "read by the Variable and Features tabs")]
+#[expect(dead_code, reason = "read by the Variable, Features and colour tabs")]
 mod facts_cache;
 #[cfg(test)]
 mod flow_tests;
@@ -150,6 +150,9 @@ pub struct Library {
     marks_cache: marks_ui::MarksCache,
     /// Loads the faces the samples are drawn in.
     pub(crate) faces: faces::FaceLoader,
+    /// Each face's axes, features and colour tables, read off the UI thread on first ask.
+    #[expect(dead_code, reason = "read by the Variable, Features and colour tabs")]
+    pub(crate) facts: facts_cache::FactsCache,
     #[cfg(debug_assertions)]
     synthetic: synthetic::Synthetic,
     /// The sidebar's state that only its own input changes: its open groups.
@@ -208,6 +211,9 @@ impl Library {
         let wake = ctx.clone();
         let activation = activation::Activation::start(setup, Arc::clone(&snapshot), Arc::new(move || wake.request_repaint()));
         let view = settings.lock().get().library_view.clone();
+        let faces = faces::FaceLoader::default();
+        let wake = ctx.clone();
+        let facts = facts_cache::FactsCache::new(faces.clone(), Arc::new(move || wake.request_repaint()));
         Library {
             service,
             marks,
@@ -223,7 +229,8 @@ impl Library {
             shown: (0, 0),
             families: None,
             marks_cache: marks_ui::MarksCache::default(),
-            faces: faces::FaceLoader::default(),
+            faces,
+            facts,
             #[cfg(debug_assertions)]
             synthetic: synthetic::Synthetic::from_env(),
             sidebar: sidebar::SidebarState::new(),
