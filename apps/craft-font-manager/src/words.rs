@@ -4,6 +4,7 @@
 
 use craft::font_manager::CATALOGS;
 use craft::i18n::I18n;
+use craft::ui::runtime::env::Label;
 
 include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
@@ -379,5 +380,76 @@ craft::ui::words! {
         empty_active_text: "fontLibrary.emptyActiveText" = "Activate a family with its circle.";
         empty_search_title: "fontLibrary.emptySearchTitle" = "No fonts match the search";
         empty_search_text: "fontLibrary.emptySearchText" = "Try other words.";
+        // Script names (ISO 15924 codes) in the details pane and the smart filter editor.
+        script_latn: "fontLibrary.scriptLatn" = "Latin";
+        script_grek: "fontLibrary.scriptGrek" = "Greek";
+        script_cyrl: "fontLibrary.scriptCyrl" = "Cyrillic";
+        script_armn: "fontLibrary.scriptArmn" = "Armenian";
+        script_geor: "fontLibrary.scriptGeor" = "Georgian";
+        script_hebr: "fontLibrary.scriptHebr" = "Hebrew";
+        script_arab: "fontLibrary.scriptArab" = "Arabic";
+        script_deva: "fontLibrary.scriptDeva" = "Devanagari";
+        script_beng: "fontLibrary.scriptBeng" = "Bengali";
+        script_guru: "fontLibrary.scriptGuru" = "Gurmukhi";
+        script_gujr: "fontLibrary.scriptGujr" = "Gujarati";
+        script_orya: "fontLibrary.scriptOrya" = "Odia";
+        script_taml: "fontLibrary.scriptTaml" = "Tamil";
+        script_telu: "fontLibrary.scriptTelu" = "Telugu";
+        script_knda: "fontLibrary.scriptKnda" = "Kannada";
+        script_mlym: "fontLibrary.scriptMlym" = "Malayalam";
+        script_thai: "fontLibrary.scriptThai" = "Thai";
+        script_laoo: "fontLibrary.scriptLaoo" = "Lao";
+        script_tibt: "fontLibrary.scriptTibt" = "Tibetan";
+        script_mymr: "fontLibrary.scriptMymr" = "Myanmar";
+        script_khmr: "fontLibrary.scriptKhmr" = "Khmer";
+        script_sinh: "fontLibrary.scriptSinh" = "Sinhala";
+        script_ethi: "fontLibrary.scriptEthi" = "Ethiopic";
+        script_hang: "fontLibrary.scriptHang" = "Hangul";
+        script_hira: "fontLibrary.scriptHira" = "Hiragana";
+        script_kana: "fontLibrary.scriptKana" = "Katakana";
+        script_hani: "fontLibrary.scriptHani" = "Han";
+        script_zsym: "fontLibrary.scriptZsym" = "Symbols";
+        script_zmth: "fontLibrary.scriptZmth" = "Math";
+        script_zsye: "fontLibrary.scriptZsye" = "Emoji";
+    }
+}
+
+impl LibraryWords {
+    /// The display name of the ISO 15924 script `code`; a code without a name shows as itself.
+    pub fn script_name(&self, code: &str) -> Label {
+        let name = match code {
+            "Latn" => &self.script_latn,
+            "Grek" => &self.script_grek,
+            "Cyrl" => &self.script_cyrl,
+            "Armn" => &self.script_armn,
+            "Geor" => &self.script_geor,
+            "Hebr" => &self.script_hebr,
+            "Arab" => &self.script_arab,
+            "Deva" => &self.script_deva,
+            "Beng" => &self.script_beng,
+            "Guru" => &self.script_guru,
+            "Gujr" => &self.script_gujr,
+            "Orya" => &self.script_orya,
+            "Taml" => &self.script_taml,
+            "Telu" => &self.script_telu,
+            "Knda" => &self.script_knda,
+            "Mlym" => &self.script_mlym,
+            "Thai" => &self.script_thai,
+            "Laoo" => &self.script_laoo,
+            "Tibt" => &self.script_tibt,
+            "Mymr" => &self.script_mymr,
+            "Khmr" => &self.script_khmr,
+            "Sinh" => &self.script_sinh,
+            "Ethi" => &self.script_ethi,
+            "Hang" => &self.script_hang,
+            "Hira" => &self.script_hira,
+            "Kana" => &self.script_kana,
+            "Hani" => &self.script_hani,
+            "Zsym" => &self.script_zsym,
+            "Zmth" => &self.script_zmth,
+            "Zsye" => &self.script_zsye,
+            _ => return Label::from(code.to_owned()),
+        };
+        name.clone()
     }
 }

@@ -203,10 +203,11 @@ fn format_of(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
     Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
 }
 
-/// The ISO 15924 codes of the scripts in `scripts`.
+/// The names of the scripts in `scripts`.
 fn scripts(scripts: u128, words: &LibraryWords) -> Option<String> {
-    let codes: Vec<&str> = script_codes().filter(|(_, bit)| scripts & bit != 0).map(|(code, _)| code).collect();
-    (!codes.is_empty()).then(|| codes.join(words.outcome_join.as_str()))
+    let names: Vec<String> =
+        script_codes().filter(|(_, bit)| scripts & bit != 0).map(|(code, _)| words.script_name(code).as_str().to_owned()).collect();
+    (!names.is_empty()).then(|| names.join(words.outcome_join.as_str()))
 }
 
 /// The day the library first saw the first of `faces`, in the user's date format.

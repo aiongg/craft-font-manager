@@ -221,7 +221,11 @@ impl SmartFilterDialog {
         match field {
             Field::Class => CLASS_TAGS.iter().filter_map(|&bit| auto_tag(bit, words)).collect(),
             Field::AutoTag => tag_names().iter().filter_map(|&(bit, _)| auto_tag(bit, words)).collect(),
-            Field::Script => script_codes().map(|(code, _)| Entry::new(code.to_owned(), code.to_owned())).collect(),
+            Field::Script => {
+                let mut scripts: Vec<(Label, &str)> = script_codes().map(|(code, _)| (words.script_name(code), code)).collect();
+                scripts.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+                scripts.into_iter().map(|(name, code)| Entry::new(code.to_owned(), name)).collect()
+            }
             Field::Format => FORMATS
                 .iter()
                 .map(|&name| {
