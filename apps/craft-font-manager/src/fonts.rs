@@ -6,7 +6,7 @@ use std::time::Duration;
 use craft::egui::{Context, Ui};
 use craft::font_manager::craft_font_catalog::Watch;
 use craft::font_manager::store::{Installer, NoStore, SuiteStore};
-use craft::font_manager::{Catalog, FontsPanel, FontsPanelView, Options};
+use craft::font_manager::{Catalog, FontsPanel, FontsPanelView, Options, Tab};
 
 /// How often the catalog looks for fonts another Craft app installed or removed.
 const CATALOG_WATCH: Duration = Duration::from_secs(2);
@@ -39,6 +39,13 @@ impl FontsView {
         let wake = ctx.clone();
         let watch = catalog.watch(CATALOG_WATCH, move |_| wake.request_repaint());
         FontsView { panel, _watch: watch }
+    }
+
+    /// Shows `tab` of the panel.
+    pub fn set_tab(&mut self, tab: Tab) {
+        if self.panel.tab() != tab {
+            self.panel.set_tab(tab);
+        }
     }
 
     /// Fills `ui` with the panel.
