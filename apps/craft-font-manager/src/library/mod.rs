@@ -7,7 +7,6 @@ mod cards;
 pub mod commands;
 pub mod details;
 pub mod faces;
-#[expect(dead_code, reason = "read by the Variable, Features and colour tabs")]
 mod facts_cache;
 #[cfg(test)]
 mod flow_tests;
@@ -151,7 +150,6 @@ pub struct Library {
     /// Loads the faces the samples are drawn in.
     pub(crate) faces: faces::FaceLoader,
     /// Each face's axes, features and colour tables, read off the UI thread on first ask.
-    #[expect(dead_code, reason = "read by the Variable, Features and colour tabs")]
     pub(crate) facts: facts_cache::FactsCache,
     #[cfg(debug_assertions)]
     synthetic: synthetic::Synthetic,
