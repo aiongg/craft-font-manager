@@ -103,7 +103,8 @@ impl ShellApp for FontManager {
         let words = env.words::<LibraryWords>().clone();
         let cancel = env.words::<CommonWords>().cancel.clone();
         let focused = ui.ctx().input(|input| input.focused);
-        self.views.library.sort = self.settings.lock().get().library_view.sort.into();
+        let shown = self.settings.lock().get().library_view.clone();
+        self.views.library.view = shown.clone();
         self.views.library.sync(focused);
         let sidebar = Slot::new("library").size(SlotSize::Content).label(words.sidebar.clone());
         AppShell::new(WindowKey::main())
@@ -115,6 +116,10 @@ impl ShellApp for FontManager {
             .body_label(fonts)
             .body(|ui, _, views: &mut Views| library::view::show(ui, &mut views.library, &mut views.fonts))
             .show(ui, &mut self.views);
+        if self.views.library.view != shown {
+            let view = self.views.library.view.clone();
+            self.settings.lock().update(|prefs| prefs.library_view = view);
+        }
         let library = &mut self.views.library;
         let (host, panels) = (&self.host, &mut self.panels);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| {

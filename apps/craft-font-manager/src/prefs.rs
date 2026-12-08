@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub const SETTINGS_ID: &str = "craft-font-manager";
 
 /// The size a library view's samples start at, in points.
-const SAMPLE_SIZE: f32 = 32.0;
+pub(crate) const SAMPLE_SIZE: f32 = 32.0;
 
 /// The app's own settings, beside the library sections.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

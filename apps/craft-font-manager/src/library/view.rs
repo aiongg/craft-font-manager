@@ -2,21 +2,38 @@
 //! families or the Fonts panel, all under a veil that takes folders dropped on the window.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use craft::behavior::{DisplayOrder, ItemSource};
-use craft::egui::Ui;
+use craft::behavior::{DisplayOrder, IconId, ItemSource};
+use craft::egui::{Rect, Ui};
 use craft::font_manager::Tab;
+use craft::i18n::Format;
 use craft::theme::variant::Tone;
-use craft::ui::contract::{Show as _, ShowCollection as _};
-use craft::ui::list::{List, ListRow};
+use craft::ui::bars::{Bar, BarKind};
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{Bind, CollectionEvent, ContextMenuRequest, Entry, Gap, ListDrag, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::form::{SliderField, SliderFieldLayout};
+use craft::ui::list::ThumbAspect;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
+use craft::ui::pickers::{ComboBox, Select};
 use craft::ui::popover::DropVeil;
-use craft::ui::runtime::env::Env;
-use craft_font_library::FamilyKey;
+use craft::ui::primitives::{ContentPainterCx, TextRun};
+use craft::ui::runtime::env::{Env, Label, UnitKind};
+use craft::ui::style::{DataColor, TypeRole};
+use craft::ui::text::TextField;
+use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileZoom};
+use craft_font_library::traits::{
+    TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
+    TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
+};
+use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Results, Snapshot};
 
-use super::{Action, Library, Place, Problem, Source, Why};
+use super::faces::{FaceLoader, Sample, Shown, paint_sample, sample_face};
+use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples};
 use crate::fonts::FontsView;
+use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE, SortBy};
 use crate::words::LibraryWords;
 
 /// Fills the body with the library's notices and the place the sidebar picked.
@@ -98,53 +115,235 @@ fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
 }
 
-/// One family of the list: its key, name and number of styles.
-struct FamilyRow {
-    key: FamilyKey,
-    name: Arc<str>,
-    styles: u64,
+/// The sample sizes the size slider offers, in points.
+const SIZES: RangeInclusive<f64> = 12.0..=120.0;
+/// How far a zoom key changes the sample size, in points.
+const SIZE_STEP: f64 = 4.0;
+/// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
+/// size slider change one value, and tiles grow with their samples.
+const ZOOM: TileZoom = TileZoom::bounded(
+    *SIZES.start() / SAMPLE_SIZE as f64,
+    *SIZES.end() / SAMPLE_SIZE as f64,
+    SIZE_STEP / SAMPLE_SIZE as f64,
+    1.0,
+);
+/// A list row's sample band, as a multiple of the sample size.
+const LIST_BAND: f32 = 1.6;
+/// A tile's sample picture, its width over its height.
+const TILE_ASPECT: f32 = 1.5;
+/// The most automatic tags a list row's caption names.
+const LIST_TAGS: usize = 3;
+/// The most automatic tags a tile's narrower caption names.
+const TILE_TAGS: usize = 1;
+/// What joins the parts of a caption's detail line.
+const DETAIL_JOIN: &str = " · ";
+
+/// The families the body shows, in order, and where each key is.
+#[derive(Clone)]
+pub(crate) struct Families {
+    snapshot: Arc<Snapshot>,
+    results: Results,
+    positions: Arc<HashMap<FamilyKey, usize>>,
 }
 
-struct Families(Vec<FamilyRow>);
+impl Families {
+    /// The families of `results` in `snapshot`.
+    pub(crate) fn new(snapshot: Arc<Snapshot>, results: Results) -> Self {
+        let positions = results.keys(&snapshot).cloned().enumerate().map(|(at, key)| (key, at)).collect();
+        Families { snapshot, results, positions: Arc::new(positions) }
+    }
+
+    /// Whether these are the families of `results`: the query engine hands out its last answer
+    /// again while nothing changed.
+    pub(crate) fn holds(&self, results: &Results) -> bool {
+        self.results.generation() == results.generation() && std::ptr::eq(self.results.indices(), results.indices())
+    }
+
+    fn family(&self, at: usize) -> Option<&Family> {
+        self.results.indices().get(at).and_then(|&i| self.snapshot.families.get(i as usize))
+    }
+}
 
 impl DisplayOrder<FamilyKey> for Families {
     fn len(&self) -> usize {
-        self.0.len()
+        self.results.len()
     }
 
     fn key(&self, at: usize) -> FamilyKey {
-        self.0.get(at).map_or_else(|| FamilyKey(Arc::from("")), |row| row.key.clone())
+        self.family(at).map_or_else(|| FamilyKey(Arc::from("")), |family| family.key.clone())
     }
 
     fn index_of(&self, key: &FamilyKey) -> Option<usize> {
-        self.0.iter().position(|row| row.key == *key)
+        self.positions.get(key).copied()
     }
 
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        self.0.get(at).map(|row| Cow::Borrowed(&*row.name))
+        self.family(at).map(|family| Cow::Borrowed(&*family.name))
     }
 }
 
 impl ItemSource<FamilyKey> for Families {}
 
-/// The families of the picked view, by name.
+/// The toolbar over the families: search, order, sample text, size and layout.
+fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    let sorts = [
+        Entry::new(SortBy::Name, words.sort_name.clone()),
+        Entry::new(SortBy::RecentlyAdded, words.sort_recent.clone()),
+        Entry::new(SortBy::Styles, words.sort_styles.clone()),
+    ];
+    let presets = [
+        Entry::new(samples::PANGRAM.to_owned(), words.sentence.clone()),
+        Entry::new(samples::ALPHABET.to_owned(), words.alphabet.clone()),
+        Entry::new(samples::NUMERALS.to_owned(), words.numerals.clone()),
+    ];
+    let layouts = [
+        Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
+        Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
+    ];
+    let (view, search) = (&mut library.view, &mut library.search);
+    Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+        TextField::search(words.search.clone(), Bind::bound(search)).placeholder(words.search_hint.clone()).show(ui);
+        Select::new(words.sort.clone(), Bind::bound(&mut view.sort), &sorts).show(ui);
+        ComboBox::new(words.sample.clone(), Bind::bound(&mut view.sample), &presets).placeholder(words.sample_own.clone()).show(ui);
+        let mut size = f64::from(view.size);
+        SliderField::new(words.size.clone(), Bind::bound(&mut size), SIZES).unit_kind(UnitKind::Points).layout(SliderFieldLayout::Inline).show(ui);
+        if size != f64::from(view.size) {
+            view.size = size as f32;
+        }
+        Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
+    });
+}
+
+/// The toolbar over the families of the picked view, as a list or as tiles.
 fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    let results = library.results();
-    let snapshot = Arc::clone(library.snapshot());
-    let rows = Families(
-        results
-            .families(&snapshot)
-            .map(|family| FamilyRow {
-                key: family.key.clone(),
-                name: Arc::clone(&family.name),
-                styles: u64::from(family.faces.end - family.faces.start),
-            })
-            .collect(),
-    );
+    toolbar(ui, library, words);
+    let families = library.families();
+    let snapshot = Arc::clone(&families.snapshot);
+    let view = library.view.clone();
+    let loader = library.faces.clone();
     let env = Env::of(ui);
     let format = env.format();
-    List::new(words.families.clone()).empty(words.no_families.clone()).type_ahead(true).show_items(ui, &rows, &mut |_, item| {
-        let Some(row) = rows.0.get(item.at) else { return ListRow::new(words.no_families.clone()) };
-        ListRow::new(row.name.to_string()).trailing(words.styles.text(row.styles, &format.integer(row.styles)))
+    let before = f64::from(view.size / SAMPLE_SIZE);
+    let mut factor = before;
+    let dragged = Arc::clone(&snapshot);
+    let grid = TileGrid::new(words.families.clone())
+        .empty(words.no_families.clone())
+        .type_ahead(true)
+        .selection(Bind::bound(&mut library.selection))
+        .zoom(GridZoom::Bound(Bind::bound(&mut factor), ZOOM))
+        .drag_payload(move |drag: &ListDrag<FamilyKey>| Some(DraggedFaces(faces_of(&dragged, &drag.keys))));
+    let (grid, aspect, tags) = match view.layout {
+        Layout::Tiles => (grid.card().card_text(CardText::Library).detail_line().aspect(TILE_ASPECT), TILE_ASPECT, TILE_TAGS),
+        Layout::List => {
+            // One column as wide as the body, each row's picture the sample's band high.
+            let aspect = (ui.available_width() / (view.size * LIST_BAND)).max(1.0);
+            (grid.column_rule(ColumnRule::Exactly(1)).caption(CaptionPlace::BelowInline).aspect(aspect), aspect, LIST_TAGS)
+        }
+    };
+    let card = Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags };
+    let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
+        Some(family) => card.tile(family),
+        None => Tile::new(Label::Empty),
     });
+    if factor != before {
+        library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
+    }
+    for event in &out.response.events {
+        if let CollectionEvent::ContextMenu(request) = event {
+            family_menu(library, request);
+        }
+    }
+}
+
+/// The context menu of the families `request` names. Its items come with the family actions; until
+/// then a request opens nothing.
+fn family_menu(_library: &mut Library, _request: &ContextMenuRequest<FamilyKey>) {}
+
+/// Every face of the families `keys`, in order.
+fn faces_of(snapshot: &Snapshot, keys: &[FamilyKey]) -> Vec<FaceId> {
+    keys.iter().filter_map(|key| snapshot.family(key)).flat_map(|family| snapshot.faces_of(family).iter().map(|face| face.id)).collect()
+}
+
+/// What every family's tile reads.
+struct Card<'a> {
+    snapshot: &'a Snapshot,
+    view: &'a LibraryView,
+    loader: &'a FaceLoader,
+    words: &'a LibraryWords,
+    format: &'a Format,
+    /// The picture's width over its height.
+    aspect: f32,
+    /// The most automatic tags the caption names.
+    tags: usize,
+}
+
+impl<'a> Card<'a> {
+    /// The tile of `family`: its sample in its own face, and its name over its number of styles,
+    /// file format and first automatic tags. The picture's start-top corner stays free: the
+    /// family's activation status goes there.
+    fn tile(&self, family: &'a Family) -> Tile<'a> {
+        let words = self.words;
+        let face = sample_face(self.snapshot, family);
+        let styles = u64::from(family.faces.end - family.faces.start);
+        let mut detail = vec![words.styles.text(styles, &self.format.integer(styles)).to_string()];
+        detail.extend(face.and_then(|face| file_format(self.snapshot, face)));
+        detail.extend(tag_words(family.auto_tags, words).take(self.tags).map(|word| word.as_str().to_owned()));
+        let text = samples::for_family(&self.view.sample, family.scripts);
+        let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
+        Tile::new(family.name.to_string()).detail(detail.join(DETAIL_JOIN)).thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
+            let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
+            match shown {
+                Shown::Ready(font) => paint_sample(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) }),
+                // The sample shows once the face lands; the registry wakes the window.
+                Shown::Loading => {}
+                Shown::TooLarge => stand_in(cx, rect, &family.name, &words.too_large),
+                Shown::Unavailable => stand_in(cx, rect, &family.name, &words.unreadable),
+            }
+        })
+    }
+}
+
+/// The family name in the interface's face over a muted `note`, for a family whose own face
+/// isn't drawn.
+fn stand_in(cx: &ContentPainterCx<'_>, rect: Rect, name: &str, note: &Label) {
+    let style = cx.style_cx();
+    let muted = style.color(style.tokens.color.text.muted);
+    let (name_band, note_band) = rect.split_top_bottom_at_fraction(0.5);
+    cx.with_draw(|draw| {
+        draw.text(name_band, &TextRun::new(name).role(TypeRole::BodyStrong).elide());
+        draw.text(note_band, &TextRun::new(note.as_str()).role(TypeRole::Caption).color(muted).elide());
+    });
+}
+
+/// The file format of `face`'s preferred copy, from its file name: "TTF", "OTC".
+fn file_format(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
+    let (file, _) = snapshot.preferred(face)?;
+    Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
+}
+
+/// The names of the automatic tags in `tags`, the classes first.
+fn tag_words(tags: u32, words: &LibraryWords) -> impl Iterator<Item = &Label> {
+    [
+        (TAG_SERIF, &words.tag_serif),
+        (TAG_SLAB, &words.tag_slab),
+        (TAG_SANS, &words.tag_sans),
+        (TAG_SCRIPT, &words.tag_script),
+        (TAG_MONO, &words.tag_mono),
+        (TAG_HANDWRITTEN, &words.tag_handwritten),
+        (TAG_BLACKLETTER, &words.tag_blackletter),
+        (TAG_DECORATIVE, &words.tag_decorative),
+        (TAG_VARIABLE, &words.tag_variable),
+        (TAG_ITALIC, &words.tag_italic),
+        (TAG_LIGHT, &words.tag_light),
+        (TAG_HEAVY, &words.tag_heavy),
+        (TAG_CONDENSED, &words.tag_condensed),
+        (TAG_WIDE, &words.tag_wide),
+        (TAG_HIGH_CONTRAST, &words.tag_high_contrast),
+        (TAG_MONOLINE, &words.tag_monoline),
+        (TAG_BIG_X_HEIGHT, &words.tag_big_x_height),
+        (TAG_SMALL_X_HEIGHT, &words.tag_small_x_height),
+    ]
+    .into_iter()
+    .filter(move |(bit, _)| tags & bit != 0)
+    .map(|(_, word)| word)
 }
