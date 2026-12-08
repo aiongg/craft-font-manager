@@ -226,12 +226,15 @@ fn ledger_keeps_unknown_fields_and_any_path() {
     let root = temp_dir("fields");
     let lib = Library::new(&root, 1);
     let data = root.join("activation");
-    let mut odd = lib.new_file(0);
     #[cfg(unix)]
-    {
+    let odd = {
         use std::os::unix::ffi::OsStringExt;
+        let mut odd = lib.new_file(0);
         odd.job.path = root.join(std::ffi::OsString::from_vec(b"font-\xff.ttf".to_vec()));
-    }
+        odd
+    };
+    #[cfg(not(unix))]
+    let odd = lib.new_file(0);
     let odd_path = odd.job.path.clone();
     let os = Fake::default();
     let mut journal = Journal::open(&data);
