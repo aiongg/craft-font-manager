@@ -109,8 +109,14 @@ impl DisplayOrder<Row> for Shown<'_> {
         self.0.get(at).is_some_and(|e| e.group)
     }
 
+    /// A hint can't take the lead, so keyboard navigation passes it by.
+    fn enabled(&self, at: usize) -> bool {
+        self.0.get(at).is_none_or(|e| !matches!(e.key, Row::Hint(_)))
+    }
+
+    /// Type-ahead skips hints.
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        self.0.get(at).map(|e| Cow::Borrowed(e.label.as_str()))
+        self.0.get(at).filter(|e| !matches!(e.key, Row::Hint(_))).map(|e| Cow::Borrowed(e.label.as_str()))
     }
 }
 
@@ -249,7 +255,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             .show_items(ui, &shown_rows, &mut |key, item| {
                 let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
                 if matches!(key, Row::Hint(_)) {
-                    return ListRow::new(Label::Empty).depth(entry.depth).ink(RowInk::Muted).lines(entry.label.clone());
+                    return ListRow::new(Label::Empty)
+                        .depth(entry.depth)
+                        .ink(RowInk::Muted)
+                        .lines(entry.label.clone())
+                        .accessible_name(entry.label.as_str());
                 }
                 let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
                 if entry.group {
