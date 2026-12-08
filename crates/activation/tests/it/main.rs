@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use craft_font_activation::fake::Call;
 use craft_font_activation::ledger::{BACKUP, LEDGER};
-use craft_font_activation::{Artifact, Batch, Fake, FileJob, FileState, Journal, JournalError, NewFile, OsFonts, ReadOnly, Unusable, sha256_file};
+use craft_font_activation::{
+    Artifact, Batch, Fake, FileJob, FileState, Journal, JournalError, NewFile, OsError, OsFonts, ReadOnly, Unusable, deactivate_everything,
+    sha256_file,
+};
 use craft_font_library::{FaceId, Stamp};
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -219,6 +222,72 @@ fn second_instance_is_read_only_and_follows_the_first() {
     assert!(second.ledger().wants(lib.face(0)));
     assert!(second.ledger().file(&lib.files[0]).is_some_and(|f| f.state == FileState::Active));
     assert_eq!(second.read_only(), Some(&ReadOnly::OtherInstance));
+
+    // An unusable ledger is the first instance's to deal with: the second one says another
+    // instance manages activation, and can't put the backup in place.
+    std::fs::write(data.join(LEDGER), b"{").unwrap();
+    assert!(second.reload_if_changed());
+    assert_eq!(second.read_only(), Some(&ReadOnly::OtherInstance));
+    assert!(matches!(second.restore_backup(), Err(JournalError::ReadOnly(_))));
+    assert_eq!(std::fs::read(data.join(LEDGER)).unwrap(), b"{");
+
+    drop(first);
+    assert!(second.take_over());
+    assert!(matches!(second.read_only(), Some(ReadOnly::Ledger(_))));
+    second.restore_backup().unwrap();
+    assert_eq!(second.read_only(), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A crash leaves the ledger naming our link under a name someone else's link now has (the system
+/// holds that name for another file): finishing the batch and reconciling leave the other link.
+#[test]
+fn settling_leaves_a_foreign_registration_where_ours_was() {
+    let root = temp_dir("foreign-name");
+    let lib = Library::new(&root, 1);
+    let data = root.join("activation");
+    let os = Fake::with_registered(foreign());
+    let mut journal = Journal::open(&data);
+    let at_crash = Arc::new(Mutex::new(Vec::new()));
+    let (seen, ledger) = (Arc::clone(&at_crash), data.join(LEDGER));
+    os.crash_after(0, move |_| *seen.lock().unwrap() = std::fs::read(&ledger).unwrap());
+    let batch = Batch { want: vec![lib.face(0)], register: vec![lib.new_file(0)], ..Batch::default() };
+    let _ = journal.apply(&os, batch);
+    drop(journal);
+
+    let Artifact::Link { link, .. } = &foreign()[1] else { panic!("the foreign link") };
+    let ours = Artifact::Link { link: link.clone(), target: lib.files[0].clone() };
+    let mut value: serde_json::Value = serde_json::from_slice(&at_crash.lock().unwrap()).unwrap();
+    assert_eq!(value["files"][0]["state"], "adding");
+    value["files"][0]["artifact"] = serde_json::to_value(&ours).unwrap();
+    std::fs::write(data.join(LEDGER), serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let os = Fake::with_registered(foreign());
+    let mut journal = Journal::open(&data);
+    journal.settle(&os).unwrap();
+    lib.reconcile(&mut journal, &os);
+    assert!(foreign().iter().all(|a| os.registered().contains(a)));
+    assert!(!touched_foreign(&os.calls()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A file a crash left half unregistered that the system still won't let go of makes deactivating
+/// everything fail.
+#[test]
+fn deactivating_everything_fails_when_a_crashed_batch_cannot_be_finished() {
+    let root = temp_dir("deactivate-unfinished");
+    let lib = Library::new(&root, 1);
+    let data = root.join("activation");
+    let os = Fake::default();
+    let mut journal = Journal::open(&data);
+    journal.apply(&os, Batch { want: vec![lib.face(0)], register: vec![lib.new_file(0)], ..Batch::default() }).unwrap();
+    drop(journal);
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join(LEDGER)).unwrap()).unwrap();
+    value["files"][0]["state"] = "removing".into();
+    std::fs::write(data.join(LEDGER), serde_json::to_vec(&value).unwrap()).unwrap();
+
+    os.fail(&lib.files[0], OsError::Failed("in use".into()));
+    assert!(deactivate_everything(&data, &os).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
 
