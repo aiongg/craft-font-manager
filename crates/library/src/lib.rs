@@ -3,15 +3,20 @@
 //! The user's font library: the folders it watches, scanning them, font identity, the user's own
 //! data about fonts, and queries over all of it. This crate has no UI.
 
+pub mod cache;
 pub mod face;
 pub mod id;
 pub mod scan;
+pub mod service;
 pub mod snapshot;
+pub mod watch;
 
 pub mod marks;
 
 pub use face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, ScannedFace};
-pub use id::{FaceId, FileKey};
+pub use id::{FaceId, FileKey, Stamp};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
 pub use scan::{FileEntry, Found, read_file, scan, walk};
+pub use service::{LibraryService, Options, Progress, Status, Wake};
 pub use snapshot::{Family, Replaced, Snapshot};
+pub use watch::WatchMode;

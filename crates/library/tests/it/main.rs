@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use craft_font_library::{FaceId, Snapshot, scan};
 use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
+mod service;
+
 /// A folder of its own under the system's temporary folder, removed when dropped.
 struct TempDir(PathBuf);
 
