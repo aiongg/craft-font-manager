@@ -113,6 +113,7 @@ impl Synthetic {
                     weight: *weight as u16,
                     italic: *italic,
                     variable,
+                    own_sample: String::new(),
                 };
                 faces_of.push(ScannedFace {
                     id: FaceId(u128::from(rng.next()) << 64 | u128::from(rng.next())),

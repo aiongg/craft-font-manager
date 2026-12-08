@@ -32,7 +32,7 @@ pub enum Class {
 }
 
 /// What [`analyze`] found out about one face.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Traits {
     /// The design class, when the tables or the family name state one.
     pub class: Option<Class>,
@@ -53,6 +53,9 @@ pub struct Traits {
     pub italic: bool,
     /// The font has variation axes.
     pub variable: bool,
+    /// A short sample made only of characters the face maps, separated by spaces; empty when the
+    /// face has Latin letters, which a sample text can use.
+    pub own_sample: String,
 }
 
 macro_rules! bits {
@@ -377,6 +380,28 @@ fn read_scripts(font: &FontRef<'_>) -> u128 {
     PROBES.iter().filter(|p| p.chars.iter().copied().all(mapped)).fold(0, |set, p| set | p.bit)
 }
 
+/// The most characters in [`Traits::own_sample`].
+const OWN_SAMPLE_LEN: usize = 36;
+
+/// Whether `c` is drawn as a visible mark rather than as spacing, control, format or combining.
+fn is_visible(c: char) -> bool {
+    !(c.is_control()
+        || c.is_whitespace()
+        || matches!(u32::from(c), 0xAD | 0x300..=0x36F | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF | 0xE0000..=0xE0FFF))
+}
+
+/// Up to [`OWN_SAMPLE_LEN`] visible characters the `cmap` maps, taken at even steps through its
+/// code points in order, so a font with several blocks shows all of them.
+fn own_sample(font: &FontRef<'_>) -> String {
+    let mut mapped: Vec<char> =
+        font.charmap().mappings().filter_map(|(c, g)| char::from_u32(c).filter(|c| g.to_u32() != 0 && is_visible(*c))).collect();
+    mapped.sort_unstable();
+    mapped.dedup();
+    let step = mapped.len().div_ceil(OWN_SAMPLE_LEN).max(1);
+    let picked: Vec<String> = mapped.iter().step_by(step).take(OWN_SAMPLE_LEN).map(char::to_string).collect();
+    picked.join(" ")
+}
+
 /// The shape numbers read from outlines and metrics: the x-height over the em and the contrast of `o`.
 fn read_shape(font: &FontRef<'_>, face: &ScannedFace, panose: [u8; 10]) -> (Option<f32>, Option<f32>) {
     let Ok(head) = font.head() else { return (None, None) };
@@ -454,6 +479,7 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
         weight: face.weight.clamp(1.0, 1000.0) as u16,
         italic: face.flags.contains(FaceFlags::ITALIC),
         variable: face.flags.contains(FaceFlags::VARIABLE),
+        own_sample: if letters { String::new() } else { own_sample(&font) },
     };
     traits.auto_tags = tags_of(&traits);
     Some(traits)
@@ -518,19 +544,25 @@ mod tests {
         let ubuntu = analyzed(UBUNTU_LIGHT, "Ubuntu");
         assert_eq!(ubuntu.class, Some(Class::Sans));
         assert!(ubuntu.auto_tags & TAG_SANS != 0);
-        for t in [hack, ubuntu] {
+        for t in [&hack, &ubuntu] {
             assert!(t.scripts & SCRIPT_LATIN != 0 && t.scripts & SCRIPT_CYRILLIC != 0);
         }
 
         // An emoji face has no letters to be monospaced, monoline or tall in.
         let emoji = analyzed(NOTO_EMOJI_REGULAR, "Noto Emoji");
         assert!(emoji.scripts & SCRIPT_EMOJI != 0 && emoji.scripts & SCRIPT_LATIN == 0);
+        // A face without Latin gets a sample of characters it maps; one with Latin gets none.
+        assert!(ubuntu.own_sample.is_empty());
+        let map = FontRef::from_index(NOTO_EMOJI_REGULAR, 0).expect("fixture parses").charmap();
+        let chars: Vec<char> = emoji.own_sample.split(' ').flat_map(str::chars).collect();
+        assert!(!chars.is_empty() && chars.len() <= OWN_SAMPLE_LEN, "sample: {:?}", emoji.own_sample);
+        assert!(chars.iter().all(|c| is_visible(*c) && map.map(*c).is_some()));
         let letter_tags = TAG_MONO | TAG_HIGH_CONTRAST | TAG_MONOLINE | TAG_BIG_X_HEIGHT | TAG_SMALL_X_HEIGHT;
         assert_eq!(emoji.auto_tags & letter_tags, 0, "emoji tags: {:#x}", emoji.auto_tags);
 
         // A family's weight and width are its regular face's; italic is any face's.
         let face = |weight: u16, width_ratio: f32, italic: bool| {
-            let mut t = Traits { weight, width_ratio, italic, ..ubuntu };
+            let mut t = Traits { weight, width_ratio, italic, ..ubuntu.clone() };
             t.auto_tags = tags_of(&t);
             t
         };

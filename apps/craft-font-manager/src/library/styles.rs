@@ -85,7 +85,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
     let mut toggled: Vec<(FaceId, bool)> = Vec::new();
     let unavailable = &library.status().unavailable;
     let scripts = faces.iter().fold(0, |all, face| all | face.scripts);
-    let text = samples::for_family(&view.sample, scripts);
+    let text = samples::for_family(&view.sample, scripts, &family.own_sample);
     let band_points = (view.size * 1.6).max(1.0);
     let band = ThumbSize::Custom(craft::ui::list::ThumbPoints::new(band_points as u16));
     // The sample takes the width the name, state and toggle leave.
