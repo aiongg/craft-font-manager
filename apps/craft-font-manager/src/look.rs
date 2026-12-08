@@ -47,9 +47,13 @@ impl SuiteLook {
         SuiteLook { client: SuiteClient::new(SuiteWatch::memory()), defaults, built_for: None, root: RootEnv::new() }
     }
 
-    /// The suite as the Appearance page reads it, with the changes on their way applied.
+    /// The suite as the Appearance page reads it, with the changes on their way applied. A size
+    /// set nobody chose shows as the app's own, which the window uses, rather than the page's
+    /// fallback.
     pub fn view(&self) -> SuiteView {
-        self.client.view()
+        let mut view = self.client.view();
+        view.shown.size = view.shown.size.or(Some(self.defaults.size));
+        view
     }
 
     /// Sends the user's change to the suite; it shows in the window once the suite accepts it.

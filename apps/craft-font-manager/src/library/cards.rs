@@ -1,8 +1,9 @@
 //! A family's tile, as a list row or a grid card. The caption line sits in a band at the top of
 //! the picture, over the sample: the tile grid has no caption place above a picture, so the tiles
 //! keep no caption of their own, and their name and detail stay their accessible name and
-//! description. The activation badge takes the band's start corner and the favourite star its
-//! end, where the hover actions show.
+//! description. The activation mark starts the line in its own colour, drawn rather than a tile
+//! badge, whose plate would dim it; the favourite star takes the line's end, where the hover
+//! actions show.
 
 use std::ops::RangeInclusive;
 
@@ -14,7 +15,7 @@ use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth, TextRun};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
-use craft::ui::tile_grid::{BadgeKind, BadgeLook, BadgeSlot, Tile, TileBadge};
+use craft::ui::tile_grid::{BadgeKind, Tile};
 use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Snapshot};
 
 use super::commands::LibraryCommand;
@@ -30,7 +31,7 @@ const LIST_BAND: f32 = 1.6;
 /// The most automatic tags a list row's caption names.
 const LIST_TAGS: usize = 3;
 /// A card's wish width, as a multiple of the sample size.
-const CARD_EMS: f32 = 5.0;
+const CARD_EMS: f32 = 7.0;
 /// The widest card, as a multiple of the theme's card thumbnail; the narrowest is one.
 const CARD_MOST: f32 = 3.0;
 /// The sample lines a card has room for at least.
@@ -84,9 +85,9 @@ impl Shape {
 
 /// The caption band at the top of a tile's picture.
 struct Band {
-    /// The room between the picture's edges and the badges, as the tile places them.
+    /// The room between the picture's edges and the line, as the tile insets its badges.
     inset: f32,
-    /// The height of a badge, the caption line centred on it.
+    /// The height of a tile badge, the caption line centred on it.
     badge: f32,
     /// The band's height, from the picture's top.
     height: f32,
@@ -146,6 +147,9 @@ impl<'a> Card<'a> {
         let partly = self.marks.is_partial(&family.key).then(|| if self.in_tag { &words.partly_tag } else { &words.partly_collection }.as_str());
         let favourite = self.marks.is_favourite(&family.key);
 
+        // The activation mark is painted at the caption's start, so its words end the description.
+        let activity = self.activation.of(self.snapshot, &family.key);
+        let (mark, tone, tip) = activation_mark(&activity, words, self.format);
         let mut detail = vec![styles.clone()];
         detail.extend(file.clone());
         detail.extend(chips.iter().cloned());
@@ -154,6 +158,7 @@ impl<'a> Card<'a> {
         if favourite {
             detail.push(words.favourite_mark.as_str().to_owned());
         }
+        detail.push(tip.as_str().to_owned());
         let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
 
         let name = &[("family", &*family.name)];
@@ -162,23 +167,12 @@ impl<'a> Card<'a> {
         } else {
             tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
         };
-        let activity = self.activation.of(self.snapshot, &family.key);
-        let (kind, tone, tip) = activation_badge(&activity, words, self.format);
-        let badge_text = match &kind {
-            BadgeKind::Text(text) => Some(text.as_str().to_owned()),
-            _ => None,
-        };
-        tile = tile.badge(TileBadge::new(BadgeSlot::StartTop, kind, tone, Some(tip)));
-        if activity.activatable() > 0 {
-            let label = if activity.all_wanted() { &words.deactivate_family } else { &words.activate_family };
-            tile = tile.action_named(IconId::new("success"), LibraryCommand::ToggleActive, label.fill(name));
-        }
 
-        let caption = Caption { name: &family.name, file, styles, partly, chips, auto, favourite, badge_text, card };
+        let caption = Caption { mark: (mark, tone), name: &family.name, file, styles, partly, chips, auto, favourite, card };
         let text = samples::for_family(&self.view.sample, family.scripts);
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
-        tile.badge_look(BadgeLook::Plate).thumb(ThumbAspect::from_ratio(self.shape.aspect), move |cx, rect| {
+        tile.thumb(ThumbAspect::from_ratio(self.shape.aspect), move |cx, rect| {
             let style = cx.style_cx();
             let tokens = style.tokens;
             let band = caption.paint(cx, rect);
@@ -216,6 +210,8 @@ impl<'a> Card<'a> {
 
 /// A tile's caption line: what it shows, in reading order.
 struct Caption<'a> {
+    /// The activation mark, a glyph or words, and its tone.
+    mark: (BadgeKind, Tone),
     name: &'a str,
     file: Option<String>,
     styles: String,
@@ -225,26 +221,20 @@ struct Caption<'a> {
     /// The automatic tags, in muted words.
     auto: Vec<&'a str>,
     favourite: bool,
-    /// The activation badge's words, when it shows words rather than a glyph.
-    badge_text: Option<String>,
     card: bool,
 }
 
 impl Caption<'_> {
-    /// Paints the line in the band at the top of `rect`, from past the activation badge to before
+    /// Paints the line in the band at the top of `rect`, from the activation mark to before
     /// the favourite star, cut at its end where it doesn't fit; returns the band.
     fn paint(&self, cx: &ContentPainterCx<'_>, rect: Rect) -> Band {
         let style = cx.style_cx();
         let tokens = style.tokens;
         let band = Band::of(tokens, self.card);
         let (gap, tight) = (tokens.space.gap.inline, tokens.space.gap.tight);
-        let badge = match &self.badge_text {
-            Some(text) => style.text_width(TypeRole::Caption, text) + 2.0 * style.control().pad_x,
-            None => tokens.size.icon.md,
-        };
-        // The hover actions sit in the end corner a tight gap further in than the badges.
+        // The hover actions sit in the end corner a tight gap further in than the band's inset.
         let action = style.button_height().max(tokens.size.icon.md);
-        let start = band.inset + badge + gap;
+        let start = band.inset;
         let end = band.inset + tight + action + gap;
         let rtl = style.direction == Direction::Rtl;
         let (left, right) = if rtl { (end, start) } else { (start, end) };
@@ -258,7 +248,16 @@ impl Caption<'_> {
         };
         let normal = style.color(tokens.color.text.normal);
         let muted = style.color(tokens.color.text.muted);
+        // Shape and words carry the activation; the tone only adds to them. A neutral mark takes
+        // the text colour, so the empty circle reads as clearly as a filled one.
+        let (mark, tone) = &self.mark;
+        let ink = if *tone == Tone::Neutral { normal } else { style.tone(*tone) };
         cx.with_draw(|draw| {
+            match mark {
+                BadgeKind::Glyph(icon) => line.icon(draw, icon, ink, tokens.size.icon.md, gap),
+                BadgeKind::Text(text) => line.text(draw, text.as_str(), TypeRole::Caption, ink, gap),
+                _ => {}
+            }
             line.text(draw, self.name, TypeRole::Label, normal, gap);
             for word in self.file.iter().map(String::as_str).chain([self.styles.as_str()]) {
                 line.text(draw, word, TypeRole::Caption, normal, gap);
@@ -305,6 +304,13 @@ impl Line {
         x
     }
 
+    /// Paints `icon` `side` square next on the line in `color`.
+    fn icon(&mut self, draw: &craft::ui::primitives::Draw<'_>, icon: &IconId, color: StyleColor, side: f32, gap: f32) {
+        let x = self.place(side, gap);
+        let at = Rect::from_center_size(Pos2::new(x + side / 2.0, self.centre), Vec2::splat(side));
+        draw.icon(at, &IconSpec::from(icon.clone()).color(color));
+    }
+
     /// Paints `text` next on the line, cut with an ellipsis where the line ends.
     fn text(&mut self, draw: &craft::ui::primitives::Draw<'_>, text: &str, role: TypeRole, color: StyleColor, gap: f32) {
         if self.full || text.is_empty() {
@@ -345,11 +351,11 @@ impl Line {
     }
 }
 
-/// The badge of a family's activation: an empty circle when nothing is active, a filled mark when
+/// The mark of a family's activation: an empty circle when nothing is active, a filled mark when
 /// every face that can be is active, the count of active faces when some are, a clock while a
 /// change is pending, "Installed" for a family installed on the system. A wanted face that isn't
 /// active turns it to the warning tone, with a glyph and a name that say so.
-fn activation_badge(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> (BadgeKind, Tone, Label) {
+fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> (BadgeKind, Tone, Label) {
     let (on, total) = (activity.on(), activity.activatable());
     let counts = [("on", format.integer(on)), ("total", format.integer(total))];
     let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();

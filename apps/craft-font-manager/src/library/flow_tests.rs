@@ -13,6 +13,7 @@ use craft::egui::{Key, Modifiers, vec2};
 use craft::host::{AppInfo, Host};
 use craft::settings::{Location, SettingsStore, SharedSettings};
 use craft::ui::runtime::commands::FireSource;
+use craft::ui::runtime::egui::access::NodeKey;
 use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::{AppShell, WindowDialogs};
@@ -292,7 +293,7 @@ fn activating_a_collection_from_its_menu_activates_its_families_alone() {
         library.selection = Selection::single(hack.clone());
     }
     fx.settle();
-    assert!(fx.by_label("Deactivate Hack").is_some(), "the selected tile's action deactivates Hack");
+    assert!(fx.by_label("Active in all apps").is_some(), "the details pane's switch says Hack is active: {:?}", seen(&fx));
 
     // Its command deactivates the selected family again.
     {
@@ -339,6 +340,29 @@ fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
     let library = held.as_ref().expect("open");
     assert!(!library.panes_shown().details);
     assert_eq!(library.selection.items, [hack], "the family stays selected");
+}
+
+#[test]
+fn show_details_takes_the_keys_into_the_details_pane() {
+    let (fonts, ledger) = (temp_folder("details-focus"), temp_folder("details-focus-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    let pane = fx.by_label("Details").expect("the details pane shows").rect;
+    let focus_in_pane = |fx: &Fixture| {
+        let tree = fx.tree();
+        fx.focused_stop().and_then(|(id, _)| tree.bounds_of(NodeKey::of(id))).is_some_and(|rect| pane.contains_rect(rect))
+    };
+    assert!(!focus_in_pane(&fx), "the keys start outside the pane");
+
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ShowDetails, FireSource::Key);
+    fx.settle();
+    assert!(focus_in_pane(&fx), "Show Details moves the keys into the pane");
 }
 
 /// `font` with one byte of its glyph data changed: a different face with the same names.

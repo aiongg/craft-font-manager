@@ -35,16 +35,17 @@ enum Pane {
 }
 
 /// The sidebar's width limits under the theme's dock column width `column`: the width it starts
-/// at, the least and the most.
+/// at, the least and the most. It starts narrower than a dock column, so the samples keep most of
+/// the window.
 fn sidebar_widths(column: f32) -> (f32, f32, f32) {
-    (column, column / 2.0, column * 2.0)
+    (column * 0.7, column / 2.0, column * 2.0)
 }
 
 /// The details pane's width limits under the dock column width `column` in a body `room` wide:
 /// the width it starts at, the least and the most.
 fn details_widths(column: f32, room: f32) -> (f32, f32, f32) {
-    let least = column * 1.25;
-    (column * 1.75, least, (room / 2.0).max(least))
+    let least = column;
+    (column * 1.25, least, (room / 2.0).max(least))
 }
 
 /// What a split's rules read, as the revision `SplitArea` keys its layout by.
@@ -135,16 +136,17 @@ fn rest<S>(
     }
     let env = Env::of(ui);
     let words = env.words::<LibraryWords>().clone();
-    let (start, least, most) = sidebar_widths(env.tokens.size.dock.column);
+    let column = env.tokens.size.dock.column;
+    let (start, least, most) = sidebar_widths(column);
     let width = settings.lock().get().sidebar.width.unwrap_or(start).clamp(least, most);
     let limits = move |pane: &Pane| match pane {
         Pane::Sidebar => SizeLimits::new(vec2(least, 0.0), vec2(most, SizeLimits::BOUND)),
-        _ => SizeLimits::at_least(vec2(start, 0.0)),
+        _ => SizeLimits::at_least(vec2(column, 0.0)),
     };
     let stripless = |_: &Pane| true;
     let rules = FrameRules::new(&limits).stripless(&stripless);
     let area =
-        SplitArea::pair(words.library.clone(), Axis::X, (Pane::Sidebar, Pane::Middle), SplitSize::FixedFirst(width), rules, revision(&[start]))
+        SplitArea::pair(words.library.clone(), Axis::X, (Pane::Sidebar, Pane::Middle), SplitSize::FixedFirst(width), rules, revision(&[column]))
             .divider_label(words.resize_sidebar.clone())
             .show(ui, |ui, cx| {
                 for (pane, rect) in cx.group_frames::<Pane>() {
@@ -173,5 +175,7 @@ fn rest<S>(
 }
 
 fn show_middle<S>(ui: &mut Ui, rect: Rect, state: &mut S, middle: &mut impl FnMut(&mut Ui, &mut S)) {
-    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| middle(ui, state));
+    // The families sit on the panel surface, lighter than the window's background, as the panes
+    // beside them do.
+    Stack::new().sizing(Sizing::Fill).surface(SurfaceKind::Panel).show_at(ui, rect, |ui, _| middle(ui, state));
 }
