@@ -63,3 +63,33 @@ fn replaced_face_keeps_its_marks() {
     // The face keeps its place in the collection.
     assert_eq!(store.data().collections[0].members, vec![other, new]);
 }
+
+#[test]
+fn a_damaged_file_stays_guarded_in_the_next_session() {
+    let dir = temp_dir("again");
+    let file = dir.join("config.toml");
+    let backup = recovery::backup_path(&file);
+    let mut store = MarksStore::open(&dir);
+    store.create_tag("first").unwrap();
+    store.flush().unwrap();
+    store.create_tag("second").unwrap();
+    store.flush().unwrap();
+    drop(store);
+    let good = std::fs::read(&backup).expect("the second save keeps a backup");
+    std::fs::write(&file, "not [valid toml").unwrap();
+
+    // The first session moves the file aside; the second finds no config.toml beside the backup.
+    for _ in 0..2 {
+        let mut store = MarksStore::open(&dir);
+        assert!(store.read_only().is_some());
+        assert!(matches!(store.create_tag("lost"), Err(MarksError::ReadOnly)));
+        assert!(store.flush().is_err());
+    }
+    assert_eq!(std::fs::read(&backup).unwrap(), good, "the backup survives");
+
+    let mut store = MarksStore::open(&dir);
+    store.restore_backup().unwrap();
+    assert!(store.read_only().is_none());
+    assert!(store.data().tags.iter().any(|t| t.name == "first"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
