@@ -55,7 +55,7 @@ pub enum Issue {
     TablesOverlap([u8; 4], [u8; 4]),
     /// Damaged: a required table is missing.
     MissingTable([u8; 4]),
-    /// Damaged: no `glyf` and `loca`, `CFF ` or `CFF2` outlines.
+    /// Damaged: no glyph data: `glyf` and `loca`, `CFF `, `CFF2`, `sbix`, `CBDT` and `CBLC`, or `EBDT` and `EBLC`.
     NoOutlines,
     /// Damaged: a table that its own parser refuses.
     UnreadableTable([u8; 4]),
@@ -206,7 +206,8 @@ fn check_face(data: &[u8], index: usize, start: usize, collection: bool, sums: &
         }
     }
     let truetype = present(b"glyf") && present(b"loca");
-    if !(truetype || present(b"CFF ") || present(b"CFF2")) {
+    let bitmaps = present(b"sbix") || (present(b"CBDT") && present(b"CBLC")) || (present(b"EBDT") && present(b"EBLC"));
+    if !(truetype || bitmaps || present(b"CFF ") || present(b"CFF2")) {
         issues.push(Issue::NoOutlines);
     }
     for tag in [b"OS/2", b"post"] {
@@ -461,6 +462,20 @@ mod tests {
             assert_ne!(check(&f), check(font));
 
             assert!(check(&f[..f.len() / 2]).is_damaged());
+        }
+    }
+
+    #[test]
+    fn bitmap_fonts_have_glyph_data() {
+        for (font, _) in FIXTURES {
+            let mut f = font.to_vec();
+            let (glyf, _, _) = table(font, b"glyf");
+            let (loca, _, _) = table(font, b"loca");
+            put(&mut f, glyf, b"sbix");
+            put(&mut f, loca, b"zzzz");
+            assert!(!check(&f).issues().contains(&Issue::NoOutlines));
+            put(&mut f, glyf, b"zzzy");
+            assert!(check(&f).issues().contains(&Issue::NoOutlines));
         }
     }
 
