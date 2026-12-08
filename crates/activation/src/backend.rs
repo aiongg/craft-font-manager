@@ -112,6 +112,26 @@ pub trait OsFonts: Send {
     fn refresh(&self);
     /// Whether activation works on this system, or why not.
     fn check_supported(&self) -> Result<(), String>;
+    /// Removes what registrations of ours left behind that no longer works and no ledger entry
+    /// may name (Linux: links whose file is gone), through the checks `unregister` makes.
+    fn prune(&self) -> Vec<(Artifact, Result<(), OsError>)> {
+        Vec::new()
+    }
+}
+
+/// The backend of the system this process runs on.
+pub fn for_this_system() -> Box<dyn OsFonts> {
+    #[cfg(windows)]
+    let os: Box<dyn OsFonts> = Box::new(Windows::new());
+    #[cfg(target_os = "macos")]
+    let os: Box<dyn OsFonts> = Box::new(MacOs::new());
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+    let os: Box<dyn OsFonts> = Box::new(Linux::from_process());
+    #[cfg(not(any(windows, unix)))]
+    let os: Box<dyn OsFonts> = Box::new(Disabled);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let os: Box<dyn OsFonts> = Box::new(Disabled);
+    os
 }
 
 /// A backend shared with the code that made it (a test that inspects a [`crate::Fake`]).
@@ -138,6 +158,10 @@ impl<T: OsFonts + Sync + ?Sized> OsFonts for std::sync::Arc<T> {
 
     fn check_supported(&self) -> Result<(), String> {
         (**self).check_supported()
+    }
+
+    fn prune(&self) -> Vec<(Artifact, Result<(), OsError>)> {
+        (**self).prune()
     }
 }
 

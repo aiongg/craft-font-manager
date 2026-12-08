@@ -151,13 +151,14 @@ impl InstalledIndex {
     }
 
     /// Brings the index up to date with `catalog`, rescanning it first when fonts were installed
-    /// or removed since its last scan (the first scan runs here when none has).
-    pub fn refresh(&mut self, catalog: &Catalog) {
+    /// or removed since its last scan (the first scan runs here when none has). Returns whether
+    /// the installed fonts changed.
+    pub fn refresh(&mut self, catalog: &Catalog) -> bool {
         catalog.rescan_if_changed();
         let faces = catalog.scanned_faces();
         let from = (catalog.id(), catalog.generation());
         if self.from == Some(from) {
-            return;
+            return false;
         }
         self.names.clear();
         for info in faces {
@@ -170,6 +171,19 @@ impl InstalledIndex {
         let listed: HashSet<&Path> = self.names.values().flatten().map(|l| l.path.as_path()).collect();
         self.read.retain(|path, _| listed.contains(path.as_path()));
         self.from = Some(from);
+        true
+    }
+
+    /// Those of `faces` (PostScript name and id) that are installed: an installed face that isn't
+    /// one of ours has the name and the same id. Reads only the files of installed faces with one
+    /// of the names.
+    pub fn installed<'a>(&mut self, faces: impl IntoIterator<Item = (&'a str, FaceId)>, ledger: &Ledger, link_dir: Option<&Path>) -> Vec<FaceId> {
+        let ours = Ours { ledger, link_dir, ids: OnceCell::new() };
+        faces
+            .into_iter()
+            .filter(|(name, id)| !name.is_empty() && self.named(&name.to_lowercase(), &ours).iter().any(|o| o.face == Some(*id)))
+            .map(|(_, id)| id)
+            .collect()
     }
 
     /// The installed faces called `name` (lower-cased) that aren't `ours`.

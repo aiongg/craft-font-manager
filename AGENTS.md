@@ -80,7 +80,8 @@ craft-libs (`crates/font-manager`).
 apps/craft-font-manager    package craft-font-manager-app, binary craft-font-manager
   build.rs                 craft-i18n catalogs (CRAFT_I18N_DIR) and craft-fonts interface faces
                            (CRAFT_FONTS_DIR), both optional
-  src/main.rs              --version, the window spec and placement, craft-ui's app runner
+  src/main.rs              --version, --deactivate-all (headless), the window spec and placement,
+                           craft-ui's app runner
   src/app.rs               FontManager (ShellApp): the Host, settings, appearance, and the AppShell
                            over the Views
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store

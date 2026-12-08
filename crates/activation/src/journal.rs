@@ -198,8 +198,9 @@ impl Journal {
         saved.map_err(JournalError::Io)
     }
 
-    /// Changes intents, integrity results or choices in one write. File entries change only
-    /// through [`Journal::apply`] and [`Journal::settle`].
+    /// Changes intents, integrity results, choices or the stamp of a file whose content is
+    /// unchanged, in one write. File entries come and go only through [`Journal::apply`] and
+    /// [`Journal::settle`].
     pub fn update(&mut self, change: impl FnOnce(&mut Ledger)) -> Result<(), JournalError> {
         self.writable()?;
         let before = self.ledger.clone();
