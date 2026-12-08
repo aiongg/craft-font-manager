@@ -85,7 +85,8 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store
   src/library/             the library in the window: state and actions (mod.rs), commands,
                            shell bars (topbar.rs, rail.rs, samplebar.rs), panes (layout.rs),
-                           sidebar, body (view.rs), toolbar, details pane, marks_ui.rs,
+                           sidebar, body (view.rs), rows and cards (cards.rs), toolbar,
+                           details pane, marks_ui.rs,
                            smart_ui.rs, faces.rs, samples.rs, activation(_ui).rs, styles.rs
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/prefs.rs             Prefs: config.toml through craft-settings
