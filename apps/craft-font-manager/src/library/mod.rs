@@ -147,9 +147,13 @@ impl Library {
             self.service.rescan();
         }
         self.focused = focused;
-        for replaced in self.service.take_replaced() {
-            if let Err(e) = self.marks.apply_replaced(replaced.old, replaced.new) {
-                log::warn!("marks not moved to a changed font: {e:?}");
+        // Applied every frame (a repeat moves nothing) and confirmed once the move is saved, so a
+        // failed save or a quit before it loses no replacement.
+        let pending = self.service.pending_replaced();
+        if !pending.is_empty() && self.marks.read_only().is_none() {
+            let applied = pending.iter().all(|r| self.marks.apply_replaced(r.old, r.new).is_ok());
+            if applied && !self.marks.has_unsaved_changes() {
+                self.service.ack_replaced(&pending);
             }
         }
         self.snapshot = self.service.snapshot();
