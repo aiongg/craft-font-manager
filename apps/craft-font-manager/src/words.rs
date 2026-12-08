@@ -199,5 +199,15 @@ craft::ui::words! {
         tag_monoline: "fontLibrary.tagMonoline" = "Monoline";
         tag_big_x_height: "fontLibrary.tagBigXHeight" = "Large x-height";
         tag_small_x_height: "fontLibrary.tagSmallXHeight" = "Small x-height";
+        favourite_family: template "fontLibrary.favouriteFamily" = "Add {family} to Favourites";
+        unfavourite_family: template "fontLibrary.unfavouriteFamily" = "Remove {family} from Favourites";
+        sidebar_matches: "fontLibrary.sidebarMatches" = "Matching places";
+        match_collection: template "fontLibrary.matchCollection" = "Collection: {name}";
+        match_tag: template "fontLibrary.matchTag" = "Tag: {name}";
+        match_smart_filter: template "fontLibrary.matchSmartFilter" = "Smart filter: {name}";
+        match_folder: template "fontLibrary.matchFolder" = "Folder: {name}";
+        status: "fontLibrary.status" = "Library status";
+        shown_families: count "fontLibrary.shownFamilies" = "{n} family" | "{n} families";
+        selected_families: count "fontLibrary.selectedFamilies" = "{n} selected" | "{n} selected";
     }
 }

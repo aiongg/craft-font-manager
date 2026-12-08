@@ -1,7 +1,10 @@
 //! The user's font library in the window: the library service and the user's data, what the
 //! sidebar has picked, and the changes the sidebar and the body ask for.
 
+pub mod commands;
 pub mod faces;
+#[cfg(test)]
+mod flow_tests;
 pub mod folders;
 pub mod marks_ui;
 pub mod samples;
@@ -120,6 +123,8 @@ pub struct Library {
     pub search: String,
     /// The selected families.
     pub(crate) selection: Selection<FamilyKey>,
+    /// How many families the body shows and how many of them are selected, for the status bar.
+    pub(crate) shown: (usize, usize),
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
     /// Loads the faces the samples are drawn in.
@@ -145,6 +150,11 @@ impl Library {
             DataPlace::Nowhere => (MarksStore::in_memory(), None),
             DataPlace::At { library, cache } => (MarksStore::open(library), cache),
         };
+        Library::with_marks(ctx, language, marks, cache)
+    }
+
+    /// The library over the user data `marks`, its index cached in the folder `cache`.
+    pub fn with_marks(ctx: &Context, language: &str, marks: MarksStore, cache: Option<PathBuf>) -> Self {
         let roots = roots_of(&marks);
         let wake = ctx.clone();
         let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
@@ -160,6 +170,7 @@ impl Library {
             view: LibraryView::default(),
             search: String::new(),
             selection: Selection::default(),
+            shown: (0, 0),
             families: None,
             faces: faces::FaceLoader::default(),
             #[cfg(debug_assertions)]

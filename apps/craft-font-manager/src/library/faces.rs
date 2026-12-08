@@ -126,18 +126,32 @@ pub struct Sample<'a> {
     pub color: DataColor,
 }
 
-/// `sample` for a band `band` high, laid out by `layout` and cut to `room` as [`sample_text`] cuts
-/// it. Every face sits on one baseline: that of the interface face's line at `points` centred in
-/// the band. The sample is laid out at `points`, or, where its ink would cross the band's top or
-/// bottom from that baseline, at the largest size whose ink stays inside the band.
-fn sample_line(layout: impl Fn(&DocText<'_>) -> TextLayout, sample: Sample<'_>, band: f32, room: Option<f32>) -> SampleLine {
+/// How a sample meets the width it has.
+#[derive(Clone, Copy)]
+enum Room {
+    /// Cut with an ellipsis where it does not fit: a line of text.
+    Cut(f32),
+    /// Drawn smaller where it does not fit: a few letters that show whole.
+    Shrink(f32),
+}
+
+/// `sample` for a band `band` high, laid out by `layout` and fitted to `room`. Every face sits on
+/// one baseline: that of the interface face's line at `points` centred in the band. The sample is
+/// laid out at `points`, or, where its ink would cross the band's top or bottom from that
+/// baseline, at the largest size whose ink stays inside the band; with [`Room::Shrink`], also at
+/// most as large as fits the width.
+fn sample_line(layout: impl Fn(&DocText<'_>) -> TextLayout, sample: Sample<'_>, band: f32, room: Room) -> SampleLine {
     let Sample { text, font, points, color } = sample;
     let probe = [DocRun::new(BASELINE_PROBE, FontRef::proportional(), points, color)];
     let line = layout(&DocText::new(&probe));
     let baseline = (band - line.size().y) / 2.0 + line.first_baseline;
     let at = |size: f32| {
         let runs = [DocRun::new(text, font.clone(), size, color)];
-        layout(&sample_text(&runs, room))
+        let cut = match room {
+            Room::Cut(width) => Some(width),
+            Room::Shrink(_) => None,
+        };
+        layout(&sample_text(&runs, cut))
     };
     let mut size = points;
     let mut laid = at(size);
@@ -155,6 +169,13 @@ fn sample_line(layout: impl Fn(&DocText<'_>) -> TextLayout, sample: Sample<'_>, 
         size *= fit;
         laid = at(size);
     }
+    if let Room::Shrink(width) = room {
+        let wide = laid.size().x;
+        if wide > width && width > 0.0 {
+            size *= width / wide;
+            laid = at(size);
+        }
+    }
     SampleLine { layout: laid, baseline }
 }
 
@@ -164,14 +185,28 @@ fn share(room: f32, ink: f32) -> f32 {
 }
 
 /// `sample` on one line in the band `rect` ([`sample_line`]), at the reading start of `rect`,
-/// clipped to `rect`. The sample keeps its own direction whatever the interface's.
+/// cut with an ellipsis where it is wider. The sample keeps its own direction whatever the
+/// interface's.
 pub fn paint_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>) {
-    let line = sample_line(|doc| painter.layout(doc), sample, rect.height(), Some(rect.width()));
+    let line = sample_line(|doc| painter.layout(doc), sample, rect.height(), Room::Cut(rect.width()));
     let size = line.layout.size();
     let x = match base_direction(sample.text) {
         Some(Direction::Rtl) => rect.right() - size.x,
         _ => rect.left(),
     };
+    place(painter, rect, line, x);
+}
+
+/// `sample` on one line centred in `rect`, drawn smaller where it is wider than `rect`: a tile's
+/// few letters, which show whole.
+pub fn paint_short_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>) {
+    let line = sample_line(|doc| painter.layout(doc), sample, rect.height(), Room::Shrink(rect.width()));
+    let x = rect.center().x - line.layout.size().x / 2.0;
+    place(painter, rect, line, x);
+}
+
+/// Paints `line` from `x` on its baseline in `rect`, clipped to `rect`.
+fn place(painter: &ContentPainterCx<'_>, rect: Rect, line: SampleLine, x: f32) {
     let at = Pos2::new(x, rect.top() + line.baseline - line.layout.first_baseline);
     let clip = rect.intersect(painter.painter.clip_rect());
     painter.painter.with_clip_rect(clip).galley(at, line.layout.galley, painter.ink());

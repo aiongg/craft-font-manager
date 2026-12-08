@@ -15,6 +15,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Label};
 use craft_font_library::{Counts, MarkId, View};
 
+use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place, Source, marks_ui};
 use crate::words::LibraryWords;
@@ -117,7 +118,7 @@ fn row_of(place: &Place) -> Row {
 }
 
 /// The last path component of `path`, or the whole path for a root of the file system.
-fn folder_name(path: &Path) -> String {
+pub(super) fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
@@ -290,24 +291,14 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             }
             Some(Row::Head(Head::SmartFilters)) => {
                 Menu::context(words.smart_menu.clone(), &out.response).show(ui, |ui, _| {
-                    let item = MenuItem::new(words.smart_new.clone()).enabled(!read_only);
-                    let item = if read_only { item.tooltip(words.smart_read_only.clone()) } else { item };
-                    if item.show(ui).ran {
-                        library.ask(Action::Smart(Ask::New));
-                    }
+                    MenuItem::command(LibraryCommand::NewSmartFilter).show(ui);
                 });
             }
             _ => {}
         }
         marks_ui::sidebar_menu(ui, library, &words, out.menu.as_ref(), &out.response);
-        if Button::new(words.add_folder.clone()).show(ui).clicked() {
-            library.ask(Action::PickFolder);
-        }
-        let new_filter = Button::new(words.smart_new.clone()).enabled(!read_only);
-        let new_filter = if read_only { new_filter.tooltip(words.smart_read_only.clone()) } else { new_filter };
-        if new_filter.show(ui).clicked() {
-            library.ask(Action::Smart(Ask::New));
-        }
+        Button::command(LibraryCommand::AddFolder).show(ui);
+        Button::command(LibraryCommand::NewSmartFilter).show(ui);
     });
 }
 

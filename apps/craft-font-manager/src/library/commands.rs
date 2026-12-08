@@ -1,0 +1,108 @@
+//! The library's commands: what the keys, the buttons, the menus and the tiles' favourite action
+//! run, and the state each shows. They are app commands: the window hands them to
+//! [`Library::run`] after the pass that fired them.
+
+use craft::egui::Context;
+use craft::font_manager::FontsCommand;
+use craft::ui::contract::{CommandSet, Tracked};
+use craft::ui::runtime::commands::{CommandState, CommandStates, FireSource, fire};
+use craft::ui::runtime::env::Label;
+use craft::ui::runtime::focus::{self, FocusTarget};
+
+use super::marks_ui::{self, Request};
+use super::smart_ui::Ask;
+use super::{Action, Library, Place};
+use crate::words::LibraryWords;
+
+/// The library's commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, CommandSet)]
+#[command(prefix = "library")]
+pub enum LibraryCommand {
+    /// Move the keyboard focus to the search field of the view shown.
+    #[command(label = "Find", icon = "search", default = "Cmd+F")]
+    Find,
+    /// Mark the selected families as favourites, or unmark them when all are.
+    #[command(label = "Toggle Favourite", icon = "star")]
+    ToggleFavourite,
+    /// Ask for a folder to add to the library.
+    #[command(label = "Add Folder…", icon = "new_folder")]
+    AddFolder,
+    /// Make a collection and start naming it.
+    #[command(label = "New Collection", icon = "plus")]
+    NewCollection,
+    /// Make a tag and start naming it.
+    #[command(label = "New Tag", icon = "plus")]
+    NewTag,
+    /// Open the smart filter editor on a new filter.
+    #[command(label = "New Smart Filter…", icon = "funnel")]
+    NewSmartFilter,
+}
+
+/// What the command states were made from, so they change only when it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StatesKey {
+    writable: bool,
+    in_library: bool,
+}
+
+/// The command states the window hands the runtime each frame.
+#[derive(Default)]
+pub struct Commands {
+    key: Option<StatesKey>,
+    states: Tracked<CommandStates>,
+}
+
+impl Commands {
+    /// The states for the runtime's frame input.
+    pub fn states(&self) -> &Tracked<CommandStates> {
+        &self.states
+    }
+
+    /// Brings the states up to date with `library`, in the words of `words`.
+    pub fn update(&mut self, library: &Library, words: &LibraryWords) {
+        let key = StatesKey { writable: library.marks().read_only().is_none(), in_library: matches!(library.place, Place::Library(_)) };
+        if self.key == Some(key) {
+            return;
+        }
+        self.key = Some(key);
+        let writable = |hint: &Label| {
+            let state = CommandState::new().enabled(key.writable);
+            if key.writable { state } else { state.hint(hint.as_str()) }
+        };
+        self.states.edit(|states| {
+            states.set(LibraryCommand::ToggleFavourite, writable(&words.marks_read_only).enabled(key.writable && key.in_library));
+            states.set(LibraryCommand::AddFolder, writable(&words.marks_read_only));
+            states.set(LibraryCommand::NewCollection, writable(&words.marks_read_only));
+            states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
+            states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
+        });
+    }
+}
+
+impl Library {
+    /// Carries out `command`, fired from `source`; `ctx` is the window's.
+    pub fn run(&mut self, ctx: &Context, command: LibraryCommand, source: FireSource) {
+        match command {
+            LibraryCommand::Find => match self.place {
+                // The Fonts panel focuses its own search field.
+                Place::Source(_) => {
+                    fire(ctx, FontsCommand::Find, source);
+                }
+                Place::Library(_) => {
+                    focus::request(ctx, FocusTarget::Id(super::view::search_id()));
+                }
+            },
+            LibraryCommand::ToggleFavourite => {
+                let faces = super::view::faces_of(&self.snapshot, &self.selection.items);
+                if !faces.is_empty() {
+                    let edit = marks_ui::favourite_edit(&self.marks, faces);
+                    self.ask(Action::Marks(Request::Edit(edit)));
+                }
+            }
+            LibraryCommand::AddFolder => self.ask(Action::PickFolder),
+            LibraryCommand::NewCollection => self.ask(Action::Marks(Request::Create { collection: true, faces: Vec::new() })),
+            LibraryCommand::NewTag => self.ask(Action::Marks(Request::Create { collection: false, faces: Vec::new() })),
+            LibraryCommand::NewSmartFilter => self.ask(Action::Smart(Ask::New)),
+        }
+    }
+}

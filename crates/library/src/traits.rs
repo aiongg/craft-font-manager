@@ -461,8 +461,7 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
 
 /// The tags that describe a family's look as one face shows it: weight, width, contrast and
 /// x-height.
-const LOOK_TAGS: u32 =
-    TAG_LIGHT | TAG_HEAVY | TAG_CONDENSED | TAG_WIDE | TAG_HIGH_CONTRAST | TAG_MONOLINE | TAG_BIG_X_HEIGHT | TAG_SMALL_X_HEIGHT;
+const LOOK_TAGS: u32 = TAG_LIGHT | TAG_HEAVY | TAG_CONDENSED | TAG_WIDE | TAG_HIGH_CONTRAST | TAG_MONOLINE | TAG_BIG_X_HEIGHT | TAG_SMALL_X_HEIGHT;
 
 /// The regular weight.
 const REGULAR_WEIGHT: i32 = 400;

@@ -8,18 +8,24 @@ use craft::egui::{Context, Ui};
 use craft::font_manager::{FontsPanelWords, install_interface_fonts};
 use craft::host::{ThreadJobs, Wake};
 use craft::i18n::Direction;
+use craft::keymap::KeymapCommands;
 use craft::prelude::{AppInfo, Host};
 use craft::settings::{SaveStatus, SharedSettings};
+use craft::ui::bars::{Bar, BarKind, StatusMessage};
+use craft::ui::contract::CommandSet as _;
+use craft::ui::contract::ShowContainer as _;
 use craft::ui::fonts::EmbeddedFace;
+use craft::ui::runtime::commands::CommandInput;
 use craft::ui::runtime::env::{Env, WindowKey};
-use craft::ui::runtime::frame::FrameInput;
+use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::app::ShellApp;
 use craft::ui::shell::embed::CloseDecision;
 use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
 
 use crate::fonts::FontsView;
-use crate::library::{self, Library};
+use crate::library::commands::{Commands, LibraryCommand};
+use crate::library::{self, Library, Place};
 use crate::look::SuiteLook;
 use crate::prefs::{self, Prefs};
 use crate::words::{self, LibraryWords};
@@ -43,6 +49,8 @@ pub struct FontManager {
     /// The native folder picker, which runs on the main thread.
     panels: FilePanels,
     views: Views,
+    /// The library commands' states, handed to the runtime each frame.
+    commands: Commands,
 }
 
 impl FontManager {
@@ -54,8 +62,15 @@ impl FontManager {
         // The language is the system's, among the ones the catalogs offer.
         let wake = ctx.clone();
         let (files, panels) = FileService::new(Wake::new(move || wake.request_repaint()));
-        let host =
-            Host::builder(app).i18n(Arc::clone(&i18n)).settings(Arc::new(settings.clone())).jobs(Arc::new(ThreadJobs)).files(Arc::new(files)).build();
+        let lang = i18n.system_lang();
+        let host = Host::builder(app)
+            .i18n(Arc::clone(&i18n))
+            .lang(lang)
+            .commands(Arc::new(KeymapCommands::new(Arc::clone(&i18n), lang)))
+            .settings(Arc::new(settings.clone()))
+            .jobs(Arc::new(ThreadJobs))
+            .files(Arc::new(files))
+            .build();
         let language = host.language_code().to_owned();
         let direction = if i18n.rtl(host.lang()) { Direction::Rtl } else { Direction::Ltr };
         install_interface_fonts(ctx, &language, CRAFT_FONTS);
@@ -67,6 +82,7 @@ impl FontManager {
             direction,
             panels,
             views: Views { fonts: FontsView::new(ctx, &language), library: Library::new(ctx, &language) },
+            commands: Commands::default(),
         }
     }
 }
@@ -74,7 +90,15 @@ impl FontManager {
 impl ShellApp for FontManager {
     fn frame_input(&mut self) -> FrameInput {
         let root = self.look.root(&self.ctx).clone().direction(self.direction);
-        FrameInput::new(root).host(Arc::clone(&self.host))
+        FrameInput::new(root).host(Arc::clone(&self.host)).commands(CommandInput::new().states(self.commands.states()))
+    }
+
+    fn output(&mut self, output: FrameOutput) {
+        for fired in output.fired {
+            if let Some(command) = LibraryCommand::from_ref(&fired.command) {
+                self.views.library.run(&self.ctx, command, fired.source);
+            }
+        }
     }
 
     fn tick(&mut self, now: Instant) -> Option<Instant> {
@@ -113,6 +137,11 @@ impl ShellApp for FontManager {
                 |views: &Views| Some(views.library.sidebar_version()),
                 |ui, _, views: &mut Views| library::sidebar::show(ui, &mut views.library),
             )
+            .status(
+                matches!(self.views.library.place, Place::Library(_)),
+                |views: &Views| Some(status_version(&views.library)),
+                |ui, _, views: &mut Views| status(ui, &views.library),
+            )
             .body_label(fonts)
             .body(|ui, _, views: &mut Views| library::view::show(ui, &mut views.library, &mut views.fonts))
             .show(ui, &mut self.views);
@@ -120,6 +149,7 @@ impl ShellApp for FontManager {
             let view = self.views.library.view.clone();
             self.settings.lock().update(|prefs| prefs.library_view = view);
         }
+        self.commands.update(&self.views.library, &words);
         let library = &mut self.views.library;
         let (host, panels) = (&self.host, &mut self.panels);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| {
@@ -128,4 +158,26 @@ impl ShellApp for FontManager {
             panels.pump_with(dialogs, None::<&eframe::Frame>);
         });
     }
+}
+
+/// The version of what the status bar shows.
+fn status_version(library: &Library) -> u64 {
+    let (shown, selected) = library.shown;
+    (shown as u64) << 32 | selected as u64
+}
+
+/// The status bar: how many families the view shows, and how many of them are selected.
+fn status(ui: &mut Ui, library: &Library) {
+    let env = Env::of(ui);
+    let words = env.words::<LibraryWords>();
+    let format = env.format();
+    let (shown, selected) = (library.shown.0 as u64, library.shown.1 as u64);
+    let mut text = words.shown_families.text(shown, &format.integer(shown)).to_string();
+    if selected > 0 {
+        text.push_str(" · ");
+        text.push_str(&words.selected_families.text(selected, &format.integer(selected)));
+    }
+    Bar::new(words.status.clone(), BarKind::Status).show(ui, |ui, _| {
+        StatusMessage::new(text.clone()).show(ui);
+    });
 }
