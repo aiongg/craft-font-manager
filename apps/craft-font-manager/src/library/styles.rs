@@ -17,8 +17,9 @@ use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Snapshot};
 
 use super::Library;
 use super::activation::{Change, Target};
-use super::faces::{Sample, Shown, paint_sample};
+use super::faces::{Sample, Shown, paint_line};
 use super::samples;
+use crate::prefs::SampleAlign;
 use crate::words::LibraryWords;
 
 /// What the Styles tab keeps between frames: the selected faces, of the family it showed last.
@@ -122,7 +123,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                 .detail_tone(line.tone)
                 .thumb_aspect(band, ThumbAspect::from_ratio(aspect), move |cx, rect| {
                     if let Shown::Ready(font) = loader.shown(cx, &sample_face, &record) {
-                        paint_sample(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) });
+                        paint_line(cx, rect, Sample::new(text, &font, points, DataColor::new(cx.ink())), SampleAlign::Start);
                     }
                 })
                 .trailing_tone(line.tone)

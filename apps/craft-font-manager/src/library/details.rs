@@ -181,7 +181,7 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
     Grid::new(&HEADER_COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
         Picture::painter(name.to_owned(), ThumbAspect::from_ratio(aspect), |cx, rect| {
             match face.map(|face| loader.shown(cx, snapshot, face)) {
-                Some(Shown::Ready(font)) => paint_name(cx, rect, Sample { text: name, font: &font, points, color: DataColor::new(cx.ink()) }),
+                Some(Shown::Ready(font)) => paint_name(cx, rect, Sample::new(name, &font, points, DataColor::new(cx.ink()))),
                 Some(Shown::Loading) => {}
                 // A face that can't be drawn shows the name in the interface's face.
                 _ => cx.with_draw(|draw| {
