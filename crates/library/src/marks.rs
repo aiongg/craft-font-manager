@@ -205,6 +205,11 @@ impl MarksStore {
         self.instance
     }
 
+    /// True while changes are waiting to be saved: a change made since is not on disk yet.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.store.is_dirty()
+    }
+
     /// Why the store is read-only, or `None` when it saves normally.
     pub fn read_only(&self) -> Option<&ReadOnlyWhy> {
         self.guard.as_ref()

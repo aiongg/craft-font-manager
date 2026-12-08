@@ -93,3 +93,22 @@ fn a_damaged_file_stays_guarded_in_the_next_session() {
     assert!(store.data().tags.iter().any(|t| t.name == "first"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn faces_two_instances_add_to_one_collection_both_stay() {
+    let dir = temp_dir("members");
+    let mut first = MarksStore::open(&dir);
+    let collection = first.create_collection("Shared", 0).unwrap();
+    first.flush().unwrap();
+    let mut second = MarksStore::open(&dir);
+
+    first.add_to_collection(collection, &[FaceId(1)]).unwrap();
+    second.add_to_collection(collection, &[FaceId(2)]).unwrap();
+    first.flush().unwrap();
+    second.flush().unwrap();
+
+    let reopened = MarksStore::open(&dir);
+    let members = &reopened.data().collections[0].members;
+    assert!(members.contains(&FaceId(1)) && members.contains(&FaceId(2)), "{members:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
