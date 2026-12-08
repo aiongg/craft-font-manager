@@ -199,7 +199,7 @@ pub enum Problem {
 pub struct QueryEngine {
     state: State,
     last: Option<Last>,
-    sidebar: Option<((u64, u64), Vec<String>, Vec<SidebarItem>)>,
+    sidebar: Option<(MarksRevision, Vec<String>, Vec<SidebarItem>)>,
 }
 
 impl QueryEngine {
@@ -281,12 +281,14 @@ impl QueryEngine {
     }
 }
 
+/// A marks store's instance and revision.
+type MarksRevision = (u64, u64);
+
 /// What the cached marks layer was built for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MarkedKey {
     generation: u64,
-    /// The marks store's instance and revision.
-    revision: (u64, u64),
+    revision: MarksRevision,
     today: u32,
     recent_days: u32,
 }
@@ -317,7 +319,7 @@ struct State {
 
 impl State {
     /// Brings the generation and marks layers up to date.
-    fn prepare(&mut self, snapshot: &Snapshot, data: &LibraryData, revision: (u64, u64)) -> MarkedKey {
+    fn prepare(&mut self, snapshot: &Snapshot, data: &LibraryData, revision: MarksRevision) -> MarkedKey {
         if self.library.as_ref().is_none_or(|l| l.generation != snapshot.generation) {
             self.library = Some(Library::build(snapshot, &self.folder, &mut self.memo));
             self.marked = None;
