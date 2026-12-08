@@ -84,6 +84,11 @@ fn temp_folder(what: &str) -> TempFolder {
 /// A folder of two fonts, Hack and Ubuntu, and a library of it in a headless window, activating
 /// through `fake` with its ledger in `ledger`.
 fn open_library(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>) -> (Fixture, Shared) {
+    open_library_over(fonts, ledger, fake, Vec::new())
+}
+
+/// [`open_library`] with the font files `installed` on the system.
+fn open_library_over(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>, installed: Vec<PathBuf>) -> (Fixture, Shared) {
     std::fs::write(fonts.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
     std::fs::write(fonts.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
     let mut marks = MarksStore::in_memory();
@@ -92,7 +97,7 @@ fn open_library(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>) -> (F
     let shared: Shared = Rc::new(RefCell::new(None));
     let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host)));
     fx.in_room(Room::Window).host(Arc::clone(&host));
-    let setup = Setup::with(Box::new(Arc::clone(fake)), ledger.0.clone());
+    let setup = Setup::with_installed(Box::new(Arc::clone(fake)), ledger.0.clone(), installed);
     *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None, setup));
     // The library lists both families once the service has read the folder.
     let started = Instant::now();
@@ -256,4 +261,64 @@ fn a_family_s_styles_list_toggles_its_face_and_says_so() {
     let library = held.as_ref().expect("open");
     assert!(library.styles.open.is_none());
     assert_eq!(library.selection.items, [hack], "the family stays selected");
+/// `font` with one byte of its glyph data changed: a different face with the same names.
+fn edited(font: &[u8]) -> Vec<u8> {
+    let be32 = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let mut font = font.to_vec();
+    let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &font[r..r + 4] == b"glyf").expect("a glyf table");
+    let (offset, len) = (be32(&font, record + 8) as usize, be32(&font, record + 12) as usize);
+    font[offset + len / 2] ^= 1;
+    let mut table = font[offset..offset + len].to_vec();
+    table.resize(len.next_multiple_of(4), 0);
+    let sum = table.chunks(4).fold(0u32, |sum, w| sum.wrapping_add(be32(w, 0)));
+    font[record + 4..record + 8].copy_from_slice(&sum.to_be_bytes());
+    font
+}
+
+/// Activates Hack, whose name an installed font has, and waits until the decision dialog shows.
+fn ask_about_hack(fx: &mut Fixture, shared: &Shared) {
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        library.change_activation(&Target::Families(vec![hack]), super::activation::Change::Activate);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+    fx.settle();
+    assert!(on_screen(fx, "Activate anyway"), "the decision dialog is open: {:?}", seen(fx));
+}
+
+#[test]
+fn a_decision_answered_with_activate_anyway_activates_the_font() {
+    let (fonts, ledger, system) = (temp_folder("decide"), temp_folder("decide-ledger"), temp_folder("decide-system"));
+    std::fs::write(system.0.join("Hack-Regular.ttf"), edited(HACK_REGULAR)).expect("an installed font is written");
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library_over(&fonts, &ledger, &fake, vec![system.0.join("Hack-Regular.ttf")]);
+    ask_about_hack(&mut fx, &shared);
+    let row = fx.by_label("Activate anyway").expect("the choice is offered");
+    fx.click(&row).settle();
+    let button = fx.by_label("Activate").expect("the dialog's button");
+    fx.click(&button).settle();
+    let mut held = shared.borrow_mut();
+    let library = held.as_mut().expect("open");
+    assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the answer");
+    assert!(!fake.registered().is_empty(), "the font is active beside the installed one");
+}
+
+#[test]
+fn cancelling_a_decision_skips_every_font_in_it() {
+    let (fonts, ledger, system) = (temp_folder("cancel"), temp_folder("cancel-ledger"), temp_folder("cancel-system"));
+    std::fs::write(system.0.join("Hack-Regular.ttf"), edited(HACK_REGULAR)).expect("an installed font is written");
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library_over(&fonts, &ledger, &fake, vec![system.0.join("Hack-Regular.ttf")]);
+    ask_about_hack(&mut fx, &shared);
+    fx.key(Key::Escape, Modifiers::NONE).settle();
+    let mut held = shared.borrow_mut();
+    let library = held.as_mut().expect("open");
+    assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the answer");
+    library.sync(true);
+    assert!(fake.registered().is_empty(), "nothing is active");
+    assert!(library.activation.state().decision.is_none(), "the decision is closed");
 }

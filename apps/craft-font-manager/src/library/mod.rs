@@ -2,6 +2,7 @@
 //! sidebar has picked, and the changes the sidebar and the body ask for.
 
 pub mod activation;
+pub(crate) mod activation_ui;
 pub mod commands;
 pub mod faces;
 #[cfg(test)]
@@ -150,6 +151,8 @@ pub struct Library {
     pub(crate) menu_target: Option<activation::Target>,
     /// The styles list of a family, when it shows in place of the grid.
     pub(crate) styles: styles::State,
+    /// What the activation dialogs, notices and settings keep between frames.
+    pub(crate) activation_ui: activation_ui::State,
 }
 
 impl Library {
@@ -200,6 +203,7 @@ impl Library {
             activation,
             menu_target: None,
             styles: styles::State::default(),
+            activation_ui: activation_ui::State::default(),
         }
     }
 
@@ -281,6 +285,7 @@ impl Library {
             smart_ui::take_delete_answer(self, &mut answer);
         }
         smart_ui::pump(self, dialogs);
+        activation_ui::pump(self, dialogs, words);
         for action in std::mem::take(&mut self.actions) {
             match action {
                 Action::PickFolder => {
@@ -290,7 +295,7 @@ impl Library {
                     }
                 }
                 Action::AddFolders(paths) => self.add_folders(paths),
-                Action::AskRemove(id) => sidebar::ask_remove(self, dialogs, words, cancel, id),
+                Action::AskRemove(id) => sidebar::ask_remove(self, dialogs, words, cancel, format, id),
                 Action::RestoreBackup => self.recover(MarksStore::restore_backup),
                 Action::StartOver => self.recover(MarksStore::start_over),
                 Action::Smart(ask) => smart_ui::carry_out(self, dialogs, words, cancel, ask),
@@ -323,6 +328,9 @@ impl Library {
         let path = self.marks.data().folders.iter().find(|f| f.id == id).map(|f| f.path.clone());
         match self.marks.remove_folder(id) {
             Ok(()) => {
+                if let Some(path) = &path {
+                    self.activation.request(craft_font_activation::Request::DeactivateFolder(path.clone()));
+                }
                 if let (Some(path), Place::Library(View::Folder(shown))) = (path, &self.place)
                     && shown.starts_with(&path)
                 {
@@ -341,6 +349,13 @@ impl Library {
                 self.service.set_roots(roots_of(&self.marks));
             }
             Err(e) => self.problem = Some(Problem::Recovery(describe(&e))),
+        }
+    }
+
+    /// What the app does as it quits: with `deactivate_all`, every font is deactivated first.
+    pub fn quit(&self, deactivate_all: bool) {
+        if !self.activation.quit(deactivate_all) {
+            log::warn!("fonts were still being deactivated when the app quit");
         }
     }
 

@@ -63,6 +63,9 @@ pub enum Request {
     ForgetMissing,
     /// Try the wanted faces the system refused ([`FaceState::Failed`]) again.
     RetryActivation,
+    /// Put the ledger's backup in place of an unusable ledger ([`ReadOnly::Ledger`]); nothing
+    /// happens while the journal is read-only for another reason.
+    RestoreBackup,
 }
 
 /// The answers to a [`Decision`]. A question without an answer takes its default: skip, keep the
@@ -294,7 +297,12 @@ impl ActivationService {
             Request::Activate(faces) | Request::Deactivate(faces) => faces.clone(),
             Request::DeactivateAll => state.faces().filter(|(_, s)| **s != FaceState::Installed).map(|(id, _)| id).collect(),
             Request::DeactivateFolder(folder) => state.wanted_in(folder),
-            Request::Resolve(_) | Request::Reconcile | Request::LibraryChanged(..) | Request::ForgetMissing | Request::RetryActivation => Vec::new(),
+            Request::Resolve(_)
+            | Request::Reconcile
+            | Request::LibraryChanged(..)
+            | Request::ForgetMissing
+            | Request::RetryActivation
+            | Request::RestoreBackup => Vec::new(),
         };
         push(&mut queue.requests, request);
         self.shared.signal.notify_all();
@@ -568,6 +576,7 @@ impl Worker {
                     self.sync(false);
                 }
             }
+            Request::RestoreBackup => self.restore_backup(),
             _ if !self.writable() => log::info!("activation is refused: {:?}", self.refused),
             Request::Activate(faces) => self.activate(faces, Vec::new()),
             Request::Deactivate(faces) => self.deactivate(&faces),
@@ -587,6 +596,21 @@ impl Worker {
                 self.notes.retain(|_, state| !matches!(state, FaceState::Failed(_)));
                 self.sync(false);
             }
+        }
+    }
+
+    /// Replaces an unusable ledger with its backup, then brings the system in line with it.
+    fn restore_backup(&mut self) {
+        if !matches!(self.journal.read_only(), Some(ReadOnly::Ledger(_))) {
+            return;
+        }
+        if let Err(why) = self.journal.restore_backup() {
+            self.error = Some(format!("the backup can't be used: {why:?}"));
+        }
+        if self.writable() {
+            self.settle();
+            self.sync(true);
+            self.prune();
         }
     }
 

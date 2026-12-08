@@ -10,6 +10,8 @@ use craft::ui::runtime::env::Label;
 use craft::ui::runtime::focus::{self, FocusTarget};
 
 use super::activation::{Change, Target};
+use craft_font_activation::Request as ActivationRequest;
+
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
 use super::{Action, Library, Place};
@@ -53,8 +55,20 @@ pub enum LibraryCommand {
     #[command(label = "Back to Families", icon = "back", default = "Escape")]
     CloseStyles,
     /// Deactivate every font the app activated.
-    #[command(label = "Deactivate All", icon = "circle")]
+    #[command(label = "Deactivate All Now", icon = "circle")]
     DeactivateAll,
+    /// Stop wanting the active fonts whose files are gone from the library.
+    #[command(label = "Forget Missing", icon = "close")]
+    ForgetMissing,
+    /// Try the active fonts the system refused again.
+    #[command(label = "Retry", icon = "refresh")]
+    RetryActivation,
+    /// Put the activation record's backup in place of one that can't be used.
+    #[command(label = "Restore Backup", icon = "undo")]
+    RestoreActivationBackup,
+    /// Open the settings.
+    #[command(label = "Settings…", icon = "settings", default = "Cmd+,")]
+    Settings,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -155,6 +169,10 @@ impl Library {
             LibraryCommand::ShowStyles => self.open_styles_for_command(source == FireSource::Menu),
             LibraryCommand::CloseStyles => self.close_styles(),
             LibraryCommand::DeactivateAll => self.deactivate_all(),
+            LibraryCommand::ForgetMissing => self.activation.request(ActivationRequest::ForgetMissing),
+            LibraryCommand::RetryActivation => self.activation.request(ActivationRequest::RetryActivation),
+            LibraryCommand::RestoreActivationBackup => self.activation.request(ActivationRequest::RestoreBackup),
+            LibraryCommand::Settings => self.activation_ui.settings.open = true,
         }
     }
 }

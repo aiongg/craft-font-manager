@@ -6,6 +6,7 @@ use std::path::Path;
 
 use craft::behavior::{DisplayOrder, EditEvent, ItemSource, Selection, SelectionChange};
 use craft::egui::Ui;
+use craft::i18n::Format;
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
@@ -344,12 +345,16 @@ fn place_of(row: &Row) -> Option<Place> {
 struct RemoveFolder(MarkId);
 
 /// Asks whether to remove library folder `id`.
-pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, id: MarkId) {
+pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, format: &Format, id: MarkId) {
     let Some(path) = library.marks().data().folders.iter().find(|f| f.id == id).map(|f| f.path.clone()) else { return };
     let question = words.remove_question.fill(&[("folder", &path.display().to_string())]);
+    let mut prompt = StandardPrompt::custom(question).paragraph(words.remove_note.clone());
+    let active = library.activation.state().wanted_in(&path).len() as u64;
+    if active > 0 {
+        prompt = prompt.paragraph(words.act_remove_deactivates.text(active, &format.integer(active)));
+    }
     dialogs.open(
-        StandardPrompt::custom(question)
-            .paragraph(words.remove_note.clone())
+        prompt
             .button(PromptChoice::Proceed, words.remove.clone())
             .button(PromptChoice::Cancel, cancel.clone())
             .tag(Box::new(RemoveFolder(id))),

@@ -61,8 +61,14 @@ impl Setup {
     /// The backend `os` with its ledger in `dir`, and no installed fonts to conflict with.
     #[cfg(test)]
     pub fn with(os: Box<dyn OsFonts>, dir: PathBuf) -> Setup {
+        Setup::with_installed(os, dir, Vec::new())
+    }
+
+    /// Like [`Setup::with`], with the font files `installed` on the system.
+    #[cfg(test)]
+    pub fn with_installed(os: Box<dyn OsFonts>, dir: PathBuf, installed: Vec<PathBuf>) -> Setup {
         let env = FontEnv::from_process();
-        Setup { os, dir, catalog: Catalog::of_files(Vec::new()), places: Places::for_env(&env, None), link_dir: None, scratch: None }
+        Setup { os, dir, catalog: Catalog::of_files(installed), places: Places::for_env(&env, None), link_dir: None, scratch: None }
     }
 }
 
@@ -194,6 +200,11 @@ impl Activation {
         &self.state
     }
 
+    /// The state as last read, to keep.
+    pub fn state_arc(&self) -> Arc<ActivationState> {
+        Arc::clone(&self.state)
+    }
+
     /// Why activation can't be changed now, in the words of `words`; `None` while it can.
     pub fn refused(&self, words: &LibraryWords) -> Option<Label> {
         let label = match self.state.refused.as_ref()? {
@@ -221,6 +232,18 @@ impl Activation {
         self.batch = (!faces.is_empty()).then_some(Batch { activate: false, faces });
         self.service.send(Request::DeactivateAll);
         self.state = self.service.state();
+    }
+
+    /// Sends `request` to the worker as it is: the answers to a decision and the commands that
+    /// need no bookkeeping here.
+    pub fn request(&mut self, request: Request) {
+        self.service.send(request);
+        self.state = self.service.state();
+    }
+
+    /// What the app does as it quits; see [`ActivationService::quit`].
+    pub fn quit(&self, deactivate_all: bool) -> bool {
+        self.service.quit(deactivate_all)
     }
 
     /// The result of the last request once it finished, once.
@@ -331,6 +354,7 @@ impl Library {
 
     /// Announces the result of the last activation request once it finished.
     pub fn announce_activation(&mut self, ctx: &craft::egui::Context, words: &LibraryWords, format: &craft::i18n::Format) {
+        super::activation_ui::announce_changes(self, ctx, words, format);
         let Some(outcome) = self.activation.take_outcome() else { return };
         let done = outcome.done as u64;
         let template = if outcome.activate { &words.fonts_activated } else { &words.fonts_deactivated };
