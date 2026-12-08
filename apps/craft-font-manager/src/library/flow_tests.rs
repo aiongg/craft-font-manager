@@ -56,9 +56,14 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
         let settings = &settings;
         AppShell::new(WindowKey::main())
             .body(move |ui, _, library: &mut Library| {
-                sidebar::beside(ui, settings, library, sidebar::show, |ui, library| view::families(ui, library, &body_words));
+                sidebar::beside(ui, settings, library, sidebar::show, |ui, library| {
+                    view::notices(ui, library, &body_words);
+                    view::families(ui, library, &body_words);
+                });
             })
             .show(ui, library);
+        library.announce_activation(ui.ctx(), &words, env.format());
+        super::activation_ui::show_settings(ui, library, settings);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel, env.format()));
     }
 }
@@ -360,4 +365,93 @@ fn cancelling_a_decision_skips_every_font_in_it() {
     library.sync(true);
     assert!(fake.registered().is_empty(), "nothing is active");
     assert!(library.activation.state().decision.is_none(), "the decision is closed");
+}
+
+/// Activates Hack and waits until the worker is done.
+fn activate_hack(fx: &mut Fixture, shared: &Shared) {
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        library.change_activation(&Target::Families(vec![hack]), super::activation::Change::Activate);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+}
+
+#[test]
+fn removing_a_folder_says_how_many_active_fonts_it_deactivates_and_deactivates_them() {
+    let (fonts, ledger) = (temp_folder("remove"), temp_folder("remove-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    activate_hack(&mut fx, &shared);
+    assert!(!fake.registered().is_empty(), "Hack is active");
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let id = library.marks().data().folders.first().map(|f| f.id).expect("the folder is in the library");
+        library.ask(Action::AskRemove(id));
+    }
+    fx.settle();
+    fx.settle();
+    let line = seen(&fx).into_iter().find(|text| text.contains("1 ") && text.contains("deactivated"));
+    assert!(line.is_some(), "the prompt counts the active fonts: {:?}", seen(&fx));
+    let confirm = fx.by_label("Remove").expect("the prompt's button");
+    fx.click(&confirm).settle();
+    fx.settle();
+    assert!(shared.borrow().as_ref().expect("open").marks().data().folders.is_empty(), "the folder is removed");
+    assert!(shared.borrow().as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
+    assert!(fake.registered().is_empty(), "the folder's active fonts are deactivated");
+}
+
+#[test]
+fn a_notice_names_an_offline_folder_that_holds_an_active_font_until_it_is_back() {
+    let (fonts, ledger) = (temp_folder("offline"), temp_folder("offline-ledger"));
+    let away = fonts.0.with_extension("away");
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    activate_hack(&mut fx, &shared);
+    let folder = fonts.0.display().to_string();
+    let lines = |fx: &Fixture| fx.texts().iter().filter(|painted| painted.text.contains(&folder)).count();
+    let rescan = |fx: &mut Fixture, until: &dyn Fn(&Library) -> bool| {
+        shared.borrow().as_ref().expect("open").service.rescan();
+        let started = Instant::now();
+        loop {
+            fx.settle();
+            if until(shared.borrow().as_ref().expect("open")) || started.elapsed() > READ_WAIT {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let held = shared.borrow();
+        assert!(held.as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker settles");
+        drop(held);
+        fx.settle();
+        fx.settle();
+    };
+    assert_eq!(lines(&fx), 0, "no notice names the folder while it is there: {:?}", seen(&fx));
+
+    std::fs::rename(&fonts.0, &away).expect("the folder goes away");
+    rescan(&mut fx, &|library| !library.status().unavailable.is_empty());
+    let offline = lines(&fx);
+    assert!(offline >= 2, "both the folder notice and the active-font notice name it: {:?}", seen(&fx));
+
+    std::fs::rename(&away, &fonts.0).expect("the folder is back");
+    rescan(&mut fx, &|library| library.status().unavailable.is_empty());
+    assert_eq!(lines(&fx), 0, "the notices go away: {:?}", seen(&fx));
+}
+
+#[test]
+fn the_deactivate_on_quit_switch_in_the_settings_window_is_saved() {
+    let (fonts, ledger) = (temp_folder("quit"), temp_folder("quit-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    assert!(!prefs.lock().get().activation.deactivate_on_quit, "it starts off");
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Settings, FireSource::Key);
+    fx.settle();
+    fx.settle();
+    let switch = fx.by_label("Deactivate all fonts when the app quits").expect("the setting is named");
+    fx.click(&switch).settle();
+    assert!(prefs.lock().get().activation.deactivate_on_quit, "the choice is in the settings");
 }

@@ -430,9 +430,7 @@ pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &Li
     if active > 0 {
         prompt = prompt.paragraph(words.act_remove_deactivates.text(active, &format.integer(active)));
     }
-    dialogs.open(
-        prompt.button(PromptChoice::Proceed, words.remove.clone()).button(PromptChoice::Cancel, cancel.clone()).tag(Box::new(RemoveFolder(id))),
-    );
+    dialogs.open(prompt.button(PromptChoice::Proceed, words.remove.clone()).button(PromptChoice::Cancel, cancel.clone()).tag(RemoveFolder(id)));
 }
 
 /// Removes the folder the Remove Folder prompt asked about, once the user confirmed it.

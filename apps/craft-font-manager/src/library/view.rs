@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
 
 /// The notices over the view: reading progress, folders that can't be reached, user data that
 /// did not load cleanly, and the last problem.
-fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let env = Env::of(ui);
     if let Some(progress) = library.status().progress {
         let (done, total) = (env.format().integer(progress.done as u64), env.format().integer(progress.total as u64));

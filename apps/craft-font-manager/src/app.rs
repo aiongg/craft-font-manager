@@ -12,7 +12,9 @@ use craft::keymap::KeymapCommands;
 use craft::prelude::{AppInfo, Host};
 use craft::settings::{SaveStatus, SharedSettings};
 use craft::ui::bars::{Bar, BarKind, StatusMessage};
+use craft::ui::buttons::Button;
 use craft::ui::contract::CommandSet as _;
+use craft::ui::contract::Show as _;
 use craft::ui::contract::ShowContainer as _;
 use craft::ui::fonts::EmbeddedFace;
 use craft::ui::runtime::commands::CommandInput;
@@ -186,5 +188,6 @@ fn status(ui: &mut Ui, library: &Library) {
     }
     Bar::new(words.status.clone(), BarKind::Status).show(ui, |ui, _| {
         StatusMessage::new(text.clone()).show(ui);
+        Button::command(LibraryCommand::Settings).show(ui);
     });
 }
