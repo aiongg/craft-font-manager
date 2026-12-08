@@ -1,8 +1,12 @@
 //! The user's font library in the window: the library service and the user's data, what the
 //! sidebar has picked, and the changes the sidebar and the body ask for.
 
+pub mod faces;
 pub mod folders;
+pub mod samples;
 pub mod sidebar;
+#[cfg(debug_assertions)]
+mod synthetic;
 pub mod view;
 
 use std::collections::hash_map::DefaultHasher;
@@ -12,17 +16,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use craft::egui::Context;
+use craft::behavior::Selection;
 use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::Folder;
 use craft::settings::SaveStatus;
 use craft_font_library::{
-    Counts, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Results, Snapshot, Sort, Status, View,
+    Counts, FaceId, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot, Status, View,
 };
 
 use craft::ui::dialog::DialogHost;
 use craft::ui::runtime::env::Label;
 
-use crate::prefs::{self, DataPlace};
+use crate::prefs::{self, DataPlace, LibraryView};
 use crate::words::LibraryWords;
 use folders::FolderNode;
 
@@ -88,6 +93,10 @@ pub enum Why {
     Other(String),
 }
 
+/// What a drag of library families carries: the faces of the dragged families, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraggedFaces(pub Vec<FaceId>);
+
 /// The library and what the window shows of it.
 pub struct Library {
     service: LibraryService,
@@ -99,8 +108,18 @@ pub struct Library {
     tree: (u64, Vec<PathBuf>, Vec<FolderNode>),
     /// What the body shows.
     pub place: Place,
-    /// The order of the families.
-    pub sort: Sort,
+    /// How the families show: the `library_view` settings, which the app keeps in step.
+    pub view: LibraryView,
+    /// The search text.
+    pub search: String,
+    /// The selected families.
+    pub(crate) selection: Selection<FamilyKey>,
+    /// The families the body shows, for the results they were made from.
+    families: Option<view::Families>,
+    /// Loads the faces the samples are drawn in.
+    pub(crate) faces: faces::FaceLoader,
+    #[cfg(debug_assertions)]
+    synthetic: synthetic::Synthetic,
     /// The sidebar's state that only its own input changes: its open groups.
     pub(crate) sidebar: sidebar::SidebarState,
     actions: Vec<Action>,
@@ -130,7 +149,13 @@ impl Library {
             status: Status::default(),
             tree: (u64::MAX, Vec::new(), Vec::new()),
             place: Place::Library(View::All),
-            sort: Sort::default(),
+            view: LibraryView::default(),
+            search: String::new(),
+            selection: Selection::default(),
+            families: None,
+            faces: faces::FaceLoader::default(),
+            #[cfg(debug_assertions)]
+            synthetic: synthetic::Synthetic::from_env(),
             sidebar: sidebar::SidebarState::new(),
             actions: Vec::new(),
             pick: None,
@@ -157,6 +182,10 @@ impl Library {
             }
         }
         self.snapshot = self.service.snapshot();
+        #[cfg(debug_assertions)]
+        {
+            self.snapshot = self.synthetic.widen(&self.snapshot);
+        }
         self.status = self.service.status();
         let roots = roots_of(&self.marks);
         if self.tree.0 != self.snapshot.generation || self.tree.1 != roots {
@@ -261,11 +290,6 @@ impl Library {
         }
     }
 
-    /// The library as last published.
-    pub fn snapshot(&self) -> &Arc<Snapshot> {
-        &self.snapshot
-    }
-
     /// The user data.
     pub fn marks(&self) -> &MarksStore {
         &self.marks
@@ -286,13 +310,24 @@ impl Library {
         self.query.counts(&self.snapshot, &self.marks).clone()
     }
 
-    /// The families the body lists: the picked view in the chosen order.
-    pub fn results(&mut self) -> Results {
+    /// The families the body lists: those of the picked view that the search finds, in the chosen
+    /// order. The query engine keeps its last answer, and the list is made again only when the
+    /// answer changes.
+    pub(crate) fn families(&mut self) -> view::Families {
         let view = match &self.place {
             Place::Library(view) => view.clone(),
             Place::Source(_) => View::All,
         };
-        self.query.results(&self.snapshot, &self.marks, &Request { view, query: String::new(), sort: self.sort })
+        let request = Request { view, query: self.search.clone(), sort: self.view.sort.into() };
+        let results = self.query.results(&self.snapshot, &self.marks, &request);
+        match &self.families {
+            Some(families) if families.holds(&results) => families.clone(),
+            _ => {
+                let families = view::Families::new(Arc::clone(&self.snapshot), results);
+                self.families = Some(families.clone());
+                families
+            }
+        }
     }
 
     /// The folder tree of the library folders.
