@@ -199,7 +199,7 @@ pub enum Problem {
 pub struct QueryEngine {
     state: State,
     last: Option<Last>,
-    sidebar: Option<(u64, Vec<String>, Vec<SidebarItem>)>,
+    sidebar: Option<((u64, u64), Vec<String>, Vec<SidebarItem>)>,
 }
 
 impl QueryEngine {
@@ -236,7 +236,7 @@ impl QueryEngine {
     /// The families `request` finds in `snapshot` with `marks`.
     pub fn results(&mut self, snapshot: &Snapshot, marks: &MarksStore, request: &Request) -> Results {
         let data = marks.data();
-        let marked_key = self.state.prepare(snapshot, data, marks.revision());
+        let marked_key = self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort };
         let words = words(&self.state.folder, &request.query);
         let last = self.last.take();
@@ -256,14 +256,14 @@ impl QueryEngine {
     /// and library folder.
     pub fn counts(&mut self, snapshot: &Snapshot, marks: &MarksStore) -> &Counts {
         let data = marks.data();
-        self.state.prepare(snapshot, data, marks.revision());
+        self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         self.state.counts(snapshot, data)
     }
 
     /// The rules of smart filter `filter` that can't be used, and why.
     pub fn warnings(&mut self, snapshot: &Snapshot, marks: &MarksStore, filter: MarkId) -> Vec<Warning> {
         let data = marks.data();
-        self.state.prepare(snapshot, data, marks.revision());
+        self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         self.state.filter(snapshot, data, filter).1
     }
 
@@ -271,7 +271,7 @@ impl QueryEngine {
     /// `query`, in sidebar order; none for an empty query.
     pub fn sidebar_matches(&mut self, marks: &MarksStore, query: &str) -> &[SidebarItem] {
         let words = words(&self.state.folder, query);
-        let revision = marks.revision();
+        let revision = (marks.instance(), marks.revision());
         let cached = self.sidebar.as_ref().is_some_and(|(r, w, _)| *r == revision && *w == words);
         if !cached {
             let items = sidebar_items(&self.state.folder, marks.data(), &words);
@@ -285,7 +285,8 @@ impl QueryEngine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MarkedKey {
     generation: u64,
-    revision: u64,
+    /// The marks store's instance and revision.
+    revision: (u64, u64),
     today: u32,
     recent_days: u32,
 }
@@ -316,7 +317,7 @@ struct State {
 
 impl State {
     /// Brings the generation and marks layers up to date.
-    fn prepare(&mut self, snapshot: &Snapshot, data: &LibraryData, revision: u64) -> MarkedKey {
+    fn prepare(&mut self, snapshot: &Snapshot, data: &LibraryData, revision: (u64, u64)) -> MarkedKey {
         if self.library.as_ref().is_none_or(|l| l.generation != snapshot.generation) {
             self.library = Some(Library::build(snapshot, &self.folder, &mut self.memo));
             self.marked = None;
