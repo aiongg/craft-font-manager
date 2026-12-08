@@ -9,13 +9,15 @@ use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger};
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
-use craft::ui::list::{List, ListRow, OpenSet, RowInk};
+use craft::ui::list::{List, ListRow, OpenSet, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
+use craft::ui::style::TypeRole;
 use craft_font_library::{Counts, MarkId, View};
 
 use super::activation::Target;
@@ -24,10 +26,12 @@ use super::smart_ui::Ask;
 use super::{Action, Library, Place, Source, marks_ui};
 use crate::words::LibraryWords;
 
+/// The Activate part at the end of a group row.
+const ACTIVATE: TrailingPart = TrailingPart::new(0);
+
 /// A section of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Head {
-    Library,
     Collections,
     SmartFilters,
     Tags,
@@ -40,6 +44,8 @@ pub enum Head {
 pub enum Row {
     /// A section's title.
     Head(Head),
+    /// The hint that stands in an empty section; it stands for no place.
+    Hint(Head),
     /// A view of the library.
     View(View),
     /// A source the Fonts panel shows.
@@ -55,7 +61,7 @@ pub struct SidebarState {
 impl SidebarState {
     pub fn new() -> Self {
         let mut open = OpenSet::new();
-        for head in [Head::Library, Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Sources] {
+        for head in [Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Sources] {
             open.set(&Row::Head(head), true);
         }
         SidebarState { open }
@@ -88,7 +94,7 @@ impl DisplayOrder<Row> for Shown<'_> {
     }
 
     fn key(&self, at: usize) -> Row {
-        self.0.get(at).map_or(Row::Head(Head::Library), |e| e.key.clone())
+        self.0.get(at).map_or(Row::Head(Head::Sources), |e| e.key.clone())
     }
 
     fn index_of(&self, key: &Row) -> Option<usize> {
@@ -138,30 +144,47 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
         unavailable: false,
     };
 
-    head(&mut rows, Head::Library, &words.library, true);
-    rows.push(view(View::All, words.all_fonts.clone(), 1));
-    rows.push(view(View::Recent, words.recent.clone(), 1));
-    rows.push(view(View::Favourites, words.favourites.clone(), 1));
-    rows.push(view(View::Active, words.active_view.clone(), 1));
-    rows.push(view(View::Inactive, words.inactive_view.clone(), 1));
-    rows.push(view(View::NeedsAttention, words.attention_view.clone(), 1));
+    for (view_, label) in [
+        (View::All, &words.all_fonts),
+        (View::Recent, &words.recent),
+        (View::Favourites, &words.favourites),
+        (View::Active, &words.active_view),
+        (View::Inactive, &words.inactive_view),
+        (View::NeedsAttention, &words.attention_view),
+    ] {
+        rows.push(view(view_, label.clone(), 0));
+    }
+
+    // An empty section stays open and shows one hint row in place of its items.
+    let hint = |rows: &mut Vec<Entry>, section: Head, label: &Label| {
+        rows.push(Entry { key: Row::Hint(section), label: label.clone(), depth: 1, group: false, count: None, unavailable: false });
+    };
 
     let data = library.marks().data();
-    head(&mut rows, Head::Collections, &words.collections, !data.collections.is_empty());
+    head(&mut rows, Head::Collections, &words.collections, true);
     for c in &data.collections {
         rows.push(view(View::Collection(c.id), Label::from(c.name.clone()), 1));
     }
-    head(&mut rows, Head::SmartFilters, &words.smart_filters, !data.smart_filters.is_empty());
+    if data.collections.is_empty() {
+        hint(&mut rows, Head::Collections, &words.hint_collections);
+    }
+    head(&mut rows, Head::SmartFilters, &words.smart_filters, true);
     for f in &data.smart_filters {
         rows.push(view(View::SmartFilter(f.id), Label::from(f.name.clone()), 1));
     }
-    head(&mut rows, Head::Tags, &words.tags, !data.tags.is_empty());
+    if data.smart_filters.is_empty() {
+        hint(&mut rows, Head::SmartFilters, &words.hint_smart_filters);
+    }
+    head(&mut rows, Head::Tags, &words.tags, true);
     for t in &data.tags {
         rows.push(view(View::Tag(t.id), Label::from(t.name.clone()), 1));
     }
+    if data.tags.is_empty() {
+        hint(&mut rows, Head::Tags, &words.hint_tags);
+    }
 
     let tree = library.folder_tree();
-    head(&mut rows, Head::Folders, &words.folders, !tree.is_empty());
+    head(&mut rows, Head::Folders, &words.folders, true);
     let unavailable = &library.status().unavailable;
     for node in tree {
         let mut entry = view(View::Folder(node.path.clone()), Label::from(folder_name(&node.path)), node.depth + 1);
@@ -171,6 +194,9 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
         }
         entry.unavailable = node.depth == 0 && unavailable.contains(&node.path);
         rows.push(entry);
+    }
+    if tree.is_empty() {
+        hint(&mut rows, Head::Folders, &words.hint_folders);
     }
 
     head(&mut rows, Head::Sources, &words.sources, true);
@@ -199,7 +225,7 @@ fn root_id(library: &Library, path: &Path) -> Option<MarkId> {
     library.marks().data().folders.iter().find(|f| f.path == path).map(|f| f.id)
 }
 
-/// Fills the sidebar: the tree, then Add Folder under it.
+/// Fills the sidebar: the tree, then the Add menu under it.
 pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let counts = library.query_counts();
@@ -222,12 +248,23 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
                 let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
+                if matches!(key, Row::Hint(_)) {
+                    return ListRow::new(Label::Empty).depth(entry.depth).ink(RowInk::Muted).lines(entry.label.clone());
+                }
                 let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
                 if entry.group {
                     row = row.group(library.sidebar.open.is_open(key));
                 }
                 if matches!(key, Row::Head(_)) {
-                    row = row.strong(true);
+                    row = row.role(TypeRole::SectionCaption);
+                }
+                if let Row::View(View::Collection(_) | View::Tag(_) | View::Folder(_) | View::SmartFilter(_)) = key {
+                    // First, so it takes the end column and the count stands before it.
+                    row = row.trailing_part_revealed(
+                        ACTIVATE,
+                        TrailingFace::Strong(words.style_activate.clone()),
+                        words.activate_family.fill(&[("family", entry.label.as_str())]),
+                    );
                 }
                 if let Row::View(View::Collection(id)) = key
                     && let Some(c) = library.marks().data().collections.iter().find(|c| c.id == *id)
@@ -246,6 +283,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             });
         for event in &out.events {
             match event {
+                CollectionEvent::Item(Row::View(view), RowEvent::Trailing { part, .. }) if *part == ACTIVATE => {
+                    library.menu_target = Some(Target::View(view.clone()));
+                    library.run(ui.ctx(), LibraryCommand::ToggleActive, FireSource::Menu);
+                }
                 CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                     if let Some(place) = keys.last().and_then(place_of) {
                         library.place = place;
@@ -315,8 +356,12 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         }
         marks_ui::sidebar_menu(ui, library, &words, out.menu.as_ref(), &out.response);
         Bar::new(words.sidebar_actions.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).wrap().show(ui, |ui, _| {
-            Button::command(LibraryCommand::AddFolder).show(ui);
-            Button::command(LibraryCommand::NewSmartFilter).show(ui);
+            let opener = Button::new(words.add.clone()).show(ui);
+            Menu::new(words.add.clone()).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
+                for command in [LibraryCommand::AddFolder, LibraryCommand::NewCollection, LibraryCommand::NewTag, LibraryCommand::NewSmartFilter] {
+                    MenuItem::command(command).show(ui);
+                }
+            });
         });
     });
 }
@@ -334,7 +379,7 @@ pub(super) fn activation_items(ui: &mut Ui) -> bool {
 /// The place a picked row shows; a section's title shows none.
 fn place_of(row: &Row) -> Option<Place> {
     match row {
-        Row::Head(_) => None,
+        Row::Head(_) | Row::Hint(_) => None,
         Row::View(view) => Some(Place::Library(view.clone())),
         Row::Source(source) => Some(Place::Source(*source)),
     }
@@ -363,5 +408,32 @@ pub(super) fn take_remove_answer(library: &mut Library, answer: &mut PromptAnswe
         } else {
             marks_ui::confirmed(library, answer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use craft_font_activation::Fake;
+
+    use super::super::flow_tests::{open_library, temp_folder};
+    use super::*;
+
+    #[test]
+    fn an_empty_section_shows_one_hint_row_that_stands_for_no_place() {
+        let (fonts, ledger) = (temp_folder("sidebar-hint"), temp_folder("sidebar-hint-ledger"));
+        let (_fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("the library is open");
+        let words = LibraryWords::default();
+        let rows = entries(library, &Counts::default(), &words);
+        let mut open = OpenSet::new();
+        open.set(&Row::Head(Head::Collections), true);
+        let shown = shown(&rows, &open);
+        let hints: Vec<&Row> = shown.iter().map(|e| &e.key).filter(|k| matches!(k, Row::Hint(Head::Collections))).collect();
+        assert_eq!(hints.len(), 1);
+        assert_eq!(place_of(hints[0]), None);
+        assert!(shown.iter().any(|e| e.key == Row::View(View::All) && e.depth == 0));
     }
 }

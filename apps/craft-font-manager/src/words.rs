@@ -335,5 +335,11 @@ craft::ui::words! {
         align_end: "fontLibrary.alignEnd" = "End";
         selection_bar: "fontLibrary.selectionBar" = "Selection";
         clear_selection: "fontLibrary.clearSelection" = "Clear";
+        // The sidebar.
+        add: "fontLibrary.add" = "Add";
+        hint_collections: "fontLibrary.hintCollections" = "Drag fonts here or use Add › New Collection";
+        hint_smart_filters: "fontLibrary.hintSmartFilters" = "Saved searches by language, category, activation…";
+        hint_tags: "fontLibrary.hintTags" = "Drag fonts onto a tag to mark them";
+        hint_folders: "fontLibrary.hintFolders" = "Drop a folder of fonts here or use Add › Add Folder";
     }
 }

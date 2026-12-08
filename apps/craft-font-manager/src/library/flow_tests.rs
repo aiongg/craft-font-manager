@@ -33,7 +33,7 @@ use crate::words::LibraryWords;
 const READ_WAIT: Duration = Duration::from_secs(20);
 
 /// A folder of its own under the system's temporary folder, removed when dropped.
-struct TempFolder(PathBuf);
+pub(super) struct TempFolder(PathBuf);
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
@@ -90,7 +90,7 @@ fn seen(fx: &Fixture) -> Vec<String> {
 }
 
 /// A temporary folder named for this process and `what`, empty.
-fn temp_folder(what: &str) -> TempFolder {
+pub(super) fn temp_folder(what: &str) -> TempFolder {
     let folder = TempFolder(std::env::temp_dir().join(format!("craft-font-manager-{what}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder.0);
     std::fs::create_dir_all(&folder.0).expect("the folder is made");
@@ -99,7 +99,7 @@ fn temp_folder(what: &str) -> TempFolder {
 
 /// A folder of two fonts, Hack and Ubuntu, and a library of it in a headless window, activating
 /// through `fake` with its ledger in `ledger`.
-fn open_library(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>) -> (Fixture, Shared) {
+pub(super) fn open_library(fonts: &TempFolder, ledger: &TempFolder, fake: &Arc<Fake>) -> (Fixture, Shared) {
     open_library_over(fonts, ledger, fake, Vec::new())
 }
 
