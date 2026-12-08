@@ -221,3 +221,39 @@ fn activating_a_collection_from_its_menu_activates_its_families_alone() {
     assert!(fake.registered().is_empty(), "nothing stays registered");
     assert_eq!(library.query_counts().active, 0);
 }
+
+#[test]
+fn a_family_s_styles_list_toggles_its_face_and_says_so() {
+    let (fonts, ledger) = (temp_folder("styles"), temp_folder("styles-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let hack = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        library.selection = Selection::single(hack.clone());
+        library.run(fx.ctx(), LibraryCommand::ShowStyles, FireSource::Key);
+        hack
+    };
+    fx.settle();
+    assert!(on_screen(&fx, "Styles of Hack") && on_screen(&fx, "Inactive"), "the styles list is shown: {:?}", seen(&fx));
+    assert!(!on_screen(&fx, "Ubuntu"), "the grid is replaced: {:?}", seen(&fx));
+
+    let toggle = fx.by_label("Activate Hack Regular").expect("the face's toggle is named for it");
+    fx.click(&toggle).settle();
+    {
+        let held = shared.borrow();
+        assert!(held.as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+    assert!(on_screen(&fx, "Active"), "the state words change: {:?}", seen(&fx));
+    assert!(!fake.registered().is_empty(), "the system registered the file");
+
+    assert!(fx.by_label("Back to Families").is_some(), "the back button is named");
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseStyles, FireSource::Key);
+    fx.settle();
+    let held = shared.borrow();
+    let library = held.as_ref().expect("open");
+    assert!(library.styles.open.is_none());
+    assert_eq!(library.selection.items, [hack], "the family stays selected");
+}

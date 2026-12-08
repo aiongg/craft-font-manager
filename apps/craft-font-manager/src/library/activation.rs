@@ -256,6 +256,8 @@ pub fn activity(state: &FaceState) -> FaceActivity {
 pub enum Target {
     /// These families.
     Families(Vec<FamilyKey>),
+    /// These faces.
+    Faces(Vec<FaceId>),
     /// The faces a sidebar view holds now.
     View(View),
 }
@@ -278,6 +280,7 @@ impl Library {
         let data = self.marks.data();
         match target {
             Target::Families(keys) => super::view::faces_of(&snapshot, keys),
+            Target::Faces(faces) => present(faces),
             Target::View(View::Collection(id)) => data.collections.iter().find(|c| c.id == *id).map_or_else(Vec::new, |c| present(&c.members)),
             Target::View(View::Tag(id)) => data.tags.iter().find(|t| t.id == *id).map_or_else(Vec::new, |t| present(&t.members)),
             Target::View(View::Favourites) => present(&data.favourites),
