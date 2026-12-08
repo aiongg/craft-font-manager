@@ -13,11 +13,13 @@ pub mod traits;
 pub mod watch;
 
 pub mod marks;
+pub mod query;
 
 pub use face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, ScannedFace};
 pub use id::{FaceId, FileKey, Stamp};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
-pub use scan::{FileEntry, Found, read_file, scan, walk};
+pub use query::{Counts, Problem, QueryEngine, RECENT_DAYS, Request, Results, SidebarItem, Sort, View, Warning};
+pub use scan::{FileEntry, Found, analyze_file, read_file, scan, walk};
 pub use service::{LibraryService, Options, Progress, Status, Wake};
 pub use snapshot::{Family, Replaced, Snapshot};
 pub use traits::{Class, Traits, analyze, family_tags, tag_names};

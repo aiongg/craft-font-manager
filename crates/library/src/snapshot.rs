@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, ScannedFace, fold};
 use crate::id::FaceId;
 use crate::scan::FileEntry;
+use crate::traits::{Traits, family_tags};
 
 /// The faces whose family names fold to one [`FamilyKey`].
 #[derive(Clone, Debug)]
@@ -20,6 +21,10 @@ pub struct Family {
     pub faces: Range<u32>,
     /// It holds more than one version of a face ([`FaceFlags::VERSIONS`]).
     pub versions: bool,
+    /// The automatic tags of its analyzed faces ([`family_tags`]).
+    pub auto_tags: u32,
+    /// The scripts any of its analyzed faces covers.
+    pub scripts: u128,
 }
 
 /// A face whose file changed under it: the same path, index and PostScript name now has a new id.
@@ -75,6 +80,8 @@ impl Snapshot {
             id: FaceId,
             copies: Vec<FaceCopy>,
             face: &'a ScannedFace,
+            /// The traits of the first copy that has them.
+            traits: Option<Traits>,
             family: String,
         }
         let mut drafts: Vec<Draft<'_>> = groups
@@ -85,7 +92,8 @@ impl Snapshot {
                     (root_of(path), path.as_os_str().len(), path.to_path_buf(), c.face)
                 });
                 let face = scanned(copies.first()?)?.1;
-                Some(Draft { id, copies, face, family: fold(&face.family) })
+                let traits = copies.iter().find_map(|c| scanned(c)?.1.traits);
+                Some(Draft { id, copies, face, traits, family: fold(&face.family) })
             })
             .collect();
         drafts.sort_by(|a, b| {
@@ -113,7 +121,7 @@ impl Snapshot {
             let at = u32::try_from(snapshot.faces.len()).unwrap_or(u32::MAX);
             if snapshot.families.last().is_none_or(|f| *f.key.0 != *draft.family) {
                 let key = FamilyKey(intern(&draft.family));
-                snapshot.families.push(Family { key, name: intern(&draft.face.family), faces: at..at, versions: false });
+                snapshot.families.push(Family { key, name: intern(&draft.face.family), faces: at..at, versions: false, auto_tags: 0, scripts: 0 });
             }
             let family = u32::try_from(snapshot.families.len() - 1).unwrap_or(u32::MAX);
             if let Some(f) = snapshot.families.last_mut() {
@@ -122,12 +130,12 @@ impl Snapshot {
             snapshot.by_id.insert(draft.id, at);
             snapshot.faces.push(FaceRecord {
                 id: draft.id,
-                scripts: 0,
+                scripts: draft.traits.map_or(0, |t| t.scripts),
                 style: intern(&draft.face.style),
                 family,
                 copies_start: u32::try_from(snapshot.copies.len()).unwrap_or(u32::MAX),
                 copies_len: u32::try_from(draft.copies.len()).unwrap_or(u32::MAX),
-                auto_tags: 0,
+                auto_tags: draft.traits.map_or(0, |t| t.auto_tags),
                 added_day: 0,
                 weight: draft.face.weight.round().clamp(1.0, 1000.0) as u16,
                 width: (draft.face.width * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16,
@@ -140,6 +148,9 @@ impl Snapshot {
         for family in &mut snapshot.families {
             let mut names: HashMap<String, u32> = HashMap::new();
             let members = drafts.get(family.faces.start as usize..family.faces.end as usize).unwrap_or_default();
+            let traits: Vec<Traits> = members.iter().filter_map(|d| d.traits).collect();
+            family.auto_tags = family_tags(&traits);
+            family.scripts = traits.iter().fold(0, |scripts, t| scripts | t.scripts);
             for (at, draft) in family.faces.clone().zip(members) {
                 let name = draft.face.postscript_name.as_deref().map_or_else(|| format!(" {}", fold(&draft.face.style)), fold);
                 if let Some(&other) = names.get(&name) {

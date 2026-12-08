@@ -2,11 +2,13 @@
 //! folders change, and publishes each change as a new [`Snapshot`].
 //!
 //! A start shows the cached index at once ([`crate::cache`]), then walks the folders and reads only
-//! the files that are new or whose [`crate::Stamp`] changed. The UI thread never waits on the
+//! the files that are new or whose [`crate::Stamp`] changed. Each file read is then analyzed
+//! ([`scan::analyze_file`]) a slice at a time while nothing else waits, so the traits and automatic
+//! tags of new fonts arrive in later snapshots. The UI thread never waits on the
 //! worker: [`LibraryService::snapshot`] holds a lock only to clone an `Arc`, and the worker calls
 //! the app's [`Wake`] after each publish or change of [`Status`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -33,6 +35,8 @@ const SETTLING: Duration = Duration::from_secs(5);
 const PARTIAL_PUBLISH: Duration = Duration::from_secs(1);
 /// How often a long scan reports its progress.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+/// How long the worker analyzes files before it looks for messages again.
+const ANALYZE_SLICE: Duration = Duration::from_millis(50);
 
 /// How a [`LibraryService`] runs.
 #[derive(Clone, Debug)]
@@ -181,6 +185,9 @@ struct Worker {
     unavailable: HashSet<PathBuf>,
     /// Files read lately, and when: polls look at them again until they stop changing.
     settling: HashMap<PathBuf, Instant>,
+    /// Files read but not yet analyzed, in the order read.
+    to_analyze: VecDeque<PathBuf>,
+    published_at: Instant,
     /// `files` or `roots` changed since the last publish.
     changed: bool,
     published: bool,
@@ -209,6 +216,8 @@ impl Worker {
             folders: HashMap::new(),
             unavailable: HashSet::new(),
             settling: HashMap::new(),
+            to_analyze: VecDeque::new(),
+            published_at: Instant::now(),
             changed: false,
             published: false,
             generation: 0,
@@ -228,7 +237,8 @@ impl Worker {
         let all = self.roots.clone();
         self.refresh(&all);
         loop {
-            let deadline = [self.hint_at, self.save_at, Some(self.next_poll)].into_iter().flatten().min().unwrap_or(self.next_poll);
+            let analyze = (!self.to_analyze.is_empty()).then(Instant::now);
+            let deadline = [analyze, self.hint_at, self.save_at, Some(self.next_poll)].into_iter().flatten().min().unwrap_or(self.next_poll);
             match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(Message::Roots(roots)) => self.set_roots(roots),
@@ -257,8 +267,32 @@ impl Worker {
             if self.save_at.is_some_and(|at| at <= Instant::now()) {
                 self.save();
             }
+            self.analyze_some();
         }
         self.save();
+    }
+
+    /// Analyzes the files waiting for it, for one slice of time; publishes what it found once a
+    /// second and when the last one is done.
+    fn analyze_some(&mut self) {
+        if self.to_analyze.is_empty() {
+            return;
+        }
+        let start = Instant::now();
+        while start.elapsed() < ANALYZE_SLICE && !self.stopping() {
+            let Some(path) = self.to_analyze.pop_front() else { break };
+            let Some(entry) = self.files.get(&path).filter(|e| !e.analyzed).cloned() else { continue };
+            // A file that changed since it was read is read again, and queued again, by the
+            // report or poll that sees the change.
+            if let Some(analyzed) = scan::analyze_file(&entry) {
+                self.files.insert(path, Arc::new(analyzed));
+                self.changed = true;
+                self.cache_behind();
+            }
+        }
+        if self.to_analyze.is_empty() || self.published_at.elapsed() >= PARTIAL_PUBLISH {
+            self.publish();
+        }
     }
 
     fn stopping(&self) -> bool {
@@ -276,6 +310,9 @@ impl Worker {
         self.first_seen = index.first_seen;
         for entry in index.files {
             if self.in_roots(&entry.key.path) {
+                if !entry.analyzed {
+                    self.to_analyze.push_back(entry.key.path.clone());
+                }
                 self.files.insert(entry.key.path.clone(), Arc::new(entry));
             }
         }
@@ -426,6 +463,9 @@ impl Worker {
             }
             match scan::read_file(path) {
                 Some(entry) => {
+                    if !entry.analyzed {
+                        self.to_analyze.push_back(path.clone());
+                    }
                     self.files.insert(path.clone(), Arc::new(entry));
                     self.settling.insert(path.clone(), Instant::now());
                 }
@@ -481,6 +521,7 @@ impl Worker {
         }
         self.changed = false;
         self.published = true;
+        self.published_at = Instant::now();
         // The status is set before the wake, so the frame it brings reads both.
         let progress = lock(&self.shared.status).progress;
         self.set_status(progress, false);
@@ -532,7 +573,7 @@ fn first_root<'a>(path: &Path, which: &'a [PathBuf]) -> Option<&'a PathBuf> {
 }
 
 /// The day of `time`, in days since 1970-01-01 (UTC).
-fn day_of(time: SystemTime) -> Option<u32> {
+pub(crate) fn day_of(time: SystemTime) -> Option<u32> {
     let date = DateTime::<Utc>::from(time).date_naive();
     u32::try_from(date.signed_duration_since(DateTime::UNIX_EPOCH.date_naive()).num_days()).ok()
 }

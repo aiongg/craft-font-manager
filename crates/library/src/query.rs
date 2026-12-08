@@ -1,0 +1,920 @@
+//! Queries over a [`Snapshot`] and the user's marks: the families a [`View`] holds, search over
+//! their names, smart filters, sorting, and the counts the sidebar shows.
+//!
+//! A [`QueryEngine`] keeps three layers of work and redoes one only when its inputs change:
+//!
+//! - per snapshot generation: each family's folded search text and its facets (automatic tags,
+//!   class, scripts, formats, variable, italic, number of styles, day added);
+//! - per generation, marks revision and day: the families of every collection and tag, of the
+//!   favourites, of Recent and of each smart filter asked for, and the sidebar counts;
+//! - the last result, by view, query and sort. A query that narrows the last one (each word of
+//!   the last query is inside a word of the new one, as while typing) filters the last result
+//!   instead of starting over.
+//!
+//! Results are family indices into the snapshot they came from, tagged with its generation;
+//! [`Results::keys`] maps them to [`FamilyKey`]s. Keep keys, never indices.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use chrono::{DateTime, NaiveDate};
+use craft::i18n::Folder;
+
+use crate::face::{FaceFlags, FamilyKey};
+use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule};
+use crate::service::day_of;
+use crate::snapshot::{Family, Snapshot};
+use crate::traits::{TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names};
+
+/// How many days [`View::Recent`] looks back unless [`QueryEngine::set_recent_days`] says
+/// otherwise.
+pub const RECENT_DAYS: u32 = 30;
+
+/// The automatic tags that name a design class.
+const CLASS_TAGS: u32 = TAG_SERIF | TAG_SLAB | TAG_SANS | TAG_SCRIPT | TAG_MONO | TAG_HANDWRITTEN | TAG_BLACKLETTER | TAG_DECORATIVE;
+
+/// The file formats a family's copies come in, by the names a smart-filter rule uses. A file
+/// without one of these extensions is a Mac suitcase.
+const FORMATS: [(&str, u8); 5] = [("ttf", 1), ("otf", 1 << 1), ("ttc", 1 << 2), ("otc", 1 << 3), ("suitcase", 1 << 4)];
+
+/// Which families to look at.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum View {
+    /// Every family.
+    #[default]
+    All,
+    /// Families with a face the library first saw in the last [`RECENT_DAYS`] days (or what
+    /// [`QueryEngine::set_recent_days`] set).
+    Recent,
+    /// Families with a favourite face.
+    Favourites,
+    /// Families with a face in the collection.
+    Collection(MarkId),
+    /// Families with a face that has the tag.
+    Tag(MarkId),
+    /// Families the smart filter matches.
+    SmartFilter(MarkId),
+    /// Families with a copy of a face in this folder or below it.
+    Folder(PathBuf),
+}
+
+/// The order of results. Ties are in name order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sort {
+    /// By folded family name.
+    #[default]
+    Name,
+    /// The family with the newest face first.
+    RecentlyAdded,
+    /// The family with the most faces first.
+    Styles,
+}
+
+/// What to show: a view, narrowed by a search, in an order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Request {
+    /// Which families to look at.
+    pub view: View,
+    /// Words that must all appear (folded, anywhere) in a family's names, styles, designers,
+    /// foundries or tag names.
+    pub query: String,
+    /// The order.
+    pub sort: Sort,
+}
+
+/// The families a [`Request`] found, as indices into [`Snapshot::families`] of the snapshot with
+/// [`Results::generation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Results {
+    generation: u64,
+    families: Arc<[u32]>,
+}
+
+impl Results {
+    /// The generation of the snapshot the indices belong to.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The indices into [`Snapshot::families`], in order; valid only for [`Results::generation`].
+    pub fn indices(&self) -> &[u32] {
+        &self.families
+    }
+
+    /// How many families were found.
+    pub fn len(&self) -> usize {
+        self.families.len()
+    }
+
+    /// Whether nothing was found.
+    pub fn is_empty(&self) -> bool {
+        self.families.is_empty()
+    }
+
+    /// The families found, from `snapshot`; nothing when it is another generation.
+    pub fn families<'a>(&'a self, snapshot: &'a Snapshot) -> impl Iterator<Item = &'a Family> + 'a {
+        let current = snapshot.generation == self.generation;
+        self.families.iter().filter(move |_| current).filter_map(|&i| snapshot.families.get(i as usize))
+    }
+
+    /// The keys of the families found, from `snapshot`; nothing when it is another generation.
+    pub fn keys<'a>(&'a self, snapshot: &'a Snapshot) -> impl Iterator<Item = &'a FamilyKey> + 'a {
+        self.families(snapshot).map(|f| &f.key)
+    }
+}
+
+/// How many families each sidebar entry holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Every family.
+    pub all: u32,
+    /// [`View::Recent`].
+    pub recent: u32,
+    /// [`View::Favourites`].
+    pub favourites: u32,
+    /// Each collection, tag and smart filter, by id.
+    pub marks: HashMap<MarkId, u32>,
+    /// Each library folder, by path.
+    pub folders: HashMap<PathBuf, u32>,
+}
+
+impl Counts {
+    /// The count of `view`; `None` for a folder that isn't a library folder, or an unknown id.
+    pub fn of(&self, view: &View) -> Option<u32> {
+        match view {
+            View::All => Some(self.all),
+            View::Recent => Some(self.recent),
+            View::Favourites => Some(self.favourites),
+            View::Collection(id) | View::Tag(id) | View::SmartFilter(id) => self.marks.get(id).copied(),
+            View::Folder(path) => self.folders.get(path).copied(),
+        }
+    }
+}
+
+/// A sidebar entry whose name matches a search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SidebarItem {
+    /// A collection.
+    Collection(MarkId),
+    /// A tag.
+    Tag(MarkId),
+    /// A smart filter.
+    SmartFilter(MarkId),
+    /// A library folder.
+    Folder(MarkId),
+}
+
+/// A smart-filter rule that can't be used: it matches nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Warning {
+    /// The smart filter.
+    pub filter: MarkId,
+    /// The rule's place in the filter's rules.
+    pub rule: usize,
+    /// What is wrong with it.
+    pub problem: Problem,
+}
+
+/// Why a smart-filter rule can't be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The field is one this version doesn't know.
+    UnknownField,
+    /// The comparison is one this version doesn't know.
+    UnknownOp,
+    /// The comparison doesn't apply to the field (`before` on a name, `contains` on a number).
+    WrongOp,
+    /// The value can't be read for the field: not a number, a date, a yes or no, or a known
+    /// class, automatic tag, script or format.
+    BadValue,
+    /// No collection, tag or folder has that id or name.
+    NoSuchMark,
+}
+
+/// Runs [`Request`]s and sidebar counts over snapshots and marks, keeping what it can between
+/// calls. One per view of the library; call it every frame.
+pub struct QueryEngine {
+    state: State,
+    last: Option<Last>,
+    sidebar: Option<(u64, Vec<String>, Vec<SidebarItem>)>,
+}
+
+impl QueryEngine {
+    /// An engine that folds text for search with `folder` (its locale decides how `I` folds),
+    /// with today from the system clock.
+    pub fn new(folder: Folder) -> QueryEngine {
+        let auto_names = tag_names().iter().map(|&(bit, name)| (bit, folder.key(name))).collect();
+        QueryEngine {
+            state: State {
+                folder,
+                today: day_of(SystemTime::now()).unwrap_or(0),
+                recent_days: RECENT_DAYS,
+                auto_names,
+                memo: Memo::default(),
+                library: None,
+                marked: None,
+            },
+            last: None,
+            sidebar: None,
+        }
+    }
+
+    /// Today, in days since 1970-01-01, for [`View::Recent`] and smart-filter dates. The app sets
+    /// it when the day changes.
+    pub fn set_today(&mut self, day: u32) {
+        self.state.today = day;
+    }
+
+    /// How many days [`View::Recent`] looks back.
+    pub fn set_recent_days(&mut self, days: u32) {
+        self.state.recent_days = days;
+    }
+
+    /// The families `request` finds in `snapshot` with `marks`.
+    pub fn results(&mut self, snapshot: &Snapshot, marks: &MarksStore, request: &Request) -> Results {
+        let data = marks.data();
+        let marked_key = self.state.prepare(snapshot, data, marks.revision());
+        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort };
+        let words = words(&self.state.folder, &request.query);
+        let last = self.last.take();
+        let results = match last {
+            Some(last) if last.key == key && last.words == words => last.results,
+            Some(last) if last.key == key && narrows(&last.words, &words) => {
+                let found = self.state.narrow(&words, &last.results.families);
+                Results { generation: snapshot.generation, families: found.into() }
+            }
+            _ => self.state.evaluate(snapshot, data, &request.view, &words, request.sort),
+        };
+        self.last = Some(Last { key, words, results: results.clone() });
+        results
+    }
+
+    /// The sidebar counts for `snapshot` with `marks`: every view, collection, tag, smart filter
+    /// and library folder.
+    pub fn counts(&mut self, snapshot: &Snapshot, marks: &MarksStore) -> &Counts {
+        let data = marks.data();
+        self.state.prepare(snapshot, data, marks.revision());
+        self.state.counts(snapshot, data)
+    }
+
+    /// The rules of smart filter `filter` that can't be used, and why.
+    pub fn warnings(&mut self, snapshot: &Snapshot, marks: &MarksStore, filter: MarkId) -> Vec<Warning> {
+        let data = marks.data();
+        self.state.prepare(snapshot, data, marks.revision());
+        self.state.filter(snapshot, data, filter).1
+    }
+
+    /// The collections, tags, smart filters and library folders whose names hold every word of
+    /// `query`, in sidebar order; none for an empty query.
+    pub fn sidebar_matches(&mut self, marks: &MarksStore, query: &str) -> &[SidebarItem] {
+        let words = words(&self.state.folder, query);
+        let revision = marks.revision();
+        let cached = self.sidebar.as_ref().is_some_and(|(r, w, _)| *r == revision && *w == words);
+        if !cached {
+            let items = sidebar_items(&self.state.folder, marks.data(), &words);
+            self.sidebar = Some((revision, words, items));
+        }
+        self.sidebar.as_ref().map(|(_, _, items)| items.as_slice()).unwrap_or_default()
+    }
+}
+
+/// What the cached marks layer was built for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MarkedKey {
+    generation: u64,
+    revision: u64,
+    today: u32,
+    recent_days: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResultKey {
+    marked: MarkedKey,
+    view: View,
+    sort: Sort,
+}
+
+struct Last {
+    key: ResultKey,
+    words: Vec<String>,
+    results: Results,
+}
+
+struct State {
+    folder: Folder,
+    today: u32,
+    recent_days: u32,
+    /// Each automatic tag's bit and folded name.
+    auto_names: Vec<(u32, String)>,
+    memo: Memo,
+    library: Option<Library>,
+    marked: Option<Marked>,
+}
+
+impl State {
+    /// Brings the generation and marks layers up to date.
+    fn prepare(&mut self, snapshot: &Snapshot, data: &LibraryData, revision: u64) -> MarkedKey {
+        if self.library.as_ref().is_none_or(|l| l.generation != snapshot.generation) {
+            self.library = Some(Library::build(snapshot, &self.folder, &mut self.memo));
+            self.marked = None;
+        }
+        let key = MarkedKey { generation: snapshot.generation, revision, today: self.today, recent_days: self.recent_days };
+        if self.marked.as_ref().is_none_or(|m| m.key != key)
+            && let Some(library) = &self.library
+        {
+            self.marked = Some(Marked::build(key, snapshot, data, library, &self.folder));
+        }
+        key
+    }
+
+    /// The families `view` holds, matched by `words`, in `sort` order.
+    fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], sort: Sort) -> Results {
+        let generation = snapshot.generation;
+        let bits = self.view(snapshot, data, view);
+        let State { library: Some(library), marked: Some(marked), auto_names, .. } = self else {
+            return Results { generation, families: Arc::from([]) };
+        };
+        let matchers = matchers(words, library, marked, auto_names);
+        let mut found: Vec<u32> = bits.iter().filter(|&i| matches(i, &matchers, library)).collect();
+        match sort {
+            Sort::Name => {}
+            Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
+            Sort::Styles => found.sort_by_key(|&i| (Reverse(library.facet(i).styles), i)),
+        }
+        Results { generation, families: found.into() }
+    }
+
+    /// Those of `families` that `words` match, in their order.
+    fn narrow(&self, words: &[String], families: &[u32]) -> Vec<u32> {
+        let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return Vec::new() };
+        let matchers = matchers(words, library, marked, &self.auto_names);
+        families.iter().copied().filter(|&i| matches(i, &matchers, library)).collect()
+    }
+
+    /// The families of `view`.
+    fn view(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View) -> Arc<Bits> {
+        let State { library: Some(library), marked: Some(marked), .. } = self else { return Arc::new(Bits::default()) };
+        match view {
+            View::All => Arc::clone(&library.all),
+            View::Recent => Arc::clone(&marked.recent),
+            View::Favourites => Arc::clone(&marked.favourites),
+            View::Collection(id) if data.collections.iter().any(|c| c.id == *id) => marked.group(*id, library.len()),
+            View::Tag(id) if data.tags.iter().any(|t| t.id == *id) => marked.group(*id, library.len()),
+            View::Collection(_) | View::Tag(_) => Arc::new(Bits::new(library.len())),
+            View::SmartFilter(id) => self.filter(snapshot, data, *id).0,
+            View::Folder(path) => library.folder(snapshot, path),
+        }
+    }
+
+    /// The families smart filter `id` matches (none for an unknown id), and its rules' problems.
+    fn filter(&mut self, snapshot: &Snapshot, data: &LibraryData, id: MarkId) -> (Arc<Bits>, Vec<Warning>) {
+        let State { library: Some(library), marked: Some(marked), folder, .. } = self else { return (Arc::new(Bits::default()), Vec::new()) };
+        if let Some((bits, warnings)) = marked.filters.get(&id) {
+            return (Arc::clone(bits), warnings.clone());
+        }
+        let n = library.len();
+        let mut warnings = Vec::new();
+        let bits = match data.smart_filters.iter().find(|f| f.id == id) {
+            None => Bits::new(n),
+            Some(filter) => {
+                let mut cx = RuleCx { snapshot, data, folder, library, today: marked.key.today, marked: &*marked };
+                let mut acc = if filter.all { Bits::full(n) } else { Bits::new(n) };
+                for (at, rule) in filter.rules.iter().enumerate() {
+                    let bits = cx.rule(rule).unwrap_or_else(|problem| {
+                        warnings.push(Warning { filter: id, rule: at, problem });
+                        Bits::new(n)
+                    });
+                    if filter.all { acc.and(&bits) } else { acc.or(&bits) }
+                }
+                acc
+            }
+        };
+        let bits = Arc::new(bits);
+        marked.filters.insert(id, (Arc::clone(&bits), warnings.clone()));
+        (bits, warnings)
+    }
+
+    fn counts(&mut self, snapshot: &Snapshot, data: &LibraryData) -> &Counts {
+        if self.marked.as_ref().is_some_and(|m| m.counts.is_none()) {
+            let mut marks = HashMap::new();
+            for id in data.smart_filters.iter().map(|f| f.id) {
+                marks.insert(id, self.filter(snapshot, data, id).0.count());
+            }
+            if let State { library: Some(library), marked: Some(marked), .. } = self {
+                for id in data.collections.iter().map(|c| c.id).chain(data.tags.iter().map(|t| t.id)) {
+                    marks.insert(id, marked.groups.get(&id).map_or(0, |b| b.count()));
+                }
+                let folders = data.folders.iter().map(|f| (f.path.clone(), library.folder(snapshot, &f.path).count())).collect();
+                marked.counts =
+                    Some(Counts { all: library.all.count(), recent: marked.recent.count(), favourites: marked.favourites.count(), marks, folders });
+            }
+        }
+        static EMPTY: std::sync::OnceLock<Counts> = std::sync::OnceLock::new();
+        self.marked.as_ref().and_then(|m| m.counts.as_ref()).unwrap_or_else(|| EMPTY.get_or_init(Counts::default))
+    }
+}
+
+/// One search word and the families it matches through their tags' names.
+struct Matcher<'a> {
+    word: &'a str,
+    tagged: Option<Bits>,
+}
+
+fn matchers<'a>(words: &'a [String], library: &Library, marked: &Marked, auto_names: &[(u32, String)]) -> Vec<Matcher<'a>> {
+    let n = library.len();
+    words
+        .iter()
+        .map(|word| {
+            let auto = auto_names.iter().filter(|(_, name)| name.contains(word.as_str())).fold(0, |mask, (bit, _)| mask | bit);
+            let mut tagged = (auto != 0).then(|| Bits::from_fn(n, |i| library.facet(i as u32).auto_tags & auto != 0));
+            for (id, _) in marked.tag_names.iter().filter(|(_, name)| name.contains(word.as_str())) {
+                if let Some(members) = marked.groups.get(id) {
+                    tagged.get_or_insert_with(|| Bits::new(n)).or(members);
+                }
+            }
+            Matcher { word, tagged }
+        })
+        .collect()
+}
+
+fn matches(family: u32, matchers: &[Matcher<'_>], library: &Library) -> bool {
+    let Some(text) = library.text.get(family as usize) else { return false };
+    matchers.iter().all(|m| text.key.contains(m.word) || m.tagged.as_ref().is_some_and(|b| b.get(family)))
+}
+
+/// The folded words of a query.
+fn words(folder: &Folder, query: &str) -> Vec<String> {
+    query.split_whitespace().map(|w| folder.key(w)).filter(|w| !w.is_empty()).collect()
+}
+
+/// Whether every family `new` matches is one `old` matches: each old word is inside a new one.
+fn narrows(old: &[String], new: &[String]) -> bool {
+    old.iter().all(|o| new.iter().any(|w| w.contains(o.as_str())))
+}
+
+fn sidebar_items(folder: &Folder, data: &LibraryData, words: &[String]) -> Vec<SidebarItem> {
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let hit = |name: &str| {
+        let name = folder.key(name);
+        words.iter().all(|w| name.contains(w.as_str()))
+    };
+    let collections = data.collections.iter().filter(|c| hit(&c.name)).map(|c| SidebarItem::Collection(c.id));
+    let tags = data.tags.iter().filter(|t| hit(&t.name)).map(|t| SidebarItem::Tag(t.id));
+    let filters = data.smart_filters.iter().filter(|f| hit(&f.name)).map(|f| SidebarItem::SmartFilter(f.id));
+    let folders = data.folders.iter().filter(|f| hit(&folder_name(&f.path))).map(|f| SidebarItem::Folder(f.id));
+    collections.chain(tags).chain(filters).chain(folders).collect()
+}
+
+/// The name a folder shows: its last component.
+fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy()).into_owned()
+}
+
+fn day_number(date: NaiveDate) -> Option<u32> {
+    u32::try_from(date.signed_duration_since(DateTime::UNIX_EPOCH.date_naive()).num_days()).ok()
+}
+
+/// Folded strings from the last generation, so a new one folds only the strings it adds.
+#[derive(Default)]
+struct Memo {
+    old: HashMap<Box<str>, Arc<str>>,
+    new: HashMap<Box<str>, Arc<str>>,
+}
+
+impl Memo {
+    fn start(&mut self) {
+        self.old = std::mem::take(&mut self.new);
+    }
+
+    fn fold(&mut self, folder: &Folder, s: &str) -> Arc<str> {
+        if let Some(folded) = self.new.get(s) {
+            return Arc::clone(folded);
+        }
+        let folded = self.old.remove(s).unwrap_or_else(|| folder.key(s).into());
+        self.new.insert(s.into(), Arc::clone(&folded));
+        folded
+    }
+
+    fn finish(&mut self) {
+        self.old = HashMap::new();
+    }
+}
+
+/// A family's folded text: `key` holds all of it for search, the rest is per field for smart
+/// filters.
+struct FamilyText {
+    key: String,
+    names: Vec<Arc<str>>,
+    designers: Vec<Arc<str>>,
+    foundries: Vec<Arc<str>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Facets {
+    auto_tags: u32,
+    scripts: u128,
+    formats: u8,
+    variable: bool,
+    italic: bool,
+    styles: u32,
+    /// The day the library first saw its newest face.
+    added: u32,
+}
+
+/// What a query needs to know of one snapshot generation.
+struct Library {
+    generation: u64,
+    text: Vec<FamilyText>,
+    facets: Vec<Facets>,
+    all: Arc<Bits>,
+    /// The families under each folder asked about.
+    folders: HashMap<PathBuf, Arc<Bits>>,
+}
+
+impl Library {
+    fn build(snapshot: &Snapshot, folder: &Folder, memo: &mut Memo) -> Library {
+        memo.start();
+        let formats: Vec<u8> = snapshot.files.iter().map(|f| format_of(&f.key.path)).collect();
+        let mut text = Vec::with_capacity(snapshot.families.len());
+        let mut facets = Vec::with_capacity(snapshot.families.len());
+        for family in &snapshot.families {
+            let push = |list: &mut Vec<Arc<str>>, folded: Arc<str>| {
+                if !folded.is_empty() && !list.contains(&folded) {
+                    list.push(folded);
+                }
+            };
+            let (mut names, mut styles, mut designers, mut foundries) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            push(&mut names, memo.fold(folder, &family.name));
+            let mut facet = Facets { auto_tags: family.auto_tags, scripts: family.scripts, ..Facets::default() };
+            for face in snapshot.faces_of(family) {
+                facet.styles += 1;
+                facet.added = facet.added.max(face.added_day);
+                facet.variable |= face.flags.contains(FaceFlags::VARIABLE);
+                facet.italic |= face.flags.contains(FaceFlags::ITALIC);
+                facet.scripts |= face.scripts;
+                facet.auto_tags |= face.auto_tags;
+                for copy in snapshot.copies(face) {
+                    facet.formats |= formats.get(copy.file as usize).copied().unwrap_or(0);
+                }
+                push(&mut styles, memo.fold(folder, &face.style));
+                let Some((_, scanned)) = snapshot.preferred(face) else { continue };
+                push(&mut names, memo.fold(folder, &scanned.family));
+                for name in &scanned.localized_families {
+                    push(&mut names, memo.fold(folder, name));
+                }
+                if let Some(designer) = &scanned.designer {
+                    push(&mut designers, memo.fold(folder, designer));
+                }
+                if let Some(foundry) = &scanned.manufacturer {
+                    push(&mut foundries, memo.fold(folder, foundry));
+                }
+            }
+            // Fields are kept apart by a line break, which no search word holds.
+            let mut key = String::from(&*family.key.0);
+            for part in names.iter().chain(&styles).chain(&designers).chain(&foundries) {
+                key.push('\n');
+                key.push_str(part);
+            }
+            text.push(FamilyText { key, names, designers, foundries });
+            facets.push(facet);
+        }
+        memo.finish();
+        let all = Arc::new(Bits::full(facets.len()));
+        Library { generation: snapshot.generation, text, facets, all, folders: HashMap::new() }
+    }
+
+    fn len(&self) -> usize {
+        self.facets.len()
+    }
+
+    fn facet(&self, family: u32) -> Facets {
+        self.facets.get(family as usize).copied().unwrap_or_default()
+    }
+
+    /// The families with a copy of a face under `path`.
+    fn folder(&mut self, snapshot: &Snapshot, path: &Path) -> Arc<Bits> {
+        if let Some(bits) = self.folders.get(path) {
+            return Arc::clone(bits);
+        }
+        let under: Vec<bool> = snapshot.files.iter().map(|f| f.key.path.starts_with(path)).collect();
+        let bits = Arc::new(Bits::from_fn(self.len(), |i| {
+            snapshot.families.get(i).is_some_and(|family| {
+                snapshot
+                    .faces_of(family)
+                    .iter()
+                    .any(|face| snapshot.copies(face).iter().any(|c| under.get(c.file as usize).copied().unwrap_or(false)))
+            })
+        }));
+        self.folders.insert(path.to_path_buf(), Arc::clone(&bits));
+        bits
+    }
+}
+
+fn format_of(path: &Path) -> u8 {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    FORMATS.iter().find(|(name, _)| ext.eq_ignore_ascii_case(name)).map_or(1 << 4, |(_, bit)| *bit)
+}
+
+/// What a query needs to know of the marks, for one generation, marks revision and day.
+struct Marked {
+    key: MarkedKey,
+    favourites: Arc<Bits>,
+    /// The families of each collection and tag.
+    groups: HashMap<MarkId, Arc<Bits>>,
+    /// Each tag's folded name.
+    tag_names: Vec<(MarkId, String)>,
+    recent: Arc<Bits>,
+    /// The smart filters asked for so far, with their problems.
+    filters: HashMap<MarkId, (Arc<Bits>, Vec<Warning>)>,
+    counts: Option<Counts>,
+}
+
+impl Marked {
+    fn build(key: MarkedKey, snapshot: &Snapshot, data: &LibraryData, library: &Library, folder: &Folder) -> Marked {
+        let n = library.len();
+        let families_of = |faces: &[crate::FaceId]| {
+            let mut bits = Bits::new(n);
+            for face in faces.iter().filter_map(|id| snapshot.face(*id)) {
+                bits.set(face.family as usize);
+            }
+            Arc::new(bits)
+        };
+        let groups = data
+            .collections
+            .iter()
+            .map(|c| (c.id, families_of(&c.members)))
+            .chain(data.tags.iter().map(|t| (t.id, families_of(&t.members))))
+            .collect();
+        let since = key.today.saturating_sub(key.recent_days);
+        let recent = Arc::new(Bits::from_fn(n, |i| library.facet(i as u32).added >= since));
+        Marked {
+            key,
+            favourites: families_of(&data.favourites),
+            groups,
+            tag_names: data.tags.iter().map(|t| (t.id, folder.key(&t.name))).collect(),
+            recent,
+            filters: HashMap::new(),
+            counts: None,
+        }
+    }
+
+    fn group(&self, id: MarkId, n: usize) -> Arc<Bits> {
+        self.groups.get(&id).cloned().unwrap_or_else(|| Arc::new(Bits::new(n)))
+    }
+}
+
+/// What a smart-filter rule is evaluated against.
+struct RuleCx<'a> {
+    snapshot: &'a Snapshot,
+    data: &'a LibraryData,
+    folder: &'a Folder,
+    library: &'a mut Library,
+    marked: &'a Marked,
+    today: u32,
+}
+
+impl RuleCx<'_> {
+    /// The families `rule` matches.
+    fn rule(&mut self, rule: &Rule) -> Result<Bits, Problem> {
+        let n = self.library.len();
+        let value = rule.value.trim();
+        let facets = &self.library.facets;
+        let by_facet = |keep: &dyn Fn(&Facets) -> bool| Bits::from_fn(n, |i| facets.get(i).is_some_and(keep));
+        match rule.field {
+            Field::Unknown => Err(Problem::UnknownField),
+            Field::Name | Field::Designer | Field::Foundry => {
+                let (whole, negate) = text_op(rule.op)?;
+                let needle = self.folder.key(value);
+                let field = rule.field;
+                let bits = Bits::from_fn(n, |i| {
+                    self.library.text.get(i).is_some_and(|t| {
+                        let list = match field {
+                            Field::Name => &t.names,
+                            Field::Designer => &t.designers,
+                            _ => &t.foundries,
+                        };
+                        list.iter().any(|s| if whole { **s == *needle } else { s.contains(needle.as_str()) })
+                    })
+                });
+                Ok(bits.negated(negate))
+            }
+            Field::Class | Field::AutoTag => {
+                let negate = has_op(rule.op)?;
+                let wanted = self.folder.key(value);
+                let classes = if rule.field == Field::Class { CLASS_TAGS } else { u32::MAX };
+                let mask =
+                    tag_names().iter().filter(|(bit, name)| bit & classes != 0 && self.folder.key(name) == wanted).fold(0, |m, (bit, _)| m | bit);
+                if mask == 0 {
+                    return Err(Problem::BadValue);
+                }
+                Ok(by_facet(&|f| f.auto_tags & mask != 0).negated(negate))
+            }
+            Field::Script => {
+                let negate = has_op(rule.op)?;
+                let bit = script_codes().find(|(code, _)| code.eq_ignore_ascii_case(value)).map(|(_, bit)| bit).ok_or(Problem::BadValue)?;
+                Ok(by_facet(&|f| f.scripts & bit != 0).negated(negate))
+            }
+            Field::Format => {
+                let negate = has_op(rule.op)?;
+                let bit = FORMATS.iter().find(|(name, _)| name.eq_ignore_ascii_case(value)).map(|(_, bit)| *bit).ok_or(Problem::BadValue)?;
+                Ok(by_facet(&|f| f.formats & bit != 0).negated(negate))
+            }
+            Field::Variable => {
+                let negate = yes_no_op(rule.op, value)?;
+                Ok(by_facet(&|f| f.variable).negated(negate))
+            }
+            Field::Favourite => {
+                let negate = yes_no_op(rule.op, value)?;
+                Ok(self.marked.favourites.as_ref().clone().negated(negate))
+            }
+            Field::Styles => {
+                let compare = compare_op(rule.op)?;
+                let wanted: u32 = value.parse().map_err(|_| Problem::BadValue)?;
+                Ok(by_facet(&|f| compare(f.styles, wanted)))
+            }
+            Field::Added => {
+                let compare = compare_op(rule.op)?;
+                let day = self.day(value).ok_or(Problem::BadValue)?;
+                Ok(by_facet(&|f| compare(f.added, day)))
+            }
+            Field::Tag | Field::Collection => {
+                let negate = has_op(rule.op)?;
+                let marks: Vec<(MarkId, &str)> = if rule.field == Field::Tag {
+                    self.data.tags.iter().map(|t| (t.id, t.name.as_str())).collect()
+                } else {
+                    self.data.collections.iter().map(|c| (c.id, c.name.as_str())).collect()
+                };
+                let id = self.find_mark(value, &marks).ok_or(Problem::NoSuchMark)?;
+                Ok(self.marked.group(id, n).as_ref().clone().negated(negate))
+            }
+            Field::Folder => {
+                let negate = has_op(rule.op)?;
+                if value.is_empty() {
+                    return Err(Problem::BadValue);
+                }
+                let path = match value.parse::<MarkId>() {
+                    Ok(id) => self.data.folders.iter().find(|f| f.id == id).map(|f| f.path.clone()).ok_or(Problem::NoSuchMark)?,
+                    Err(_) => PathBuf::from(value),
+                };
+                Ok(self.library.folder(self.snapshot, &path).as_ref().clone().negated(negate))
+            }
+        }
+    }
+
+    /// A collection or tag of `marks` by its id, else by its folded name.
+    fn find_mark(&self, value: &str, marks: &[(MarkId, &str)]) -> Option<MarkId> {
+        if let Ok(id) = value.parse::<MarkId>() {
+            return marks.iter().find(|(m, _)| *m == id).map(|(m, _)| *m);
+        }
+        let wanted = self.folder.key(value);
+        marks.iter().find(|(_, name)| self.folder.key(name) == wanted).map(|(m, _)| *m)
+    }
+
+    /// A rule's day: a date (`2026-01-31`), or a number of days before today.
+    fn day(&self, value: &str) -> Option<u32> {
+        if let Ok(days) = value.parse::<u32>() {
+            return Some(self.today.saturating_sub(days));
+        }
+        day_number(value.parse::<NaiveDate>().ok()?)
+    }
+}
+
+/// For a text field: whether `op` compares whole text, and whether it negates.
+fn text_op(op: Op) -> Result<(bool, bool), Problem> {
+    match op {
+        Op::Is => Ok((true, false)),
+        Op::IsNot => Ok((true, true)),
+        Op::Contains => Ok((false, false)),
+        Op::NotContains => Ok((false, true)),
+        Op::Before | Op::After => Err(Problem::WrongOp),
+        Op::Unknown => Err(Problem::UnknownOp),
+    }
+}
+
+/// For a set (classes, tags, scripts, …): whether `op` negates "has".
+fn has_op(op: Op) -> Result<bool, Problem> {
+    match op {
+        Op::Is | Op::Contains => Ok(false),
+        Op::IsNot | Op::NotContains => Ok(true),
+        Op::Before | Op::After => Err(Problem::WrongOp),
+        Op::Unknown => Err(Problem::UnknownOp),
+    }
+}
+
+/// For a yes-or-no field: whether the rule asks for "no". An empty value is "yes".
+fn yes_no_op(op: Op, value: &str) -> Result<bool, Problem> {
+    let negate = match op {
+        Op::Is => false,
+        Op::IsNot => true,
+        Op::Contains | Op::NotContains | Op::Before | Op::After => return Err(Problem::WrongOp),
+        Op::Unknown => return Err(Problem::UnknownOp),
+    };
+    let yes = match value.to_ascii_lowercase().as_str() {
+        "" | "yes" | "true" | "1" => true,
+        "no" | "false" | "0" => false,
+        _ => return Err(Problem::BadValue),
+    };
+    Ok(negate == yes)
+}
+
+/// For a number or a day: the comparison of a family's value with the rule's.
+fn compare_op(op: Op) -> Result<fn(u32, u32) -> bool, Problem> {
+    match op {
+        Op::Is => Ok(|a, b| a == b),
+        Op::IsNot => Ok(|a, b| a != b),
+        Op::Before => Ok(|a, b| a < b),
+        Op::After => Ok(|a, b| a > b),
+        Op::Contains | Op::NotContains => Err(Problem::WrongOp),
+        Op::Unknown => Err(Problem::UnknownOp),
+    }
+}
+
+/// A set of families, one bit each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Bits {
+    words: Vec<u64>,
+    len: usize,
+}
+
+impl Bits {
+    fn new(len: usize) -> Bits {
+        Bits { words: vec![0; len.div_ceil(64)], len }
+    }
+
+    fn full(len: usize) -> Bits {
+        Bits::new(len).negated(true)
+    }
+
+    fn from_fn(len: usize, mut keep: impl FnMut(usize) -> bool) -> Bits {
+        let mut bits = Bits::new(len);
+        for i in (0..len).filter(|&i| keep(i)) {
+            bits.set(i);
+        }
+        bits
+    }
+
+    fn set(&mut self, i: usize) {
+        if let Some(word) = self.words.get_mut(i / 64) {
+            *word |= 1 << (i % 64);
+        }
+    }
+
+    fn get(&self, i: u32) -> bool {
+        let i = i as usize;
+        self.words.get(i / 64).is_some_and(|w| (w >> (i % 64)) & 1 == 1)
+    }
+
+    fn and(&mut self, other: &Bits) {
+        for (a, b) in self.words.iter_mut().zip(&other.words) {
+            *a &= b;
+        }
+    }
+
+    fn or(&mut self, other: &Bits) {
+        for (a, b) in self.words.iter_mut().zip(&other.words) {
+            *a |= b;
+        }
+    }
+
+    /// The complement when `negate`, else the same set.
+    fn negated(mut self, negate: bool) -> Bits {
+        if negate {
+            for word in &mut self.words {
+                *word = !*word;
+            }
+            let tail = self.len % 64;
+            if tail != 0
+                && let Some(last) = self.words.last_mut()
+            {
+                *last &= (1 << tail) - 1;
+            }
+        }
+        self
+    }
+
+    fn count(&self) -> u32 {
+        self.words.iter().map(|w| w.count_ones()).sum()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        (0u32..).zip(&self.words).flat_map(|(n, &word)| {
+            let mut rest = word;
+            std::iter::from_fn(move || {
+                if rest == 0 {
+                    return None;
+                }
+                let bit = rest.trailing_zeros();
+                rest &= rest - 1;
+                Some(n * 64 + bit)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

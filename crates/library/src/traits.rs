@@ -1,6 +1,7 @@
 //! What a face's data says about its look: class, scripts, contrast, x-height, and the automatic
 //! tags derived from them. Pure functions over font bytes; nothing here touches the disk.
 
+use serde::{Deserialize, Serialize};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::TableProvider;
@@ -10,7 +11,7 @@ use skrifa::{FontRef, MetadataProvider};
 use crate::face::{FaceFlags, ScannedFace};
 
 /// The design class of a face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Class {
     /// Serif, bracketed or not.
     Serif,
@@ -31,7 +32,7 @@ pub enum Class {
 }
 
 /// What [`analyze`] found out about one face.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Traits {
     /// The design class, when the tables or the family name state one.
     pub class: Option<Class>,
@@ -480,6 +481,7 @@ mod tests {
             version: None,
             designer: None,
             manufacturer: None,
+            traits: None,
         };
         analyze(data, 0, &face).expect("fixture parses")
     }

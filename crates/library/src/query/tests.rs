@@ -1,0 +1,352 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use craft::i18n::Folder;
+
+use super::{QueryEngine, Request, Sort, View};
+use crate::face::{FaceFlags, ScannedFace};
+use crate::id::{FaceId, FileKey, Stamp};
+use crate::marks::{Field, MarkId, MarksStore, Op, Rule};
+use crate::scan::FileEntry;
+use crate::snapshot::Snapshot;
+use crate::traits::{Class, Traits};
+
+/// The day the synthetic library is looked at, in days since 1970.
+const TODAY: u32 = 20_000;
+
+/// SplitMix64: a small deterministic generator for synthetic data and random edits.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+const SYLLABLES: [&str; 24] = [
+    "ro", "bo", "ta", "sans", "li", "ber", "mon", "ser", "ka", "é", "ñe", "gro", "tesk", "di", "ne", "ma", "zen", "quo", "ö", "lu", "va", "ri", "co",
+    "dé",
+];
+const SUFFIXES: [&str; 6] = ["", " Sans", " Serif", " Mono", " Display", " Text"];
+const STYLES: [(&str, f32, bool); 8] = [
+    ("Thin", 100.0, false),
+    ("Light", 300.0, false),
+    ("Regular", 400.0, false),
+    ("Italic", 400.0, true),
+    ("Medium", 500.0, false),
+    ("Bold", 700.0, false),
+    ("Bold Italic", 700.0, true),
+    ("Black", 900.0, false),
+];
+const DESIGNERS: [&str; 6] = ["Ada Lindqvist", "Bruno Okafor", "Chiara Rossi", "Dmitri Volkov", "Émile Garnier", "Fumiko Sato"];
+const FOUNDRIES: [&str; 4] = ["Northtype", "Letterwerk", "Fonderie Sud", "Kitsune Type"];
+const CLASSES: [Class; 8] =
+    [Class::Serif, Class::Slab, Class::Sans, Class::Script, Class::Mono, Class::Handwritten, Class::Blackletter, Class::Decorative];
+
+fn word(rng: &mut Rng) -> String {
+    let n = 2 + rng.below(3);
+    let mut word: String = (0..n).map(|_| *rng.pick(&SYLLABLES)).collect();
+    if let Some(first) = word.chars().next() {
+        let upper: String = first.to_uppercase().collect();
+        word.replace_range(..first.len_utf8(), &upper);
+    }
+    word
+}
+
+/// The files of a synthetic library of about `faces` faces in families of one to eight styles,
+/// under three root folders, every face already analyzed.
+struct Synthetic {
+    roots: Vec<PathBuf>,
+    files: Vec<Arc<FileEntry>>,
+}
+
+impl Synthetic {
+    fn new(faces: usize, seed: u64) -> Synthetic {
+        let mut rng = Rng(seed);
+        let roots: Vec<PathBuf> = ["/library/a", "/library/b", "/library/c"].iter().map(PathBuf::from).collect();
+        let mut files = Vec::new();
+        let mut made = 0;
+        let mut family_no = 0;
+        while made < faces {
+            family_no += 1;
+            let family = format!("{}{}", word(&mut rng), rng.pick(&SUFFIXES));
+            let localized = if rng.chance(10) { vec![word(&mut rng)] } else { Vec::new() };
+            let designer = rng.pick(&DESIGNERS).to_string();
+            let foundry = rng.pick(&FOUNDRIES).to_string();
+            let class = *rng.pick(&CLASSES);
+            let scripts = 1 | (rng.next() as u128 & 0b1110) | if rng.chance(5) { 1 << 26 } else { 0 };
+            let variable = rng.chance(10);
+            let root = rng.pick(&roots).clone();
+            let folder = root.join(format!("f{family_no}"));
+            let styles = 1 + rng.below(8);
+            // The class tags are bits 0 to 7, in the order of `CLASSES`.
+            let class_bit = 1 << CLASSES.iter().position(|c| *c == class).unwrap_or(0);
+            let mut faces_of: Vec<ScannedFace> = Vec::new();
+            for (style, weight, italic) in STYLES.iter().take(styles) {
+                let extra = (rng.next() as u32) & (1 << 10 | 1 << 14 | 1 << 16);
+                let flags = FaceFlags::default().with(FaceFlags::ITALIC, *italic).with(FaceFlags::VARIABLE, variable);
+                let traits = Traits {
+                    class: Some(class),
+                    auto_tags: class_bit | extra | if variable { 1 << 8 } else { 0 } | if *italic { 1 << 9 } else { 0 },
+                    scripts,
+                    contrast: None,
+                    x_height: None,
+                    width_ratio: 1.0,
+                    weight: *weight as u16,
+                    italic: *italic,
+                    variable,
+                };
+                faces_of.push(ScannedFace {
+                    id: FaceId(u128::from(rng.next()) << 64 | u128::from(rng.next())),
+                    index: 0,
+                    family: family.clone(),
+                    localized_families: localized.clone(),
+                    style: (*style).to_owned(),
+                    postscript_name: Some(format!("{}-{}", family.replace(' ', ""), style.replace(' ', ""))),
+                    weight: *weight,
+                    width: 100.0,
+                    variations: Vec::new(),
+                    flags,
+                    version: None,
+                    designer: Some(designer.clone()),
+                    manufacturer: Some(foundry.clone()),
+                    traits: Some(traits),
+                });
+            }
+            made += faces_of.len();
+            let stamp = Stamp { len: 0, modified: None, platform: [0; 4] };
+            if rng.chance(15) {
+                for (index, face) in (0u32..).zip(&mut faces_of) {
+                    face.index = index;
+                }
+                let path = folder.join("family.ttc");
+                files.push(Arc::new(FileEntry { key: FileKey { path, stamp }, faces: faces_of, analyzed: true }));
+            } else {
+                for face in faces_of {
+                    let ext = if rng.chance(50) { "otf" } else { "ttf" };
+                    let path = folder.join(format!("{}.{ext}", face.postscript_name.as_deref().unwrap_or("face")));
+                    files.push(Arc::new(FileEntry { key: FileKey { path, stamp }, faces: vec![face], analyzed: true }));
+                }
+            }
+        }
+        Synthetic { roots, files }
+    }
+
+    /// Generation `generation` of the library with the files `keep` keeps, each face first seen
+    /// on a day within 90 days of [`TODAY`].
+    fn snapshot(&self, generation: u64, mut keep: impl FnMut(usize) -> bool) -> Snapshot {
+        let files = self.files.iter().enumerate().filter(|(i, _)| keep(*i)).map(|(_, f)| Arc::clone(f));
+        let mut snapshot = Snapshot::build(generation, &self.roots, files);
+        for face in &mut snapshot.faces {
+            face.added_day = TODAY - (face.id.0 % 90) as u32;
+        }
+        snapshot
+    }
+}
+
+fn new_engine() -> QueryEngine {
+    let mut engine = QueryEngine::new(Folder::new("en"));
+    engine.set_today(TODAY);
+    engine
+}
+
+fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
+    let data = marks.data();
+    let fields = [
+        Field::Name,
+        Field::Designer,
+        Field::Foundry,
+        Field::Class,
+        Field::AutoTag,
+        Field::Tag,
+        Field::Collection,
+        Field::Folder,
+        Field::Script,
+        Field::Format,
+        Field::Variable,
+        Field::Favourite,
+        Field::Styles,
+        Field::Added,
+        Field::Unknown,
+    ];
+    let ops = [Op::Is, Op::IsNot, Op::Contains, Op::NotContains, Op::Before, Op::After];
+    let field = *rng.pick(&fields);
+    let value = match field {
+        Field::Name => rng.pick(&SYLLABLES).to_string(),
+        Field::Designer => rng.pick(&DESIGNERS).to_string(),
+        Field::Foundry => rng.pick(&["type", "Northtype", "werk"]).to_string(),
+        Field::Class => rng.pick(&["serif", "sans", "Mono", "fancy"]).to_string(),
+        Field::AutoTag => rng.pick(&["light", "high contrast", "variable", "italic"]).to_string(),
+        Field::Tag => data.tags.get(rng.below(data.tags.len() + 1)).map_or_else(|| "nope".to_owned(), |t| t.name.clone()),
+        Field::Collection => data.collections.get(rng.below(data.collections.len() + 1)).map_or_else(|| MarkId(7).to_string(), |c| c.id.to_string()),
+        Field::Folder => rng.pick(&["/library/a", "/library/b/f3", ""]).to_string(),
+        Field::Script => rng.pick(&["Latn", "grek", "Hani", "Xxxx"]).to_string(),
+        Field::Format => rng.pick(&["otf", "TTC", "woff"]).to_string(),
+        Field::Variable | Field::Favourite => rng.pick(&["", "no", "maybe"]).to_string(),
+        Field::Styles => rng.pick(&["1", "4", "x"]).to_string(),
+        Field::Added => rng.pick(&["10", "2024-09-01", "soon"]).to_string(),
+        Field::Unknown => String::new(),
+    };
+    Rule { field, op: *rng.pick(&ops), value }
+}
+
+#[test]
+fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
+    let library = Synthetic::new(600, 11);
+    let mut rng = Rng(5);
+    let mut marks = MarksStore::in_memory();
+    for root in &library.roots {
+        marks.add_folder(root.clone()).unwrap();
+    }
+    for name in ["Wedding", "Posters"] {
+        marks.create_collection(name, 0).unwrap();
+    }
+    for name in ["clean", "retro", "body text"] {
+        marks.create_tag(name).unwrap();
+    }
+    let mut generation = 1;
+    let mut snapshot = library.snapshot(generation, |_| true);
+    let mut engine = new_engine();
+    let mut request = Request::default();
+    let mut found_some = 0;
+    for step in 0..400 {
+        let data = marks.data().clone();
+        let face = |rng: &mut Rng, snapshot: &Snapshot| snapshot.faces[rng.below(snapshot.faces.len())].id;
+        match rng.below(16) {
+            0 => {
+                generation += 1;
+                let seed = rng.next();
+                snapshot = library.snapshot(generation, |i| !(seed ^ i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15).is_multiple_of(10));
+            }
+            1 => {
+                marks.toggle_favourite(face(&mut rng, &snapshot)).unwrap();
+            }
+            2 => {
+                let faces: Vec<FaceId> = (0..1 + rng.below(20)).map(|_| face(&mut rng, &snapshot)).collect();
+                if rng.chance(50) {
+                    let id = rng.pick(&data.collections).id;
+                    if rng.chance(70) { marks.add_to_collection(id, &faces) } else { marks.remove_from_collection(id, &faces) }.unwrap();
+                } else {
+                    let id = rng.pick(&data.tags).id;
+                    if rng.chance(70) { marks.add_to_tag(id, &faces) } else { marks.remove_from_tag(id, &faces) }.unwrap();
+                }
+            }
+            3 => {
+                let tag = rng.pick(&data.tags).id;
+                marks.rename_tag(tag, &format!("{} tag", rng.pick(&SYLLABLES))).unwrap();
+            }
+            4 => {
+                let rules = (0..1 + rng.below(3)).map(|_| random_rule(&mut rng, &marks)).collect();
+                let all = rng.chance(50);
+                match data.smart_filters.get(rng.below(data.smart_filters.len() + 1)) {
+                    Some(filter) if data.smart_filters.len() > 3 => marks.edit_filter(filter.id, &filter.name, all, rules).unwrap(),
+                    _ => {
+                        marks.create_filter(&format!("filter {step}"), all, rules).unwrap();
+                    }
+                }
+            }
+            5 => {
+                request.view = match rng.below(8) {
+                    0 => View::All,
+                    1 => View::Recent,
+                    2 => View::Favourites,
+                    3 => View::Collection(rng.pick(&data.collections).id),
+                    4 => View::Tag(rng.pick(&data.tags).id),
+                    5 => data.smart_filters.first().map_or(View::SmartFilter(MarkId(1)), |_| View::SmartFilter(rng.pick(&data.smart_filters).id)),
+                    6 => View::Folder(PathBuf::from(format!("/library/b/f{}", rng.below(60)))),
+                    _ => View::Folder(rng.pick(&library.roots).clone()),
+                };
+            }
+            6 => request.sort = *rng.pick(&[Sort::Name, Sort::RecentlyAdded, Sort::Styles]),
+            7 => engine.set_today(TODAY + rng.below(3) as u32),
+            8 | 9 => {
+                request.query.pop();
+            }
+            10 => request.query = String::new(),
+            11 | 12 => request.query.push_str(rng.pick(&SYLLABLES)),
+            _ => request.query.push(*rng.pick(&['a', 'e', 'o', 'r', 's', 'n', 't', ' ', 'é', 'Ö'])),
+        }
+
+        let mut fresh = new_engine();
+        fresh.set_today(engine.state.today);
+        let cached = engine.results(&snapshot, &marks, &request);
+        assert_eq!(cached, fresh.results(&snapshot, &marks, &request), "step {step}: {request:?}");
+        found_some += usize::from(!cached.is_empty() && !request.query.trim().is_empty());
+        assert_eq!(engine.counts(&snapshot, &marks), fresh.counts(&snapshot, &marks), "step {step}");
+        assert_eq!(engine.sidebar_matches(&marks, &request.query), fresh.sidebar_matches(&marks, &request.query), "step {step}");
+        for filter in &marks.data().smart_filters {
+            assert_eq!(engine.warnings(&snapshot, &marks, filter.id), fresh.warnings(&snapshot, &marks, filter.id), "step {step}");
+        }
+    }
+    assert!(found_some > 40, "the searches found too little to test: {found_some}");
+}
+
+#[test]
+#[ignore = "timing bench over 20k faces; run with --release -- --ignored --nocapture"]
+fn bench_twenty_thousand_faces() {
+    let library = Synthetic::new(20_000, 3);
+    let snapshot = library.snapshot(1, |_| true);
+    let mut marks = MarksStore::in_memory();
+    for root in &library.roots {
+        marks.add_folder(root.clone()).unwrap();
+    }
+    let collection = marks.create_collection("Favourites for posters", 0).unwrap();
+    let faces: Vec<FaceId> = snapshot.faces.iter().step_by(7).map(|f| f.id).collect();
+    marks.add_to_collection(collection, &faces).unwrap();
+    let tag = marks.create_tag("retro").unwrap();
+    marks.add_to_tag(tag, &faces[..faces.len() / 2]).unwrap();
+    let rules = vec![
+        Rule { field: Field::Class, op: Op::Is, value: "sans".into() },
+        Rule { field: Field::Styles, op: Op::After, value: "3".into() },
+        Rule { field: Field::Designer, op: Op::Contains, value: "rossi".into() },
+    ];
+    let filter = marks.create_filter("Big sans", true, rules).unwrap();
+    println!("{} faces in {} families", snapshot.faces.len(), snapshot.families.len());
+
+    let mut engine = new_engine();
+    let time = |label: &str, run: &mut dyn FnMut() -> usize| {
+        let start = Instant::now();
+        let n = run();
+        println!("{label:<44} {:>9.3} ms  ({n})", start.elapsed().as_secs_f64() * 1000.0);
+    };
+    let mut request = Request::default();
+    time("first query (builds the generation layer)", &mut || engine.results(&snapshot, &marks, &request).len());
+    for query in ["r", "ro", "rob", "robo", "robo b", "robo bo"] {
+        request.query = query.into();
+        time(&format!("typed {query:?}"), &mut || engine.results(&snapshot, &marks, &request).len());
+    }
+    request.query = "dé light".into();
+    time("new query \"dé light\"", &mut || engine.results(&snapshot, &marks, &request).len());
+    time("same request again", &mut || engine.results(&snapshot, &marks, &request).len());
+    request.sort = Sort::RecentlyAdded;
+    time("sorted by recently added", &mut || engine.results(&snapshot, &marks, &request).len());
+    request = Request { view: View::SmartFilter(filter), ..Request::default() };
+    time("smart filter view", &mut || engine.results(&snapshot, &marks, &request).len());
+    time("sidebar counts", &mut || engine.counts(&snapshot, &marks).marks.len());
+    time("sidebar counts, cached", &mut || engine.counts(&snapshot, &marks).marks.len());
+    marks.toggle_favourite(snapshot.faces[0].id).unwrap();
+    time("counts after a marks change", &mut || engine.counts(&snapshot, &marks).marks.len());
+    let next = library.snapshot(2, |i| !i.is_multiple_of(50));
+    request = Request { query: "sans".into(), ..Request::default() };
+    time("new generation, query \"sans\"", &mut || engine.results(&next, &marks, &request).len());
+    time("counts for the new generation", &mut || engine.counts(&next, &marks).marks.len());
+    let mut cold = super::QueryEngine::new(Folder::new("en"));
+    time("new generation in a cold engine", &mut || cold.results(&next, &marks, &request).len());
+}
