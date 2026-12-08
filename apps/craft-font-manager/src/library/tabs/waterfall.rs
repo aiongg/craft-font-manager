@@ -46,7 +46,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let Some(face) = faces.iter().find(|face| face.id == pick) else { return };
 
     let view = &library.view;
-    let (inverted, text) = (view.inverted, samples::for_family(&view.sample, family.scripts, &family.own_sample));
+    let (inverted, text) = (view.inverted, samples::for_family(&view.sample, family.scripts, &family.own_sample, samples::Pick::of(view)));
     let loader = library.faces.clone();
     let features: Vec<_> = preview.features.iter().map(|(tag, value)| (*tag, *value)).collect();
     let coords: Vec<_> = preview.coords.iter().map(|(tag, value)| (*tag, *value)).collect();

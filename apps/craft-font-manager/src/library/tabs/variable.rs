@@ -108,7 +108,10 @@ fn axes(
 /// The family's sample in the face with the preview's coordinates.
 fn sample(ui: &mut Ui, library: &Library, words: &LibraryWords, snapshot: &Snapshot, family: &Family, face: &FaceRecord, preview: &Preview) {
     let scripts = snapshot.faces_of(family).iter().fold(0, |all, face| all | face.scripts);
-    let text = preview.tester_text.clone().unwrap_or_else(|| samples::for_family(&library.view.sample, scripts, &family.own_sample).to_owned());
+    let text = preview
+        .tester_text
+        .clone()
+        .unwrap_or_else(|| samples::for_family(&library.view.sample, scripts, &family.own_sample, samples::Pick::of(&library.view)).to_owned());
     let coords: Vec<(Tag, f32)> = preview.coords.iter().map(|(&tag, &value)| (tag, value)).collect();
     let features: Vec<(Tag, u32)> = preview.features.iter().map(|(&tag, &value)| (tag, value)).collect();
     let loader = library.faces.clone();
