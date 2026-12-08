@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 craft = { workspace = true, default-features = false, features = ["font-catalog", "font-os-windows", "atomic", "settings", "platform"] }
 craft-font-library = { path = "../library" }
+log = { workspace = true }
 serde = { workspace = true }
 serde_json = "1"
 sha2 = "0.11"

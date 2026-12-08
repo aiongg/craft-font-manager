@@ -85,41 +85,45 @@ impl FileKey {
 
 /// A path as the system's own bytes, so a name that isn't valid UTF-8 serializes too: Unix bytes,
 /// Windows UTF-16 code units (little-endian).
-pub(crate) mod path_bytes {
+pub mod path_bytes {
     use std::fmt;
     use std::path::{Path, PathBuf};
 
     use serde::de::{self, SeqAccess, Visitor};
     use serde::{Deserializer, Serializer};
 
-    pub(crate) fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    /// Writes `path` as bytes.
+    pub fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_bytes(&to_bytes(path))
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PathBuf, D::Error> {
+    /// Reads a path written by [`serialize`].
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PathBuf, D::Error> {
         deserializer.deserialize_byte_buf(BytesVisitor)
     }
 
+    /// The path's bytes as [`serialize`] writes them.
     #[cfg(unix)]
-    fn to_bytes(path: &Path) -> Vec<u8> {
+    pub fn to_bytes(path: &Path) -> Vec<u8> {
         use std::os::unix::ffi::OsStrExt;
         path.as_os_str().as_bytes().to_vec()
     }
 
+    /// The path [`to_bytes`] gave these bytes for; `None` when they aren't one on this system.
     #[cfg(unix)]
-    fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStringExt;
         Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
     }
 
     #[cfg(windows)]
-    fn to_bytes(path: &Path) -> Vec<u8> {
+    pub fn to_bytes(path: &Path) -> Vec<u8> {
         use std::os::windows::ffi::OsStrExt;
         path.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect()
     }
 
     #[cfg(windows)]
-    fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
         use std::os::windows::ffi::OsStringExt;
         let (pairs, rest) = bytes.as_chunks::<2>();
         if !rest.is_empty() {
@@ -130,12 +134,12 @@ pub(crate) mod path_bytes {
     }
 
     #[cfg(not(any(unix, windows)))]
-    fn to_bytes(path: &Path) -> Vec<u8> {
+    pub fn to_bytes(path: &Path) -> Vec<u8> {
         path.to_string_lossy().into_owned().into_bytes()
     }
 
     #[cfg(not(any(unix, windows)))]
-    fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
         String::from_utf8(bytes).ok().map(PathBuf::from)
     }
 
