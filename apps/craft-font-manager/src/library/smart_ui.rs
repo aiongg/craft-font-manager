@@ -548,7 +548,7 @@ fn ask_delete(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords,
             .paragraph(words.smart_delete_note.clone())
             .button(PromptChoice::Proceed, words.smart_delete.clone())
             .button(PromptChoice::Cancel, cancel.clone())
-            .tag(Box::new(DeleteFilter(id))),
+            .tag(DeleteFilter(id)),
     );
 }
 

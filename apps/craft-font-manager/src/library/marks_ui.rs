@@ -212,7 +212,7 @@ fn ask_delete(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords,
             .paragraph(words.delete_holds.text(count, &formatted))
             .button(PromptChoice::Proceed, words.delete.clone())
             .button(PromptChoice::Cancel, cancel.clone())
-            .tag(Box::new(DeleteMark(mark))),
+            .tag(DeleteMark(mark)),
     );
 }
 
