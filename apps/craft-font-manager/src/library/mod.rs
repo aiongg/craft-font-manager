@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use craft::egui::Context;
 use craft::behavior::Selection;
+use craft::egui::Context;
 use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::Folder;
 use craft::settings::SaveStatus;
