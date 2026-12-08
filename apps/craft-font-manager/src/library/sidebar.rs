@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use craft::behavior::{DisplayOrder, ItemSource, Selection, SelectionChange};
+use craft::behavior::{DisplayOrder, EditEvent, ItemSource, Selection, SelectionChange};
 use craft::egui::Ui;
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
@@ -15,7 +15,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Label};
 use craft_font_library::{Counts, MarkId, View};
 
-use super::{Action, Library, Place, Source};
+use super::{Action, Library, Place, Source, marks_ui};
 use crate::words::LibraryWords;
 
 /// A section of the sidebar.
@@ -55,6 +55,12 @@ impl SidebarState {
             open.set(&Row::Head(head), true);
         }
         SidebarState { open, revision: 0 }
+    }
+
+    /// Opens the section `head`, so a row new in it shows.
+    pub(super) fn reveal(&mut self, head: Head) {
+        self.open.set(&Row::Head(head), true);
+        self.revision += 1;
     }
 }
 
@@ -196,27 +202,55 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let shown_rows = Shown(shown(&rows, &library.sidebar.open));
     let mut selection = Selection::single(row_of(&library.place));
     Stack::new().sizing(Sizing::RoleWidth(LeastWidth::DockColumn)).label(words.sidebar.clone()).show(ui, |ui, _| {
-        let out = List::new(words.places.clone()).tree(true).selection(Bind::bound(&mut selection)).show_items(ui, &shown_rows, &mut |key, item| {
-            let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
-            let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
-            if entry.group {
-                row = row.group(library.sidebar.open.is_open(key));
-            }
-            if matches!(key, Row::Head(_)) {
-                row = row.strong(true);
-            }
-            if entry.unavailable {
-                row = row.ink(RowInk::Muted).trailing(words.unavailable.clone());
-            } else if let Some(count) = entry.count {
-                row = row.trailing(count.to_string());
-            }
-            row
-        });
+        marks_ui::start_rename(ui.ctx(), library);
+        let colours = marks_ui::palette(ui.ctx());
+        let writable = library.marks().read_only().is_none();
+        let out = List::new(words.places.clone())
+            .id(marks_ui::sidebar_list())
+            .tree(true)
+            .rename(true)
+            .can_rename(|key: &Row| matches!(key, Row::View(View::Collection(_) | View::Tag(_))))
+            .takes_drop(marks_ui::drop_kind(writable))
+            .selection(Bind::bound(&mut selection))
+            .show_items(ui, &shown_rows, &mut |key, item| {
+                let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
+                let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
+                if entry.group {
+                    row = row.group(library.sidebar.open.is_open(key));
+                }
+                if matches!(key, Row::Head(_)) {
+                    row = row.strong(true);
+                }
+                if let Row::View(View::Collection(id)) = key
+                    && let Some(c) = library.marks().data().collections.iter().find(|c| c.id == *id)
+                {
+                    let at = usize::from(c.colour) % colours.len().max(1);
+                    if let Some((chip, _)) = colours.get(at) {
+                        row = row.label_chip(*chip, words.colour_n.fill(&[("n", &(at + 1).to_string())]));
+                    }
+                }
+                if entry.unavailable {
+                    row = row.ink(RowInk::Muted).trailing(words.unavailable.clone());
+                } else if let Some(count) = entry.count {
+                    row = row.trailing(count.to_string());
+                }
+                row
+            });
         for event in &out.events {
             match event {
                 CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                     if let Some(place) = keys.last().and_then(place_of) {
                         library.place = place;
+                    }
+                }
+                CollectionEvent::Rename(EditEvent::Commit { after, .. }) => {
+                    if let Some(mark) = marks_ui::mark_of(&after.key) {
+                        library.ask(Action::Marks(marks_ui::Request::Rename(mark, after.name.clone())));
+                    }
+                }
+                CollectionEvent::Dropped { at, payload, .. } => {
+                    if let Some(action) = marks_ui::dropped(at, payload) {
+                        library.ask(action);
                     }
                 }
                 CollectionEvent::Open(change) => {
@@ -235,6 +269,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 }
             });
         }
+        marks_ui::sidebar_menu(ui, library, &words, out.menu.as_ref(), &out.response);
         if Button::new(words.add_folder.clone()).show(ui).clicked() {
             library.ask(Action::PickFolder);
         }
@@ -270,8 +305,11 @@ pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &Li
 pub(super) fn take_remove_answer(library: &mut Library, dialogs: &mut DialogHost) {
     if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>()
         && answer.choice == PromptChoice::Proceed
-        && let Some(RemoveFolder(id)) = answer.take_tag::<RemoveFolder>()
     {
-        library.remove_folder(id);
+        if let Some(RemoveFolder(id)) = answer.take_tag::<RemoveFolder>() {
+            library.remove_folder(id);
+        } else {
+            marks_ui::confirmed(library, &mut answer);
+        }
     }
 }
