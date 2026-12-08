@@ -1281,6 +1281,7 @@ name = "craft-font-library"
 version = "0.1.0"
 dependencies = [
  "craft",
+ "epaint_default_fonts",
  "log",
  "notify",
  "postcard",
