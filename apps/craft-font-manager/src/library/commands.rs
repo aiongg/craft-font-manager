@@ -49,12 +49,6 @@ pub enum LibraryCommand {
     /// Deactivate the selected families when all their faces are active, else activate them.
     #[command(label = "Toggle Active", icon = "success")]
     ToggleActive,
-    /// Show the styles of the selected family, or of the family a context menu was opened on.
-    #[command(label = "Show Styles", icon = "list")]
-    ShowStyles,
-    /// Close the styles list and show the families again.
-    #[command(label = "Back to Families", icon = "chevron_left", default = "Escape")]
-    CloseStyles,
     /// Deactivate every font the app activated.
     #[command(label = "Deactivate All Now", icon = "circle")]
     DeactivateAll,
@@ -73,11 +67,12 @@ pub enum LibraryCommand {
     /// Show the sidebar beside the families, or hide it.
     #[command(label = "Show Sidebar", icon = "panel_left", default = "Cmd+Alt+S")]
     ToggleSidebar,
-    /// Show the details pane of the selected family again after it was closed.
+    /// Show the details pane of the selected family again after it was closed, or of the family
+    /// a context menu was opened on.
     #[command(label = "Show Details", icon = "info", default = "Cmd+I")]
     ShowDetails,
     /// Close the details pane; the family stays selected.
-    #[command(label = "Close Details", icon = "close")]
+    #[command(label = "Close Details", icon = "close", default = "Escape")]
     CloseDetails,
     /// Set the sample size and the sample text back to their defaults.
     #[command(label = "Reset Preview", icon = "reset")]
@@ -90,7 +85,6 @@ struct StatesKey {
     writable: bool,
     in_library: bool,
     selected: bool,
-    styles_open: bool,
     sidebar_shown: bool,
     details_shown: bool,
     /// The sample size and text are their defaults.
@@ -118,7 +112,6 @@ impl Commands {
             writable: library.marks().read_only().is_none(),
             in_library: matches!(library.place, Place::Library(_)),
             selected: !library.selection.items.is_empty(),
-            styles_open: library.styles.open.is_some(),
             sidebar_shown: library.sidebar_shown(),
             details_shown: library.details_family().is_some(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
@@ -138,10 +131,8 @@ impl Commands {
             states.set(LibraryCommand::NewCollection, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
-            states.set(LibraryCommand::CloseStyles, CommandState::new().enabled(key.styles_open));
-            states.set(LibraryCommand::ShowStyles, CommandState::new().enabled(key.in_library));
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
-            states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.in_library && key.selected && !key.details_shown));
+            states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.in_library && key.selected));
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.in_library && !key.preview_default));
             // A context menu gives these a target of its own, so they don't wait for a selection.
@@ -190,8 +181,6 @@ impl Library {
                 let target = menu.unwrap_or_else(|| Target::Families(self.selection.items.clone()));
                 self.change_activation(&target, change);
             }
-            LibraryCommand::ShowStyles => self.open_styles_for_command(source == FireSource::Menu),
-            LibraryCommand::CloseStyles => self.close_styles(),
             LibraryCommand::DeactivateAll => self.deactivate_all(),
             LibraryCommand::ForgetMissing => self.activation.request(ActivationRequest::ForgetMissing),
             LibraryCommand::RetryActivation => self.activation.request(ActivationRequest::RetryActivation),
@@ -200,7 +189,7 @@ impl Library {
             LibraryCommand::ToggleSidebar => {
                 self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
             }
-            LibraryCommand::ShowDetails => self.details.closed_on = None,
+            LibraryCommand::ShowDetails => self.show_details(source == FireSource::Menu),
             LibraryCommand::CloseDetails => self.details.closed_on = self.selection_lead(),
             LibraryCommand::ResetPreview => {
                 self.view.size = SAMPLE_SIZE;

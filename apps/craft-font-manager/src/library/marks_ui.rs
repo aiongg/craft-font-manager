@@ -365,6 +365,19 @@ pub(super) fn family_menu(
 ) {
     let Some(request) = request else { return };
     let keys = if library.selection.contains(&request.key) { library.selection.items.clone() } else { vec![request.key.clone()] };
+    family_menu_over(ui, library, snapshot, Menu::context(words.family_menu.clone(), response), request.key.clone(), keys, words);
+}
+
+/// The family menu as `menu` shows it, over the families `keys`; Show Details shows `lead`.
+pub(super) fn family_menu_over(
+    ui: &mut Ui,
+    library: &mut Library,
+    snapshot: &Snapshot,
+    menu: Menu<'_>,
+    lead: FamilyKey,
+    keys: Vec<FamilyKey>,
+    words: &LibraryWords,
+) {
     let faces = super::view::faces_of(snapshot, &keys);
     let off = library.marks.read_only().is_some();
     let (collections, tags) = mark_names(library);
@@ -375,10 +388,10 @@ pub(super) fn family_menu(
     };
     let mut asks: Vec<Request> = Vec::new();
     let mut activation = false;
-    Menu::context(words.family_menu.clone(), response).show(ui, |ui, _| {
+    menu.show(ui, |ui, _| {
         activation = super::sidebar::activation_items(ui);
-        if MenuItem::command(LibraryCommand::ShowStyles).show(ui).ran {
-            library.menu_target = Some(Target::Families(vec![request.key.clone()]));
+        if MenuItem::command(LibraryCommand::ShowDetails).show(ui).ran {
+            library.menu_target = Some(Target::Families(vec![lead.clone()]));
         }
         Divider::horizontal().show(ui);
         let sections =

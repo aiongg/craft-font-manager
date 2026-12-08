@@ -162,7 +162,7 @@ pub struct Library {
     pub(crate) activation: activation::Activation,
     /// What the activation command a context menu ran acts on.
     pub(crate) menu_target: Option<activation::Target>,
-    /// The styles list of a family, when it shows in place of the grid.
+    /// What the details pane's Styles tab keeps between frames.
     pub(crate) styles: styles::State,
     /// What the activation dialogs, notices and settings keep between frames.
     pub(crate) activation_ui: activation_ui::State,

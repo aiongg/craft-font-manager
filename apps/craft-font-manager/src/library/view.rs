@@ -190,9 +190,6 @@ impl ItemSource<FamilyKey> for Families {}
 
 /// The toolbar over the families of the picked view, as a list or as tiles.
 pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    if super::styles::show(ui, library, words) {
-        return;
-    }
     super::toolbar::show(ui, library, words);
     sidebar_matches(ui, library, words);
     let size = library.view.size;
@@ -243,9 +240,6 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
     for event in &out.response.events {
-        if let CollectionEvent::Activate(key) = event {
-            library.show_styles(key.clone());
-        }
         // A tile's actions act on the selection when the tile is in it, as the family menu does.
         if let CollectionEvent::Item(key, TilePartEvent::Action(action)) = event {
             let keys = if library.selection.contains(key) { library.selection.items.clone() } else { vec![key.clone()] };
