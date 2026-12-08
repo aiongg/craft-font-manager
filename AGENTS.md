@@ -100,8 +100,8 @@ crates/os-macos            craft-font-os-macos-shim: the CoreText calls
   language, settings sections (`fonts_panel` for the panel) and the job service.
 - The library's actions are commands (`LibraryCommand`): buttons, menus and keys fire them, and
   `ShellApp::output` runs them. Their labels come from the catalogs through the Host.
-- A new view is a field of `Views` with its own module, shown by the `AppShell` in `app.rs`; a
-  sidebar is a `start` slot of that shell. App settings are fields of `Prefs`, one `config.toml`
+- A new view is a field of `Views` with its own module, shown by the `AppShell` in `app.rs`;
+  `sidebar::beside` splits its body. App settings are fields of `Prefs`, one `config.toml`
   section each. Strings go in the app's craft-i18n catalog, `craft-font-manager.tsv`.
 - `unsafe` is allowed only in crates/os-macos; the workspace forbids it.
 - Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and

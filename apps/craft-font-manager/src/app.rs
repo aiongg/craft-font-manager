@@ -21,7 +21,7 @@ use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::app::ShellApp;
 use craft::ui::shell::embed::CloseDecision;
-use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
+use craft::ui::shell::{AppShell, WindowDialogs};
 
 use crate::fonts::FontsView;
 use crate::library::commands::{Commands, LibraryCommand};
@@ -132,20 +132,23 @@ impl ShellApp for FontManager {
         let shown = self.settings.lock().get().library_view.clone();
         self.views.library.view = shown.clone();
         self.views.library.sync(focused);
-        let sidebar = Slot::new("library").size(SlotSize::Content).label(words.sidebar.clone());
+        let settings = &self.settings;
         AppShell::new(WindowKey::main())
-            .start(
-                sidebar,
-                |views: &Views| Some(views.library.sidebar_version()),
-                |ui, _, views: &mut Views| library::sidebar::show(ui, &mut views.library),
-            )
             .status(
                 matches!(self.views.library.place, Place::Library(_)),
                 |views: &Views| Some(status_version(&views.library)),
                 |ui, _, views: &mut Views| status(ui, &views.library),
             )
             .body_label(fonts)
-            .body(|ui, _, views: &mut Views| library::view::show(ui, &mut views.library, &mut views.fonts))
+            .body(|ui, _, views: &mut Views| {
+                library::sidebar::beside(
+                    ui,
+                    settings,
+                    views,
+                    |ui, views| library::sidebar::show(ui, &mut views.library),
+                    |ui, views| library::view::show(ui, &mut views.library, &mut views.fonts),
+                );
+            })
             .show(ui, &mut self.views);
         if self.views.library.view != shown {
             let view = self.views.library.view.clone();

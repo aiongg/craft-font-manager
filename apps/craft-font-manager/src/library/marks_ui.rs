@@ -169,7 +169,6 @@ pub(super) fn run(library: &mut Library, dialogs: &mut DialogHost, words: &Libra
             if !matches!(result, Err(MarksError::EmptyName)) {
                 changed(library, result);
             }
-            library.sidebar.revision += 1;
         }
         Request::Recolour(id, colour) => {
             let result = library.marks.recolour_collection(id, colour);
