@@ -111,6 +111,8 @@ pub struct MarksStore {
     store: SettingsStore<LibraryData>,
     dir: Option<PathBuf>,
     guard: Option<ReadOnlyWhy>,
+    /// Random per store, so caches keyed by revision tell two stores' revisions apart.
+    instance: u64,
     revision: u64,
     index: MarksIndex,
 }
@@ -184,7 +186,7 @@ impl MarksStore {
         }
         let revision = 0;
         let index = MarksIndex::build(store.get(), revision);
-        Self { store, dir, guard, revision, index }
+        Self { store, dir, guard, instance: MarkId::random().0 as u64, revision, index }
     }
 
     /// The current data.
@@ -195,6 +197,12 @@ impl MarksStore {
     /// Bumped by every change, including one merged in from another running instance.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// This store among others: with [`MarksStore::revision`], what a cache of derived data is
+    /// keyed by.
+    pub(crate) fn instance(&self) -> u64 {
+        self.instance
     }
 
     /// Why the store is read-only, or `None` when it saves normally.

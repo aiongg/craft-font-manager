@@ -190,6 +190,8 @@ impl Stamp {
             use std::os::unix::fs::MetadataExt;
             [meta.dev(), meta.ino(), meta.ctime().cast_unsigned(), meta.ctime_nsec().cast_unsigned()]
         };
+        // Stable std gives Windows no change time or file index, so a same-length rewrite that
+        // keeps its last-write time is missed until its length or times change.
         #[cfg(windows)]
         let platform = {
             use std::os::windows::fs::MetadataExt;
