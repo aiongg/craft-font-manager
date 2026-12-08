@@ -13,6 +13,11 @@ mod linux;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 pub use linux::Linux;
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::MacOs;
+
 mod windows;
 pub use windows::Windows;
 
