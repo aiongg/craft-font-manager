@@ -9,7 +9,6 @@ use std::time::{Duration, SystemTime};
 use craft::font_catalog::{Catalog, Os};
 use craft_font_library::{FileEntry, read_file};
 use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
-use serde_json::Map;
 
 use super::*;
 use crate::ledger::Ledger;
@@ -165,7 +164,7 @@ fn our_registered_files_are_never_installed_conflicts() {
         postscript: theirs.faces.iter().map(|f| f.postscript_name.clone().unwrap_or_default()).collect(),
         state: FileState::Active,
         artifact: Artifact::Link { link: tmp.0.join("links/x.ttf"), target: ours.clone() },
-        extra: Map::new(),
+        extra: serde_json::Map::new(),
     });
     let mut index = index(unix(), vec![ours.clone(), hard_link, in_link_dir]);
 
