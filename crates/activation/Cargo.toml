@@ -1,0 +1,18 @@
+[package]
+name = "craft-font-activation"
+description = "Font activation: the ledger of activated fonts, the operating-system backends that make them available, and recovery after a crash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+craft = { workspace = true, default-features = false, features = ["font-catalog", "font-os-windows", "atomic", "settings", "platform"] }
+craft-font-library = { path = "../library" }
+serde = { workspace = true }
+serde_json = "1"
+sha2 = "0.11"
