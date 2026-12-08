@@ -180,6 +180,8 @@ pub struct SmartFilterDialog {
     tags: Vec<(MarkId, String)>,
     /// The count and warnings for the filter as it stood when the library last counted it.
     preview: Option<(SmartFilter, usize, Vec<Warning>)>,
+    /// The snapshot generation and user data revision the preview was counted for.
+    counted_at: (u64, u64),
     /// The library data can't be changed now.
     read_only: bool,
 }
@@ -201,14 +203,14 @@ impl SmartFilterDialog {
                 row.rule.value = id.to_string();
             }
         }
-        SmartFilterDialog { draft, open: true, collections, tags, preview: None, read_only: library.marks.read_only().is_some() }
+        SmartFilterDialog { draft, open: true, collections, tags, preview: None, counted_at: (0, 0), read_only: library.marks.read_only().is_some() }
     }
 
     /// The filter to count, when it changed since the last count.
-    fn stale(&self) -> Option<SmartFilter> {
+    fn stale(&self, at: (u64, u64)) -> Option<SmartFilter> {
         let filter = self.draft.filter();
         match &self.preview {
-            Some((counted, _, _)) if counted.all == filter.all && counted.rules == filter.rules => None,
+            Some((counted, _, _)) if self.counted_at == at && counted.all == filter.all && counted.rules == filter.rules => None,
             _ => Some(filter),
         }
     }
@@ -375,7 +377,10 @@ impl SmartFilterDialog {
             // A rule a newer version wrote shows as written and stays as it is.
             if matches!(row.rule.field, Field::Other(_)) || matches!(row.rule.op, Op::Other(_)) {
                 let written = format!("{} {} {}", row.rule.field.name(), row.rule.op.name(), row.rule.value);
-                Notice::new(Tone::Neutral, words.smart_unknown_rule.clone()).layout(NoticeLayout::Inline).lines(vec![written]).show(ui);
+                Row::new().show(ui, |ui, _| {
+                    Notice::new(Tone::Neutral, words.smart_unknown_rule.clone()).layout(NoticeLayout::Inline).lines(vec![written.clone()]).show(ui);
+                    remove = remove_button(ui, words);
+                });
                 return;
             }
             Row::new().show(ui, |ui, _| {
@@ -389,9 +394,7 @@ impl SmartFilterDialog {
                     ops_of(&row.rule.field).iter().map(|op| Entry::new(op.clone(), op_word(op, &row.rule.field, words).clone())).collect();
                 Select::new(words.smart_op.clone(), Bind::bound(&mut row.rule.op), &ops).show(ui);
                 self.value_editor(ui, words, row);
-                if IconButton::new(craft::behavior::IconId::new("close")).label(words.smart_remove_rule.clone()).show(ui).clicked() {
-                    remove = true;
-                }
+                remove = remove_button(ui, words);
             });
             if let Some(problem) = warning {
                 Notice::new(Tone::Warn, problem_word(problem, words).clone()).layout(NoticeLayout::Inline).show(ui);
@@ -564,10 +567,17 @@ pub(super) fn pump(library: &mut Library, dialogs: &mut DialogHost) {
     let read_only = library.marks.read_only().is_some();
     let Some(dialog) = dialogs.get_mut::<SmartFilterDialog>() else { return };
     dialog.read_only = read_only;
-    if let Some(filter) = dialog.stale() {
+    let at = (library.snapshot.generation, library.marks.revision());
+    if let Some(filter) = dialog.stale(at) {
         let (count, warnings) = library.query.preview_filter(&library.snapshot, &library.marks, &filter);
         dialog.preview = Some((filter, count, warnings));
+        dialog.counted_at = at;
     }
+}
+
+/// The button that removes a rule's row; whether it was pressed.
+fn remove_button(ui: &mut Ui, words: &LibraryWords) -> bool {
+    IconButton::new(craft::behavior::IconId::new("close")).label(words.smart_remove_rule.clone()).show(ui).clicked()
 }
 
 #[cfg(test)]
