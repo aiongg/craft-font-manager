@@ -17,6 +17,8 @@ workspace = true
 [dependencies]
 craft = { workspace = true, features = [
     "ui-app",
+    # The folder picker of Add Folder.
+    "dialogs",
     # Installed fonts for characters the interface faces lack, such as language names in their
     # own scripts in the language filter.
     "ui-system_fonts",
@@ -28,8 +30,12 @@ craft = { workspace = true, features = [
 # Screen reader support in the window.
 eframe = { workspace = true, features = ["accesskit"] }
 env_logger = { workspace = true }
+craft-font-library = { path = "../../crates/library" }
 log = { workspace = true }
 serde = { workspace = true }
+
+[dev-dependencies]
+epaint_default_fonts = "0.37"
 
 [build-dependencies]
 craft-fonts-build = { workspace = true, features = ["subset"] }

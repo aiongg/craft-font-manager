@@ -33,3 +33,48 @@ pub fn catalogs() -> I18n {
     }
     i18n
 }
+
+craft::ui::words! {
+    /// The words of the library: the sidebar, the library view and their notices and prompts.
+    pub struct LibraryWords {
+        sidebar: "fontLibrary.sidebar" = "Library sidebar";
+        places: "fontLibrary.places" = "Places";
+        library: "fontLibrary.library" = "Library";
+        all_fonts: "fontLibrary.allFonts" = "All Fonts";
+        recent: "fontLibrary.recent" = "Recently Added";
+        favourites: "fontLibrary.favourites" = "Favourites";
+        collections: "fontLibrary.collections" = "Collections";
+        smart_filters: "fontLibrary.smartFilters" = "Smart Filters";
+        tags: "fontLibrary.tags" = "Tags";
+        folders: "fontLibrary.folders" = "Folders";
+        sources: "fontLibrary.sources" = "Sources";
+        catalogue: "fontLibrary.catalogue" = "Google Fonts and Noto";
+        installed: "fontLibrary.installed" = "Installed";
+        add_folder: "fontLibrary.addFolder" = "Add Folder…";
+        pick_folder: "fontLibrary.pickFolder" = "Add a Folder of Fonts";
+        folder_menu: "fontLibrary.folderMenu" = "Folder";
+        remove_folder: "fontLibrary.removeFolder" = "Remove from Library…";
+        remove_question: template "fontLibrary.removeQuestion" = "Remove {folder} from the library?";
+        remove_note: "fontLibrary.removeNote" = "The folder and its fonts stay on your computer. Collections, tags and favourites keep their fonts, and get them back if you add the folder again.";
+        remove: "fontLibrary.remove" = "Remove";
+        unavailable: "fontLibrary.unavailable" = "Unavailable";
+        unavailable_notice: count "fontLibrary.unavailableNotice" = "{n} folder can't be reached. Its fonts stay in the library as they were until it is back." | "{n} folders can't be reached. Their fonts stay in the library as they were until they are back.";
+        reading: template "fontLibrary.reading" = "Reading fonts: {done} of {total}";
+        read_only_title: "fontLibrary.readOnlyTitle" = "Your library data couldn't be read";
+        read_only_text: "fontLibrary.readOnlyText" = "Folders, collections, tags and favourites can't be changed until you choose: restore the last backup, or start over with an empty library. The current file is kept beside it.";
+        restore_backup: "fontLibrary.restoreBackup" = "Restore Backup";
+        start_over: "fontLibrary.startOver" = "Start Over";
+        recovery_failed: template "fontLibrary.recoveryFailed" = "That didn't work: {error}";
+        change_failed: template "fontLibrary.changeFailed" = "The library couldn't be changed: {error}";
+        why_read_only: "fontLibrary.whyReadOnly" = "the library data can't be changed until you restore the backup or start over";
+        why_no_backup: "fontLibrary.whyNoBackup" = "there is no backup to restore";
+        why_backup_unusable: "fontLibrary.whyBackupUnusable" = "the backup can't be read either";
+        not_folders: "fontLibrary.notFolders" = "Only folders can be added to the library.";
+        drop_folders: "fontLibrary.dropFolders" = "Add to the library";
+        empty_title: "fontLibrary.emptyTitle" = "No font folders yet";
+        empty_text: "fontLibrary.emptyText" = "Add a folder of fonts, or drop one here. The fonts stay where they are.";
+        no_families: "fontLibrary.noFamilies" = "No fonts here";
+        families: "fontLibrary.families" = "Font families";
+        styles: count "fontLibrary.styles" = "{n} style" | "{n} styles";
+    }
+}

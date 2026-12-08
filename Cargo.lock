@@ -1021,6 +1021,7 @@ dependencies = [
  "craft-host",
  "craft-i18n",
  "craft-imaging",
+ "craft-keymap",
  "craft-pages",
  "craft-platform",
  "craft-print",
@@ -1315,10 +1316,12 @@ name = "craft-font-manager-app"
 version = "0.1.0"
 dependencies = [
  "craft",
+ "craft-font-library",
  "craft-fonts-build",
  "craft-i18n-build",
  "eframe",
  "env_logger",
+ "epaint_default_fonts",
  "log",
  "serde",
 ]

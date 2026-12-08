@@ -1,0 +1,325 @@
+//! The user's font library in the window: the library service and the user's data, what the
+//! sidebar has picked, and the changes the sidebar and the body ask for.
+
+pub mod folders;
+pub mod sidebar;
+pub mod view;
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use craft::egui::Context;
+use craft::host::{Host, PickId, PickRequest, Picked};
+use craft::i18n::Folder;
+use craft::settings::SaveStatus;
+use craft_font_library::{
+    Counts, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Results, Snapshot, Sort, Status, View,
+};
+
+use craft::ui::dialog::DialogHost;
+use craft::ui::runtime::env::Label;
+
+use crate::prefs::{self, DataPlace};
+use crate::words::LibraryWords;
+use folders::FolderNode;
+
+/// The purpose the folder picker remembers its last folder under.
+const PICK_PURPOSE: &str = "library-folder";
+
+/// What the window's body shows: a view of the library, or a tab of the Fonts panel.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// The families of a library view.
+    Library(View),
+    /// A source of fonts the Fonts panel shows.
+    Source(Source),
+}
+
+/// A source of fonts outside the library, shown by the Fonts panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// The downloadable collections: Google Fonts and Noto.
+    Catalogue,
+    /// The fonts installed on this computer and in the suite's font store.
+    Installed,
+}
+
+/// A change the sidebar or the body asks for, carried out by [`Library::act`] after the pass.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Ask for a folder with the folder picker.
+    PickFolder,
+    /// Add these folders.
+    AddFolders(Vec<PathBuf>),
+    /// Ask whether to remove the library folder, then remove it.
+    AskRemove(MarkId),
+    /// Put the user data's backup back.
+    RestoreBackup,
+    /// Start over with empty user data.
+    StartOver,
+    /// Forget the last problem.
+    Dismiss,
+}
+
+/// Something that went wrong, shown as a notice until the user dismisses it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Something dropped or picked was not a folder.
+    NotFolders,
+    /// A change to the user data failed.
+    Change(Why),
+    /// A recovery of the user data failed.
+    Recovery(Why),
+}
+
+/// Why a change to the user data failed, for the notice to word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The data is read-only until the user picks a recovery.
+    ReadOnly,
+    /// There is no backup.
+    NoBackup,
+    /// The backup did not load cleanly either.
+    BackupUnusable,
+    /// The system's message.
+    Other(String),
+}
+
+/// The library and what the window shows of it.
+pub struct Library {
+    service: LibraryService,
+    marks: MarksStore,
+    query: QueryEngine,
+    snapshot: Arc<Snapshot>,
+    status: Status,
+    /// The folder tree, for the generation and folders it was built from.
+    tree: (u64, Vec<PathBuf>, Vec<FolderNode>),
+    /// What the body shows.
+    pub place: Place,
+    /// The order of the families.
+    pub sort: Sort,
+    /// The sidebar's state that only its own input changes: its open groups.
+    pub(crate) sidebar: sidebar::SidebarState,
+    actions: Vec<Action>,
+    pick: Option<PickId>,
+    problem: Option<Problem>,
+    /// Whether the window had the focus last frame.
+    focused: bool,
+}
+
+impl Library {
+    /// Opens the user's data and starts the library service over its folders; the service wakes
+    /// `ctx` when it has something new. `language` decides how search folds text.
+    pub fn new(ctx: &Context, language: &str) -> Self {
+        let (marks, cache) = match prefs::data_place() {
+            DataPlace::Nowhere => (MarksStore::in_memory(), None),
+            DataPlace::At { library, cache } => (MarksStore::open(library), cache),
+        };
+        let roots = roots_of(&marks);
+        let wake = ctx.clone();
+        let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
+        let snapshot = service.snapshot();
+        Library {
+            service,
+            marks,
+            query: QueryEngine::new(Folder::new(language)),
+            snapshot,
+            status: Status::default(),
+            tree: (u64::MAX, Vec::new(), Vec::new()),
+            place: Place::Library(View::All),
+            sort: Sort::default(),
+            sidebar: sidebar::SidebarState::new(),
+            actions: Vec::new(),
+            pick: None,
+            problem: None,
+            focused: true,
+        }
+    }
+
+    /// Reads what the service published since the last frame and moves the user's marks of
+    /// faces whose files changed. Call once per frame before the window shows; `focused` is
+    /// whether the window has the focus, and its return looks at the folders again.
+    pub fn sync(&mut self, focused: bool) {
+        if focused && !self.focused {
+            self.service.rescan();
+        }
+        self.focused = focused;
+        for replaced in self.service.take_replaced() {
+            if let Err(e) = self.marks.apply_replaced(replaced.old, replaced.new) {
+                log::warn!("marks not moved to a changed font: {e:?}");
+            }
+        }
+        self.snapshot = self.service.snapshot();
+        self.status = self.service.status();
+        let roots = roots_of(&self.marks);
+        if self.tree.0 != self.snapshot.generation || self.tree.1 != roots {
+            let nodes = folders::folder_tree(&roots, &self.snapshot);
+            self.tree = (self.snapshot.generation, roots, nodes);
+        }
+    }
+
+    /// Saves the user data once its changes pause; returns when to call again.
+    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let tick = self.marks.tick(now);
+        if let SaveStatus::Failed(e) = &tick.status {
+            log::warn!("library data not saved: {e}");
+        }
+        tick.next_deadline
+    }
+
+    /// Saves the user data now.
+    pub fn flush(&mut self) {
+        if let Err(e) = self.marks.flush() {
+            log::warn!("library data not saved: {e}");
+        }
+    }
+
+    /// Asks for `action` after this pass.
+    pub fn ask(&mut self, action: Action) {
+        self.actions.push(action);
+    }
+
+    /// Carries out what the sidebar and the body asked for this pass, with the Host's file
+    /// service and the window's dialogs, and reads the answers of earlier asks.
+    pub fn act(&mut self, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label) {
+        if let Some(id) = self.pick
+            && let Some(picked) = host.files().take_answer(id)
+        {
+            self.pick = None;
+            match picked {
+                Picked::Paths(paths) => self.add_folders(paths),
+                Picked::Cancelled => {}
+                other => log::warn!("folder picker: {other:?}"),
+            }
+        }
+        sidebar::take_remove_answer(self, dialogs);
+        for action in std::mem::take(&mut self.actions) {
+            match action {
+                Action::PickFolder => {
+                    if self.pick.is_none() {
+                        let request = PickRequest::folder(PICK_PURPOSE).title(words.pick_folder.as_str());
+                        self.pick = Some(host.files().pick(request));
+                    }
+                }
+                Action::AddFolders(paths) => self.add_folders(paths),
+                Action::AskRemove(id) => sidebar::ask_remove(self, dialogs, words, cancel, id),
+                Action::RestoreBackup => self.recover(MarksStore::restore_backup),
+                Action::StartOver => self.recover(MarksStore::start_over),
+                Action::Dismiss => self.problem = None,
+            }
+        }
+    }
+
+    /// Adds the folders among `paths` to the library, at the end of its order.
+    fn add_folders(&mut self, paths: Vec<PathBuf>) {
+        let mut added = false;
+        for path in paths {
+            if !path.is_dir() {
+                self.problem = Some(Problem::NotFolders);
+                continue;
+            }
+            match self.marks.add_folder(path) {
+                Ok(_) => added = true,
+                Err(e) => self.problem = Some(Problem::Change(describe(&e))),
+            }
+        }
+        if added {
+            self.service.set_roots(roots_of(&self.marks));
+        }
+    }
+
+    /// Removes the library folder `id`; its fonts leave the library, the user's marks stay.
+    pub(crate) fn remove_folder(&mut self, id: MarkId) {
+        let path = self.marks.data().folders.iter().find(|f| f.id == id).map(|f| f.path.clone());
+        match self.marks.remove_folder(id) {
+            Ok(()) => {
+                if let (Some(path), Place::Library(View::Folder(shown))) = (path, &self.place)
+                    && shown.starts_with(&path)
+                {
+                    self.place = Place::Library(View::All);
+                }
+                self.service.set_roots(roots_of(&self.marks));
+            }
+            Err(e) => self.problem = Some(Problem::Change(describe(&e))),
+        }
+    }
+
+    fn recover(&mut self, recovery: fn(&mut MarksStore) -> Result<(), MarksError>) {
+        match recovery(&mut self.marks) {
+            Ok(()) => {
+                self.problem = None;
+                self.service.set_roots(roots_of(&self.marks));
+            }
+            Err(e) => self.problem = Some(Problem::Recovery(describe(&e))),
+        }
+    }
+
+    /// The library as last published.
+    pub fn snapshot(&self) -> &Arc<Snapshot> {
+        &self.snapshot
+    }
+
+    /// The user data.
+    pub fn marks(&self) -> &MarksStore {
+        &self.marks
+    }
+
+    /// What the service is doing.
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    /// The last problem, until dismissed.
+    pub fn problem(&self) -> Option<&Problem> {
+        self.problem.as_ref()
+    }
+
+    /// The sidebar's counts for the current snapshot and user data.
+    pub fn query_counts(&mut self) -> Counts {
+        self.query.counts(&self.snapshot, &self.marks).clone()
+    }
+
+    /// The families the body lists: the picked view in the chosen order.
+    pub fn results(&mut self) -> Results {
+        let view = match &self.place {
+            Place::Library(view) => view.clone(),
+            Place::Source(_) => View::All,
+        };
+        self.query.results(&self.snapshot, &self.marks, &Request { view, query: String::new(), sort: self.sort })
+    }
+
+    /// The folder tree of the library folders.
+    pub fn folder_tree(&self) -> &[FolderNode] {
+        &self.tree.2
+    }
+
+    /// The version of what the sidebar shows: the snapshot, the user data, the folders that
+    /// can't be reached, the picked place and the sidebar's own state.
+    pub fn sidebar_version(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.snapshot.generation.hash(&mut hasher);
+        self.marks.revision().hash(&mut hasher);
+        self.status.unavailable.hash(&mut hasher);
+        self.place.hash(&mut hasher);
+        self.sidebar.revision.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// The library folders in the user's order.
+fn roots_of(marks: &MarksStore) -> Vec<PathBuf> {
+    marks.data().folders.iter().map(|f| f.path.clone()).collect()
+}
+
+/// Why `e` happened, for the notice.
+fn describe(e: &MarksError) -> Why {
+    match e {
+        MarksError::ReadOnly => Why::ReadOnly,
+        MarksError::NoBackup => Why::NoBackup,
+        MarksError::BackupUnusable => Why::BackupUnusable,
+        other => Why::Other(other.to_string()),
+    }
+}
