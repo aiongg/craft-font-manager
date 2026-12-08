@@ -7,6 +7,8 @@ mod cards;
 pub mod commands;
 pub mod details;
 pub mod faces;
+#[expect(dead_code, reason = "read by the Variable and Features tabs")]
+mod facts_cache;
 #[cfg(test)]
 mod flow_tests;
 pub mod folders;
