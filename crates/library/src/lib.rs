@@ -4,6 +4,7 @@
 //! data about fonts, and queries over all of it. This crate has no UI.
 
 pub mod cache;
+pub mod check;
 pub mod face;
 pub mod id;
 pub mod scan;
@@ -15,6 +16,7 @@ pub mod watch;
 pub mod marks;
 pub mod query;
 
+pub use check::{Check, Issue, check};
 pub use face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, ScannedFace};
 pub use id::{FaceId, FileKey, Stamp};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};

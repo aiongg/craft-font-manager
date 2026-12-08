@@ -109,7 +109,7 @@ fn a_path_that_is_not_utf8_round_trips_through_the_cache() {
     let font = Path::new(std::ffi::OsStr::from_bytes(b"/fonts/Hack-\xff.ttf")).to_path_buf();
     let stamp = Stamp { len: 1, modified: Some(2), platform: [3, 4, 5, 6] };
     let index = Index {
-        files: vec![FileEntry { key: FileKey { path: font.clone(), stamp }, faces: Vec::new(), analyzed: true }],
+        files: vec![FileEntry { key: FileKey { path: font.clone(), stamp }, faces: Vec::new(), analyzed: true, check: None }],
         placed: vec![PlacedFace { path: font, index: 0, postscript_name: None, id: FaceId(7) }],
         ..Index::default()
     };

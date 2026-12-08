@@ -8,6 +8,7 @@ use std::sync::Arc;
 use craft::font_catalog::{Catalog, FaceInfo, FontData, Source, is_font_file, read_faces};
 use serde::{Deserialize, Serialize};
 
+use crate::check::{self, Check};
 use crate::face::ScannedFace;
 use crate::id::{FileKey, Sfnt, Stamp};
 use crate::traits;
@@ -26,6 +27,9 @@ pub struct FileEntry {
     /// Its faces' [`ScannedFace::traits`] are filled in: [`analyze_file`] ran on it, or there was
     /// nothing to analyze.
     pub analyzed: bool,
+    /// What [`crate::check`] found in the file; `None` until it is analyzed, and for a suitcase
+    /// or a file with no readable font.
+    pub check: Option<Check>,
 }
 
 /// What a walk of the library's folders found.
@@ -80,10 +84,10 @@ pub fn read_file(path: &Path) -> Option<FileEntry> {
         log::warn!("{}: no readable font in it", path.display());
     }
     let analyzed = suitcase || faces.is_empty();
-    Some(FileEntry { key, faces, analyzed })
+    Some(FileEntry { key, faces, analyzed, check: None })
 }
 
-/// `entry` with its faces' traits ([`traits::analyze`]) read from its file, a slower read than
+/// `entry` with its faces' traits ([`traits::analyze`]) and the file's [`check::check`] read from its file, a slower read than
 /// [`read_file`]'s, so a scan does it after the files are listed. `None` when the file can't be
 /// read or is no longer the one `entry` was read from; a face that can't be analyzed keeps `None`.
 pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
@@ -96,7 +100,7 @@ pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
         return None;
     }
     let faces = entry.faces.iter().map(|face| ScannedFace { traits: traits::analyze(&data, face.index, face), ..face.clone() }).collect();
-    Some(FileEntry { key: entry.key.clone(), faces, analyzed: true })
+    Some(FileEntry { key: entry.key.clone(), faces, analyzed: true, check: Some(check::check(&data)) })
 }
 
 fn file_faces(path: &Path, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
