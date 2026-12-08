@@ -84,6 +84,9 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/app.rs               FontManager (ShellApp): the Host, settings, appearance, and the AppShell
                            over the Views
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store
+  src/library/             the library in the window: its state and actions (mod.rs), the sidebar
+                           (sidebar.rs), the body with its notices (view.rs), the folder tree
+                           (folders.rs)
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
