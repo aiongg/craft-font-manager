@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 craft = { workspace = true, default-features = false, features = ["font-catalog", "atomic", "settings", "platform"] }
 log = { workspace = true }
 notify = { workspace = true }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft::font_catalog::{Catalog, FaceInfo, Source, is_font_file, read_faces};
+use serde::{Deserialize, Serialize};
 
 use crate::face::ScannedFace;
 use crate::id::{FileKey, Sfnt};
@@ -15,7 +16,7 @@ const MAX_DEPTH: usize = 12;
 
 /// One font file as a scan read it. A file that isn't a readable font has no faces, so it is not
 /// read again until it changes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FileEntry {
     /// The file and its stamp when it was read.
     pub key: FileKey,
