@@ -7,6 +7,7 @@ pub mod face;
 pub mod id;
 pub mod scan;
 pub mod snapshot;
+pub mod traits;
 
 pub mod marks;
 
@@ -15,3 +16,4 @@ pub use id::{FaceId, FileKey};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
 pub use scan::{FileEntry, Found, read_file, scan, walk};
 pub use snapshot::{Family, Replaced, Snapshot};
+pub use traits::{Class, Traits, analyze, family_tags, tag_names};
