@@ -7,15 +7,16 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource};
-use craft::egui::{Rect, Ui};
+use craft::egui::{Id, Rect, Ui};
 use craft::font_manager::Tab;
 use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::Button;
+use craft::ui::buttons::{Button, Link};
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, Entry, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{Bind, CollectionEvent, Entry, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::form::{SliderField, SliderFieldLayout};
+use craft::ui::layout_components::Row;
 use craft::ui::list::ThumbAspect;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
 use craft::ui::pickers::{ComboBox, Select};
@@ -24,17 +25,18 @@ use craft::ui::primitives::{ContentPainterCx, TextRun};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::text::TextField;
-use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileMark, TileZoom};
+use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileMark, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
     TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
 };
-use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Results, Snapshot};
+use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Results, SidebarItem, Snapshot, View};
 
-use super::faces::{FaceLoader, Sample, Shown, paint_sample, sample_face};
-use super::marks_ui::{self, FamilyMarks};
+use super::commands::LibraryCommand;
+use super::faces::{FaceLoader, Sample, Shown, paint_sample, paint_short_sample, sample_face};
+use super::marks_ui::{self, FamilyMarks, Request};
 use super::smart_ui::Ask;
-use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples};
+use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples, sidebar};
 use crate::fonts::FontsView;
 use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE, SortBy};
 use crate::words::LibraryWords;
@@ -59,14 +61,11 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
                 fonts.show(ui);
             }
             Place::Library(_) if library.marks().data().folders.is_empty() => {
-                let out = Notice::new(Tone::Neutral, words.empty_text.clone())
+                Notice::new(Tone::Neutral, words.empty_text.clone())
                     .layout(NoticeLayout::Centred)
                     .title(words.empty_title.clone())
-                    .action(NoticeAction::new(words.add_folder.clone()))
+                    .action(NoticeAction::command(LibraryCommand::AddFolder))
                     .show(ui);
-                if out.action.is_some() {
-                    library.ask(Action::PickFolder);
-                }
             }
             Place::Library(_) => families(ui, library, &words),
         }
@@ -135,6 +134,13 @@ const LIST_TAGS: usize = 3;
 const TILE_TAGS: usize = 1;
 /// What joins the parts of a caption's detail line.
 const DETAIL_JOIN: &str = " · ";
+/// The most sidebar entries a search names over the families.
+const MOST_MATCHES: usize = 6;
+
+/// The id of the library's search field, which Find focuses.
+pub(super) fn search_id() -> Id {
+    Id::unique("library-search")
+}
 
 /// The families the body shows, in order, and where each key is.
 #[derive(Clone)]
@@ -157,7 +163,7 @@ impl Families {
         self.results.generation() == results.generation() && std::ptr::eq(self.results.indices(), results.indices())
     }
 
-    fn family(&self, at: usize) -> Option<&Family> {
+    pub(super) fn family(&self, at: usize) -> Option<&Family> {
         self.results.indices().get(at).and_then(|&i| self.snapshot.families.get(i as usize))
     }
 }
@@ -202,7 +208,7 @@ fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let mut ask = None;
     let (view, search) = (&mut library.view, &mut library.search);
     Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        TextField::search(words.search.clone(), Bind::bound(search)).placeholder(words.search_hint.clone()).show(ui);
+        TextField::search(words.search.clone(), Bind::bound(search)).placeholder(words.search_hint.clone()).id(search_id()).show(ui);
         Select::new(words.sort.clone(), Bind::bound(&mut view.sort), &sorts).show(ui);
         ComboBox::new(words.sample.clone(), Bind::bound(&mut view.sample), &presets).placeholder(words.sample_own.clone()).show(ui);
         let mut size = f64::from(view.size);
@@ -230,9 +236,11 @@ fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 }
 
 /// The toolbar over the families of the picked view, as a list or as tiles.
-fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     toolbar(ui, library, words);
+    sidebar_matches(ui, library, words);
     let families = library.families();
+    library.shown = (families.len(), library.selection.items.len());
     let snapshot = Arc::clone(&families.snapshot);
     let view = library.view.clone();
     let loader = library.faces.clone();
@@ -269,7 +277,60 @@ fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if factor != before {
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
+    for event in &out.response.events {
+        // The tile's favourite action: on the selection when the tile is in it, as the family menu.
+        if let CollectionEvent::Item(key, TilePartEvent::Action(_)) = event {
+            let keys = if library.selection.contains(key) { library.selection.items.clone() } else { vec![key.clone()] };
+            let faces = faces_of(&snapshot, &keys);
+            let edit = marks_ui::favourite_edit(&library.marks, faces);
+            library.ask(Action::Marks(Request::Edit(edit)));
+        }
+    }
     marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
+}
+
+/// The collections, tags, smart filters and folders whose names hold the search, as links that
+/// open them over the families. Opening one clears the search.
+fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    if library.search.trim().is_empty() {
+        return;
+    }
+    let items = library.query.sidebar_matches(&library.marks, &library.search).to_vec();
+    let data = library.marks.data();
+    let named = |template: &craft::ui::runtime::env::WordTemplate, name: &str| template.fill(&[("name", name)]);
+    let links: Vec<(String, View)> = items
+        .iter()
+        .filter_map(|item| match item {
+            SidebarItem::Collection(id) => {
+                data.collections.iter().find(|c| c.id == *id).map(|c| (named(&words.match_collection, &c.name), View::Collection(*id)))
+            }
+            SidebarItem::Tag(id) => data.tags.iter().find(|t| t.id == *id).map(|t| (named(&words.match_tag, &t.name), View::Tag(*id))),
+            SidebarItem::SmartFilter(id) => {
+                data.smart_filters.iter().find(|f| f.id == *id).map(|f| (named(&words.match_smart_filter, &f.name), View::SmartFilter(*id)))
+            }
+            SidebarItem::Folder(id) => data
+                .folders
+                .iter()
+                .find(|f| f.id == *id)
+                .map(|f| (named(&words.match_folder, &sidebar::folder_name(&f.path)), View::Folder(f.path.clone()))),
+        })
+        .take(MOST_MATCHES)
+        .collect();
+    if links.is_empty() {
+        return;
+    }
+    let mut picked = None;
+    Row::new().label(words.sidebar_matches.clone()).gap(Gap::Item).show(ui, |ui, _| {
+        for (label, view) in &links {
+            if Link::new(label.clone()).show(ui).clicked() {
+                picked = Some(view.clone());
+            }
+        }
+    });
+    if let Some(view) = picked {
+        library.place = Place::Library(view);
+        library.search.clear();
+    }
 }
 
 /// Every face of the families `keys`, in order.
@@ -309,16 +370,27 @@ impl<'a> Card<'a> {
             let partly = if self.in_tag { &words.partly_tag } else { &words.partly_collection };
             detail.push(partly.as_str().to_owned());
         }
-        let text = samples::for_family(&self.view.sample, family.scripts);
+        // A tile shows a few letters whole; a list row has room for the line.
+        let tiles = self.view.layout == Layout::Tiles;
+        let text =
+            if tiles { samples::short_for_family(&self.view.sample, family.scripts) } else { samples::for_family(&self.view.sample, family.scripts) };
+        let paint = if tiles { paint_short_sample } else { paint_sample };
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let mut tile = Tile::new(family.name.to_string()).detail(detail.join(DETAIL_JOIN));
+        let name = &[("family", &*family.name)];
         if self.marks.is_favourite(&family.key) {
-            tile = tile.mark(TileMark::new(IconId::new("star_filled"), words.favourite_mark.clone()));
+            tile = tile.mark(TileMark::new(IconId::new("star_filled"), words.favourite_mark.clone())).action_named(
+                IconId::new("star_filled"),
+                LibraryCommand::ToggleFavourite,
+                words.unfavourite_family.fill(name),
+            );
+        } else {
+            tile = tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name));
         }
         tile.thumb(ThumbAspect::from_ratio(self.aspect), move |cx, rect| {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
-                Shown::Ready(font) => paint_sample(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) }),
+                Shown::Ready(font) => paint(cx, rect, Sample { text, font: &font, points, color: DataColor::new(cx.ink()) }),
                 // The sample shows once the face lands; the registry wakes the window.
                 Shown::Loading => {}
                 Shown::TooLarge => stand_in(cx, rect, &family.name, &words.too_large),

@@ -20,6 +20,7 @@ use craft::ui::runtime::env::Label;
 use craft::ui::style::{StyleColor, StyleCx};
 use craft_font_library::{FaceId, FamilyKey, MarkId, MarksError, MarksStore, Snapshot, View};
 
+use super::commands::LibraryCommand;
 use super::sidebar::{Head, Row};
 use super::{Action, DraggedFaces, Library, Place, Problem};
 use crate::words::LibraryWords;
@@ -276,12 +277,9 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
     let mut asks: Vec<Request> = Vec::new();
     match &request.key {
         Row::Head(head @ (Head::Collections | Head::Tags)) => {
-            let collection = *head == Head::Collections;
-            let label = if collection { &words.new_collection } else { &words.new_tag };
+            let command = if *head == Head::Collections { LibraryCommand::NewCollection } else { LibraryCommand::NewTag };
             Menu::context(words.mark_menu.clone(), response).show(ui, |ui, _| {
-                if item(label.clone(), off, words).show(ui).ran {
-                    asks.push(Request::Create { collection, faces: Vec::new() });
-                }
+                MenuItem::command(command).show(ui);
             });
         }
         row @ Row::View(View::Collection(_) | View::Tag(_)) => {

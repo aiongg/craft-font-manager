@@ -5,6 +5,22 @@ collections to add to them. A native Rust app on the craft-libs framework, MIT O
 
 ## What it does
 
+- **Library**: your own font folders, read where they are; nothing is copied. Add a folder with
+  Add Folder or by dropping it on the window; the library lists its fonts by family and watches it
+  for changes. The sidebar has the library's views:
+  - **Folders**: each library folder and the folders inside it.
+  - **Collections**: named sets of families, each with a colour.
+  - **Tags**: labels you put on families. Families also get automatic tags from their design
+    (serif, sans, mono, light, condensed, high contrast and others).
+  - **Favourites**: families you starred, from a card's star or the family's menu.
+  - **Smart filters**: saved searches by name, designer, class, tag, script, format, number of
+    styles or date added, which stay up to date as the library changes.
+
+  Drag families onto a collection, a tag or Favourites in the sidebar to add them there.
+  **Search** finds families by name in the view shown, and names the collections, tags, smart
+  filters and folders that match. Families show as a **list** of full sample lines or as **tiles**
+  with a few letters each; set the sample text, size and order in the toolbar. Find (Cmd or Ctrl+F)
+  goes to the search field.
 - **Browse**: the Google Fonts and Noto collections, from indexes built into the app, so browsing
   and searching work offline. Search by name, and filter by category, language (by its English
   name or its own name), script, source and install state. Set the sample text and size.
@@ -27,8 +43,7 @@ collections to add to them. A native Rust app on the craft-libs framework, MIT O
 The app follows the theme, mode and sizes chosen in any Craft app, and shows its interface in the
 system's language where it has translations (English otherwise).
 
-Planned: a library of the user's own font folders, activating fonts on demand, collections, tags
-and smart filters.
+Planned: activating fonts on demand.
 
 ## Network use
 
