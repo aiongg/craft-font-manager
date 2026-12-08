@@ -1,5 +1,7 @@
 //! Ledger, journal and lock behaviour with the fake backend.
 
+mod service;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
