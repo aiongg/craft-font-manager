@@ -42,6 +42,11 @@ pub struct FaceLoader {
 }
 
 impl FaceLoader {
+    /// The bytes of the file at `path`, shared with the faces that hold them.
+    pub fn bytes(&self, path: &Path) -> Option<Arc<[u8]>> {
+        read_shared(&self.files, path)
+    }
+
     /// The face of `face` in `snapshot`, from its preferred copy; `at` is the context the caller
     /// draws in. The first ask starts the load.
     pub fn shown(&self, at: &impl FacesCx, snapshot: &Snapshot, face: &FaceRecord) -> Shown {
