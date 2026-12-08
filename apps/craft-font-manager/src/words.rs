@@ -300,6 +300,7 @@ craft::ui::words! {
         act_back: template "fontLibrary.actBack" = "{folder} is connected again. Its active fonts are on.";
         act_missing: count "fontLibrary.actMissing" = "{n} active font's file is gone from the library." | "{n} active fonts' files are gone from the library.";
         act_blocked: count "fontLibrary.actBlocked" = "{n} font is blocked: its file is damaged, or it would replace a font the system ships." | "{n} fonts are blocked: their files are damaged, or they would replace fonts the system ships.";
+        act_not_found: count "fontLibrary.actNotFound" = "{n} font wasn't found in the library." | "{n} fonts weren't found in the library.";
         act_failed: count "fontLibrary.actFailed" = "The system refused {n} font." | "The system refused {n} fonts.";
         act_error: template "fontLibrary.actError" = "Activation changes couldn't be saved: {error}";
         act_ledger_title: "fontLibrary.actLedgerTitle" = "Activation is read-only";

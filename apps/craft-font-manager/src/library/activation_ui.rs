@@ -24,7 +24,7 @@ use craft::ui::pickers::Select;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::sections::{DialogRole, FooterButton};
-use craft_font_activation::conflicts::{Answer, Clash, Conflict, InstalledFace, Origin, version};
+use craft_font_activation::conflicts::{Answer, Clash, Conflict, InstalledFace, Origin};
 use craft_font_activation::{ActivationState, Answers, DamagedFile, Decision, FaceState, Refused, Resolution, Waiting};
 use craft_font_library::FaceId;
 
@@ -125,17 +125,15 @@ pub(super) fn pump(library: &mut Library, dialogs: &mut DialogHost, words: &Libr
     }
 }
 
-/// The answers of a cancelled decision: skip every question. A clash has no skip; its default
-/// pick stands.
+/// The answers of a cancelled decision: skip every question, and activate no face of a clash.
 pub(super) fn skip_all(decision: &Decision) -> Answers {
-    let answers = decision
-        .conflicts
-        .faces
-        .iter()
-        .filter(|finding| finding.conflict.question().is_some())
-        .map(|finding| Resolution::Finding { path: finding.path.clone(), face: finding.face, answer: Answer::Skip })
-        .collect();
-    Answers { decision: decision.id, answers }
+    let findings = decision.conflicts.faces.iter().filter(|finding| finding.conflict.question().is_some()).map(|finding| Resolution::Finding {
+        path: finding.path.clone(),
+        face: finding.face,
+        answer: Answer::Skip,
+    });
+    let clashes = decision.conflicts.clashes.iter().map(|clash| Resolution::Clash { postscript: clash.postscript.clone(), pick: None });
+    Answers { decision: decision.id, answers: findings.chain(clashes).collect() }
 }
 
 /// Once a frame: reads the state for the notices and tells the live region about a decision that
@@ -204,6 +202,10 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     if summary.blocked > 0 {
         let n = summary.blocked as u64;
         Notice::new(Tone::Warn, words.act_blocked.text(n, &env.format().integer(n))).layout(NoticeLayout::Bar).show(ui);
+    }
+    if !state.not_found.is_empty() {
+        let n = state.not_found.len() as u64;
+        Notice::new(Tone::Warn, words.act_not_found.text(n, &env.format().integer(n))).layout(NoticeLayout::Bar).show(ui);
     }
     if summary.failed > 0 {
         let n = summary.failed as u64;
@@ -295,24 +297,24 @@ impl DecisionDialog {
         self.blocked.clear();
         for finding in &decision.conflicts.faces {
             let title = finding.postscript.clone();
-            let mine = detail(words, &finding.path, version(&finding.path, finding.face), None);
+            let mine = detail(words, &finding.path, decision.version(&finding.path, finding.face), None);
             let mut lines = vec![words.act_in_library.fill(&[("detail", &mine)]).to_string()];
             let (options, answer) = match &finding.conflict {
                 Conflict::WithInstalled { others, remembered: false } => {
                     for other in others {
-                        lines.push(words.act_on_system.fill(&[("detail", &installed_detail(words, other))]).to_string());
+                        lines.push(words.act_on_system.fill(&[("detail", &installed_detail(words, &decision, other))]).to_string());
                     }
                     ([Answer::Skip, Answer::ActivateAnyway], Answer::Skip)
                 }
                 Conflict::WithActive(active) => {
                     for ours in active {
-                        let version = ours.face.and_then(|face| version(&ours.path, face));
+                        let version = ours.face.and_then(|face| decision.version(&ours.path, face));
                         lines.push(words.act_active_ours.fill(&[("detail", &detail(words, &ours.path, version, None))]).to_string());
                     }
                     ([Answer::KeepActive, Answer::UseThis], Answer::KeepActive)
                 }
                 Conflict::OsShipped(other) => {
-                    lines.push(words.act_on_system.fill(&[("detail", &installed_detail(words, other))]).to_string());
+                    lines.push(words.act_on_system.fill(&[("detail", &installed_detail(words, &decision, other))]).to_string());
                     lines.push(words.act_blocked_line.as_str().to_owned());
                     self.blocked.push(BlockedRow { title, lines });
                     continue;
@@ -323,7 +325,7 @@ impl DecisionDialog {
         }
         for clash in &decision.conflicts.clashes {
             let labels: Vec<(FaceId, String)> =
-                clash.faces.iter().map(|f| (f.face, detail(words, &f.path, version(&f.path, f.face), None))).collect();
+                clash.faces.iter().map(|f| (f.face, detail(words, &f.path, decision.version(&f.path, f.face), None))).collect();
             let Some(pick) = clash.faces.first().map(|f| f.face) else { continue };
             self.clashes.push(ClashRow { clash: clash.clone(), title: clash.postscript.clone(), labels, pick });
         }
@@ -333,7 +335,7 @@ impl DecisionDialog {
     /// The answers the rows hold.
     fn answers(&self) -> Answers {
         let findings = self.findings.iter().map(|row| Resolution::Finding { path: row.path.clone(), face: row.face, answer: row.answer.clone() });
-        let clashes = self.clashes.iter().map(|row| Resolution::Clash { postscript: row.clash.postscript.clone(), pick: row.pick });
+        let clashes = self.clashes.iter().map(|row| Resolution::Clash { postscript: row.clash.postscript.clone(), pick: Some(row.pick) });
         Answers { decision: self.decision.id, answers: findings.chain(clashes).collect() }
     }
 
@@ -436,19 +438,19 @@ fn answer_word(answer: &Answer, words: &LibraryWords) -> Label {
 }
 
 /// "version · path · origin", with what is known.
-fn detail(words: &LibraryWords, path: &Path, version: Option<String>, origin: Option<Origin>) -> String {
+fn detail(words: &LibraryWords, path: &Path, version: Option<&str>, origin: Option<Origin>) -> String {
     let join = words.detail_join.as_str();
     let origin = origin.map(|origin| match origin {
         Origin::OsShipped => words.act_origin_os.as_str(),
         Origin::FontStore => words.act_origin_store.as_str(),
         Origin::User => words.act_origin_user.as_str(),
     });
-    let parts: Vec<String> = version.into_iter().chain([path.display().to_string()]).chain(origin.map(str::to_owned)).collect();
+    let parts: Vec<String> = version.map(str::to_owned).into_iter().chain([path.display().to_string()]).chain(origin.map(str::to_owned)).collect();
     parts.join(join)
 }
 
-fn installed_detail(words: &LibraryWords, other: &InstalledFace) -> String {
-    let version = other.face.and_then(|face| version(&other.path, face));
+fn installed_detail(words: &LibraryWords, decision: &Decision, other: &InstalledFace) -> String {
+    let version = other.face.and_then(|face| decision.version(&other.path, face));
     detail(words, &other.path, version, Some(other.origin))
 }
 
@@ -551,7 +553,7 @@ mod tests {
     }
 
     /// Answers chosen in the rows go to the worker as written, and a cancelled decision skips
-    /// every question.
+    /// every question and activates no face of a clash.
     #[test]
     fn chosen_answers_and_cancel_make_the_resolve_payload() {
         let installed = InstalledFace { path: PathBuf::from("/system/A.ttf"), index: 0, face: None, origin: Origin::User };
@@ -561,9 +563,19 @@ mod tests {
             id: 7,
             conflicts: craft_font_activation::conflicts::Conflicts {
                 faces: vec![finding("A", with_installed.clone()), finding("BB", with_installed), finding("CCC", with_active)],
-                clashes: Vec::new(),
+                clashes: vec![Clash {
+                    postscript: "DDDD".into(),
+                    faces: [1, 2]
+                        .map(|n| craft_font_activation::conflicts::BatchFace {
+                            path: PathBuf::from(format!("/library/D{n}.ttf")),
+                            index: 0,
+                            face: FaceId(10 + n),
+                        })
+                        .into(),
+                }],
             },
             damaged: Vec::new(),
+            versions: Default::default(),
         };
         let words = LibraryWords::default();
         let mut dialog = DecisionDialog::new(&Arc::new(decision.clone()), &words);
@@ -590,9 +602,13 @@ mod tests {
         assert_eq!(answer_of("BB"), Some(Answer::Skip));
         assert_eq!(answer_of("CCC"), Some(Answer::UseThis));
 
+        assert!(sent.answers.iter().any(|r| matches!(r, Resolution::Clash { pick: Some(_), .. })));
+
         let cancelled = skip_all(&decision);
         assert_eq!(cancelled.decision, 7);
-        assert_eq!(cancelled.answers.len(), 3);
-        assert!(cancelled.answers.iter().all(|r| matches!(r, Resolution::Finding { answer: Answer::Skip, .. })));
+        assert_eq!(cancelled.answers.len(), 4);
+        assert!(
+            cancelled.answers.iter().all(|r| matches!(r, Resolution::Finding { answer: Answer::Skip, .. } | Resolution::Clash { pick: None, .. }))
+        );
     }
 }
