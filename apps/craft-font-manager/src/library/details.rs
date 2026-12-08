@@ -19,6 +19,7 @@ use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
 use craft::ui::primitives::{IconSpec, TextRun};
 use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::focus::FocusRequest;
 use craft::ui::sections::{Panel, Section};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
@@ -28,7 +29,7 @@ use craft_font_library::{Check, FaceRecord, Family, FamilyActivity, FamilyKey, S
 
 use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
-use super::faces::{Sample, Shown, paint_sample, sample_face};
+use super::faces::{Sample, Shown, paint_name, sample_face};
 use super::marks_ui::{self, Edit, Request};
 use super::{Action, Library, Place, sidebar, styles};
 use crate::prefs::DetailsTab;
@@ -39,6 +40,8 @@ use crate::words::LibraryWords;
 pub struct State {
     /// The family the user closed the pane on; selecting another one shows it again.
     pub(crate) closed_on: Option<FamilyKey>,
+    /// Show Details asked for the keys: the activation line takes the focus when the pane shows.
+    pub(crate) focus: bool,
 }
 
 /// A fact's caption beside its value.
@@ -63,6 +66,7 @@ impl Library {
             self.selection.lead = Some(key);
         }
         self.details.closed_on = None;
+        self.details.focus = true;
     }
 }
 
@@ -81,7 +85,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         let tabs = [(DetailsTab::Styles, words.details_styles_tab.clone()), (DetailsTab::Info, words.details_info_tab.clone())];
         let source = keyed(&tabs[..], |tab: &(DetailsTab, Label)| tab.0).with_text(|tab| Cow::Borrowed(tab.1.as_str()));
         let strip = TabStrip::new(words.details_tabs.clone())
-            .kind(TabKind::Panel)
+            .kind(TabKind::Ribbon)
             .shown(tab)
             .show_items(ui, &source, &mut |key, _| Tab::new(tabs.iter().find(|tab| tab.0 == *key).map_or_else(Label::default, |tab| tab.1.clone())));
         for event in strip.response.events {
@@ -119,7 +123,7 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
     Grid::new(&HEADER_COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
         Picture::painter(name.to_owned(), ThumbAspect::from_ratio(aspect), |cx, rect| {
             match face.map(|face| loader.shown(cx, snapshot, face)) {
-                Some(Shown::Ready(font)) => paint_sample(cx, rect, Sample { text: name, font: &font, points, color: DataColor::new(cx.ink()) }),
+                Some(Shown::Ready(font)) => paint_name(cx, rect, Sample { text: name, font: &font, points, color: DataColor::new(cx.ink()) }),
                 Some(Shown::Loading) => {}
                 // A face that can't be drawn shows the name in the interface's face.
                 _ => cx.with_draw(|draw| {
@@ -228,6 +232,8 @@ fn activation_line(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, fami
     let mut change = None;
     let mut star = false;
     let mut menu_opener = None;
+    // The switch takes the keys Show Details sends; a family without one gives them to its menu.
+    let mut focus = std::mem::take(&mut library.details.focus);
     Grid::new(&ACTIVATION_COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
         if activity.activatable() == 0 {
             Text::new(state.clone()).show(ui);
@@ -245,9 +251,13 @@ fn activation_line(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, fami
                 Some(why) => switch.enabled(false).tooltip(why.clone()),
                 None => switch,
             };
+            let switch = if focus { switch.request_focus(FocusRequest::Take) } else { switch };
+            focus = false;
             change = switch.show(ui).value().copied();
         }
-        menu_opener = Some(IconButton::new(IconId::new("more")).label(words.family_menu.clone()).show(ui));
+        let more = IconButton::new(IconId::new("more")).label(words.family_menu.clone());
+        let more = if focus { more.request_focus(FocusRequest::Take) } else { more };
+        menu_opener = Some(more.show(ui));
         let (icon, label) =
             if is_favourite { ("star_filled", words.unfavourite_family.fill(name)) } else { ("star", words.favourite_family.fill(name)) };
         let button = IconButton::new(IconId::new(icon)).label(label).selected(is_favourite).enabled(writable);

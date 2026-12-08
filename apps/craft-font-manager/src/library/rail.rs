@@ -30,7 +30,7 @@ pub fn show(ui: &mut Ui, library: &Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let settings_open = library.activation_ui.settings.open;
     Bar::new(words.rail.clone(), BarKind::Tool).rows(BUTTONS).show(ui, |ui, _| {
-        ToggleButton::command(LibraryCommand::ToggleSidebar).icon_only().show(ui);
+        ToggleButton::command(LibraryCommand::ToggleSidebar).icon(IconId::new("panel_left")).icon_only().show(ui);
         IconButton::command(IconId::new("new_folder"), LibraryCommand::AddFolder).show(ui);
         IconButton::command(IconId::new("settings"), LibraryCommand::Settings).selected(settings_open).show(ui);
     });

@@ -96,10 +96,13 @@ pub fn sample_face<'a>(snapshot: &'a Snapshot, family: &Family) -> Option<&'a Fa
     })
 }
 
-/// The layout of a sample's `runs`: one row, cut with an ellipsis where `room` does not fit it.
-/// Measure and paint both lay the sample out with this, so the measured size is the painted size.
+/// The layout of a sample's `runs`: one row, cut with an ellipsis where `room` does not fit it,
+/// or whole without `room`.
 fn sample_text<'a>(runs: &'a [DocRun<'a>], room: Option<f32>) -> DocText<'a> {
-    DocText { wrap: room, ..DocText::new(runs) }.elide()
+    match room {
+        Some(_) => DocText { wrap: room, ..DocText::new(runs) }.elide(),
+        None => DocText::new(runs),
+    }
 }
 
 /// The text the interface face's line is laid out with for a band's baseline: any letter gives
@@ -129,17 +132,17 @@ pub struct Sample<'a> {
 }
 
 /// `sample` for a band `band` high, laid out by `layout` and cut with an ellipsis where `room` does
-/// not fit it. Every face sits on one baseline: that of the interface face's line at `points`
+/// not fit it; without `room` it stays whole, for the painter to clip. Every face sits on one baseline: that of the interface face's line at `points`
 /// centred in the band. The sample is laid out at `points`, or, where its ink would cross the
 /// band's top or bottom from that baseline, at the largest size whose ink stays inside the band.
-fn sample_line(layout: impl Fn(&DocText<'_>) -> TextLayout, sample: Sample<'_>, band: f32, room: f32) -> SampleLine {
+fn sample_line(layout: impl Fn(&DocText<'_>) -> TextLayout, sample: Sample<'_>, band: f32, room: Option<f32>) -> SampleLine {
     let Sample { text, font, points, color } = sample;
     let probe = [DocRun::new(BASELINE_PROBE, FontRef::proportional(), points, color)];
     let line = layout(&DocText::new(&probe));
     let baseline = (band - line.size().y) / 2.0 + line.first_baseline;
     let at = |size: f32| {
         let runs = [DocRun::new(text, font.clone(), size, color)];
-        layout(&sample_text(&runs, Some(room)))
+        layout(&sample_text(&runs, room))
     };
     let mut size = points;
     let mut laid = at(size);
@@ -166,18 +169,29 @@ fn share(room: f32, ink: f32) -> f32 {
 }
 
 /// `sample` on one line in the band `rect` ([`sample_line`]), at the reading start of `rect`,
-/// cut with an ellipsis where it is wider.
+/// clipped at its edge where it is wider.
 pub fn paint_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>) {
     paint_line(painter, rect, sample, SampleAlign::Start);
 }
 
-/// `sample` on one line in the band `rect` ([`sample_line`]), placed across `rect` by `align`
-/// and cut with an ellipsis where it is wider. The sample keeps its own direction whatever the
-/// interface's: its reading start is the right edge for a right-to-left sample.
-pub fn paint_line(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
-    let line = sample_line(|doc| painter.layout(doc), sample, rect.height(), rect.width());
+/// `name` in its own face on one line in the band `rect`, at the reading start of `rect`, cut
+/// with an ellipsis where it is wider.
+pub fn paint_name(painter: &ContentPainterCx<'_>, rect: Rect, name: Sample<'_>) {
+    let line = sample_line(|doc| painter.layout(doc), name, rect.height(), Some(rect.width()));
     let free = (rect.width() - line.layout.size().x).max(0.0);
-    let x = rect.left() + free * side_of(align, sample.text).share();
+    let x = rect.left() + free * side_of(SampleAlign::Start, name.text).share();
+    place(painter, rect, line, x);
+}
+
+/// `sample` on one line in the band `rect` ([`sample_line`]), placed across `rect` by `align`.
+/// A sample wider than `rect` starts at its reading start and is clipped at the other edge, as
+/// type on a page runs off it. The sample keeps its own direction whatever the interface's: its
+/// reading start is the right edge for a right-to-left sample.
+pub fn paint_line(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
+    let line = sample_line(|doc| painter.layout(doc), sample, rect.height(), None);
+    let free = rect.width() - line.layout.size().x;
+    let side = if free < 0.0 { side_of(SampleAlign::Start, sample.text) } else { side_of(align, sample.text) };
+    let x = rect.left() + free * side.share();
     place(painter, rect, line, x);
 }
 

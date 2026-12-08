@@ -29,7 +29,7 @@ pub struct State {
 }
 
 /// The narrowest sample band of a row, as its width over its height.
-const SAMPLE_ASPECT: f32 = 8.0;
+const SAMPLE_ASPECT: f32 = 2.0;
 /// The share of the row's width its sample band takes.
 const SAMPLE_SHARE: f32 = 0.7;
 /// The part number of a row's toggle.

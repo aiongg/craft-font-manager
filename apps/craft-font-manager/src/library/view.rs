@@ -257,16 +257,14 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
                 fire(ui.ctx(), LibraryCommand::ShowDetails, FireSource::Key);
             }
         }
-        // A tile's actions act on the selection when the tile is in it, as the family menu does.
-        if let CollectionEvent::Item(key, TilePartEvent::Action(action)) = event {
+        // A tile's one action, the star, acts on the selection when the tile is in it, as the family
+        // menu does. The tile grid stacks actions down from the corner over the sample, so
+        // activation stays with a double click, the details pane, the menu and the keys.
+        if let CollectionEvent::Item(key, TilePartEvent::Action(_)) = event {
             let keys = if library.selection.contains(key) { library.selection.items.clone() } else { vec![key.clone()] };
-            if *action == FAVOURITE_ACTION {
-                let faces = faces_of(&snapshot, &keys);
-                let edit = marks_ui::favourite_edit(&library.marks, faces);
-                library.ask(Action::Marks(Request::Edit(edit)));
-            } else {
-                library.change_activation(&Target::Families(keys), Change::Toggle);
-            }
+            let faces = faces_of(&snapshot, &keys);
+            let edit = marks_ui::favourite_edit(&library.marks, faces);
+            library.ask(Action::Marks(Request::Edit(edit)));
         }
     }
     marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
@@ -339,9 +337,6 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 pub(super) fn faces_of(snapshot: &Snapshot, keys: &[FamilyKey]) -> Vec<FaceId> {
     keys.iter().filter_map(|key| snapshot.family(key)).flat_map(|family| snapshot.faces_of(family).iter().map(|face| face.id)).collect()
 }
-
-/// The index of a tile's favourite action; its activation action comes after it.
-const FAVOURITE_ACTION: usize = 0;
 
 /// The name of the automatic tag `bit`.
 pub(super) fn tag_word(bit: u32, words: &LibraryWords) -> Option<&Label> {

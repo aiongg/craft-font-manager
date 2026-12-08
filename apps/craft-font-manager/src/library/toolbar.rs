@@ -7,11 +7,12 @@ use craft::ui::bars::{Bar, BarKind, StatusMessage};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft::ui::form::{SliderField, SliderFieldLayout};
-use craft::ui::layout::fits_one_line;
+use craft::ui::layout_components::Row;
 use craft::ui::menu::Menu;
-use craft::ui::pickers::Select;
-use craft::ui::runtime::env::{Env, UnitKind};
+use craft::ui::pickers::{Select, SelectLook};
+use craft::ui::runtime::env::{Env, Label, UnitKind};
+use craft::ui::text::NumberField;
+use craft::ui::value_drag::Slider;
 
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, Request};
@@ -23,37 +24,39 @@ use crate::words::LibraryWords;
 /// Shows the toolbar over the families, and the selection bar under it.
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let view = &mut library.view;
-    Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, cx| {
-        // The slider gives way first: the bar keeps one line, without the slider when it doesn't fit.
-        let fits = fits_one_line(ui, cx.id.with("toolbar_fit"), |ui| {
-            let mut probe = view.clone();
-            let mut size = f64::from(probe.size);
-            controls(ui, words, &mut probe, Some(&mut size));
-        });
+    Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         let mut size = f64::from(view.size);
-        controls(ui, words, view, fits.then_some(&mut size));
-        if fits && size != f64::from(view.size) {
+        controls(ui, words, view, &mut size);
+        if size != f64::from(view.size) {
             view.size = size as f32;
         }
     });
     selection_bar(ui, library, words);
 }
 
-fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, size: Option<&mut f64>) {
+/// The bar's controls. On a bar too short for them the size's slider leaves first, whole; its
+/// field and Reset stay, and the bar keeps one line.
+fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, size: &mut f64) {
     let layouts = [
         Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
         Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
     ];
+    // The closed select shows the alignment's icon alone; the list and the accessible value name it.
     let aligns = [
-        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")),
-        Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")),
-        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new("align_edge_right")),
+        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")).closed_label(Label::Empty),
+        Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")).closed_label(Label::Empty),
+        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new("align_edge_right")).closed_label(Label::Empty),
     ];
     Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
     ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
-    Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).show(ui);
-    if let Some(size) = size {
-        SliderField::new(words.size.clone(), Bind::bound(size), SIZES).unit_kind(UnitKind::Points).layout(SliderFieldLayout::Inline).show(ui);
+    Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
+    Row::new().fit_rank(0).show(ui, |ui, _| {
+        Slider::new(Bind::bound(size), SIZES).label(words.size.clone()).show(ui);
+    });
+    let mut value = Some(*size);
+    NumberField::new(words.size.clone(), Bind::bound(&mut value)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
+    if let Some(value) = value {
+        *size = value;
     }
     IconButton::command(IconId::new("reset"), LibraryCommand::ResetPreview).show(ui);
 }

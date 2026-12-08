@@ -254,12 +254,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
                 let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
+                // One muted line, cut where the sidebar is narrow: a row's label doesn't wrap, and
+                // wrapped lines under an empty label leave a blank line above the hint.
                 if matches!(key, Row::Hint(_)) {
-                    return ListRow::new(Label::Empty)
-                        .depth(entry.depth)
-                        .ink(RowInk::Muted)
-                        .lines(entry.label.clone())
-                        .accessible_name(entry.label.as_str());
+                    return ListRow::new(entry.label.clone()).depth(entry.depth).ink(RowInk::Muted);
                 }
                 let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
                 if entry.group {
