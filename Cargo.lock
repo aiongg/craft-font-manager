@@ -1018,6 +1018,7 @@ dependencies = [
  "craft-draw",
  "craft-font-catalog",
  "craft-font-manager",
+ "craft-font-os-windows",
  "craft-host",
  "craft-i18n",
  "craft-imaging",
@@ -1290,6 +1291,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-font-activation"
+version = "0.1.0"
+dependencies = [
+ "craft",
+ "craft-font-library",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "craft-font-catalog"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=6ef26bb89824f345878da71b42ccb05a56c0f129#6ef26bb89824f345878da71b42ccb05a56c0f129"
@@ -1354,6 +1366,14 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "craft-font-os-macos-shim"
+version = "0.1.0"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-core-text",
 ]
 
 [[package]]
@@ -4658,6 +4678,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-graphics",

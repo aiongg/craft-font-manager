@@ -93,6 +93,8 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
 crates/library             craft-font-library: the user's font library, no UI
+crates/activation          craft-font-activation: activation ledger, OS backends, recovery, no UI
+crates/os-macos            craft-font-os-macos-shim: CoreText calls; the only crate with `unsafe`
 ```
 
 - Features read their services from the `Host` the app passes in each frame's `FrameInput`: the
@@ -102,7 +104,7 @@ crates/library             craft-font-library: the user's font library, no UI
 - A new view is a field of `Views` with its own module, shown by the `AppShell` in `app.rs`; a
   sidebar is a `start` slot of that shell. App settings are fields of `Prefs`, one `config.toml`
   section each. Strings go in the app's craft-i18n catalog, `craft-font-manager.tsv`.
-- `unsafe` is allowed nowhere: the workspace sets `unsafe_code = "forbid"`.
+- `unsafe` is allowed only in crates/os-macos; the workspace sets `unsafe_code = "forbid"`.
 - Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and
   the panel enforce this. The app adds no network use of its own and names no preview service.
 - A missing translation never fails the build: the word shows in English.
