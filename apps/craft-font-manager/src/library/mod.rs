@@ -8,6 +8,7 @@ pub mod commands;
 pub mod details;
 pub mod faces;
 mod facts_cache;
+pub mod features_ui;
 #[cfg(test)]
 mod flow_tests;
 pub mod folders;
