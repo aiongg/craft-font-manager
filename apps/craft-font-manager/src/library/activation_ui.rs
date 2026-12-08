@@ -5,10 +5,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::look::SuiteLook;
 use craft::egui::{Context, Ui};
 use craft::i18n::Format;
 use craft::settings::SharedSettings;
+use craft::theme::Mode;
 use craft::theme::variant::Tone;
+use craft::theme_store::SelectionChange;
+use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Politeness, Scroll, Show as _, ShowContainer as _, announce};
@@ -21,6 +25,7 @@ use craft::ui::patterns::preferences::{
     RowSpec,
 };
 use craft::ui::pickers::Select;
+use craft::ui::runtime::env::system_appearance;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::sections::{DialogRole, FooterButton};
@@ -459,8 +464,9 @@ fn issue_lines(file: &DamagedFile, words: &LibraryWords) -> Vec<String> {
     file.issues.iter().map(|issue| super::styles::issue_text(issue, words)).collect()
 }
 
-/// The Activation page of the settings, over the saved settings.
+/// The settings pages: Appearance over the suite's selection, Activation over the saved settings.
 pub struct ActivationPage<'a> {
+    look: &'a mut SuiteLook,
     words: &'a LibraryWords,
     settings: &'a SharedSettings<Prefs>,
     quit: bool,
@@ -476,7 +482,11 @@ impl PreferencesModel for ActivationPage<'_> {
             RowSpec::new("activation.quit", words.act_quit.as_str(), RowKind::Bool(self.quit)),
             RowSpec::new("activation.deactivate_all", words.act_deactivate_now.as_str(), RowKind::CustomRows).enabled(!self.refused),
         ];
-        vec![PageSpec::new("activation", words.act_page.as_str(), rows).resettable(false)]
+        let appearance = vec![RowSpec::new("appearance.page", words.appearance_page.as_str(), RowKind::CustomRows)];
+        vec![
+            PageSpec::new("appearance", words.appearance_page.as_str(), appearance).resettable(false),
+            PageSpec::new("activation", words.act_page.as_str(), rows).resettable(false),
+        ]
     }
 
     fn set(&mut self, key: &str, value: PrefValue) {
@@ -488,6 +498,15 @@ impl PreferencesModel for ActivationPage<'_> {
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
         match key {
+            "appearance.page" => {
+                let view = self.look.view();
+                let system_dark = system_appearance(ui.ctx()).appearance.mode == Some(Mode::Dark);
+                let mut change = SelectionChange::default();
+                AppearancePage::new(&view, Bind::bound(&mut change)).can_favorite(false).text_size(false).system_dark(system_dark).show(ui);
+                if !change.is_empty() {
+                    self.look.change(change);
+                }
+            }
             "activation.about" => {
                 let about = if cfg!(target_os = "macos") { &self.words.act_about_mac } else { &self.words.act_about_other };
                 Text::new(about.clone()).show(ui);
@@ -520,14 +539,14 @@ impl PreferencesDraft for ActivationPage<'_> {
 }
 
 /// Shows the settings window while it is open.
-pub fn show_settings(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>) {
+pub fn show_settings(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>, look: &mut SuiteLook) {
     if !library.activation_ui.settings.open {
         return;
     }
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let quit = settings.lock().get().activation.deactivate_on_quit;
     let refused = library.activation.state().refused.is_some();
-    let mut page = ActivationPage { words: &words, settings, quit, refused };
+    let mut page = ActivationPage { look, words: &words, settings, quit, refused };
     let shown = PreferencesWindow::new(Bind::bound(&mut library.activation_ui.settings.state))
         .title(words.act_settings_title.clone())
         .mode(PreferencesMode::Live)

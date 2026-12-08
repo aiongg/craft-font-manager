@@ -45,6 +45,7 @@ type Shared = Rc<RefCell<Option<Library>>>;
 
 /// The window the app shows over `library`: the sidebar beside the families, and the dialogs.
 fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> impl FnMut(&mut craft::egui::Ui) + 'static {
+    let mut look = crate::look::SuiteLook::memory();
     move |ui| {
         let mut held = library.borrow_mut();
         let Some(library) = held.as_mut() else { return };
@@ -73,7 +74,7 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
             .show(ui, library);
         library.save_view();
         library.announce_activation(ui.ctx(), &words, env.format());
-        super::activation_ui::show_settings(ui, library, settings);
+        super::activation_ui::show_settings(ui, library, settings, &mut look);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel, env.format()));
     }
 }
@@ -490,6 +491,8 @@ fn the_deactivate_on_quit_switch_in_the_settings_window_is_saved() {
     shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Settings, FireSource::Key);
     fx.settle();
     fx.settle();
+    let page = fx.by_label("Activation").expect("the Activation page is listed");
+    fx.click(&page).settle();
     let switch = fx.by_label("Deactivate all fonts when the app quits").expect("the setting is named");
     fx.click(&switch).settle();
     assert!(prefs.lock().get().activation.deactivate_on_quit, "the choice is in the settings");
