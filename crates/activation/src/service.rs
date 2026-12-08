@@ -15,10 +15,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use craft::font_catalog::Catalog;
-use craft_font_library::{Check, FaceFlags, FaceId, FileEntry, Issue, ScannedFace, Snapshot, Stamp, Status, Wake, read_file};
+use craft_font_library::{Check, FaceFlags, FaceId, FileEntry, FileKey, Issue, ScannedFace, Snapshot, Stamp, Status, Wake, read_file};
 
 use crate::backend::{FileJob, OsError, OsFonts};
-use crate::conflicts::{Answer, Clash, Conflict, Conflicts, Finding, InstalledIndex, Places, choice, classify};
+use crate::conflicts::{Answer, Clash, Conflict, Conflicts, Finding, InstalledIndex, Places, choice, classify, version};
 use crate::journal::{Applied, Batch, Journal, JournalError, NewFile, ReadOnly, sha256_bytes, sha256_file};
 use crate::ledger::{FileState, Ledger, LedgerFile};
 
@@ -28,6 +28,10 @@ const STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// How long [`ActivationService::quit`] waits for every face to be deactivated.
 pub const QUIT_WAIT: Duration = Duration::from_secs(5);
+
+/// How often a window without the activation lock reads the ledger's stamp, and tries to take the
+/// lock.
+const FOLLOW: Duration = Duration::from_secs(2);
 
 /// The last generation published by any activation state in this process.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -92,12 +96,12 @@ pub enum Resolution {
         /// The answer.
         answer: Answer,
     },
-    /// To the clash over `postscript`: the face to activate.
+    /// To the clash over `postscript`: the face to activate, or `None` for none of them.
     Clash {
         /// The clash's [`Clash::postscript`].
         postscript: String,
         /// One of its faces.
-        pick: FaceId,
+        pick: Option<FaceId>,
     },
 }
 
@@ -111,6 +115,15 @@ pub struct Decision {
     pub conflicts: Conflicts,
     /// Damaged files the requests asked for.
     pub damaged: Vec<DamagedFile>,
+    /// The version string of each face the questions name, by file and face, where it has one.
+    pub versions: HashMap<(PathBuf, FaceId), String>,
+}
+
+impl Decision {
+    /// The version string of `face` in the file at `path`, where the questions name it and it has one.
+    pub fn version(&self, path: &Path, face: FaceId) -> Option<&str> {
+        self.versions.get(&(path.to_path_buf(), face)).map(String::as_str)
+    }
 }
 
 /// A damaged file some requested faces are in.
@@ -186,6 +199,8 @@ pub struct ActivationState {
     pub refused: Option<Refused>,
     /// Why the last request's changes could not be saved.
     pub error: Option<String>,
+    /// Faces the last activation asked for that aren't in the library.
+    pub not_found: Vec<FaceId>,
     /// The file of each wanted face: the one registered for it, or the one it waits for.
     paths: HashMap<FaceId, PathBuf>,
 }
@@ -236,6 +251,8 @@ struct Queue {
     /// A request is being handled, or the worker is starting.
     busy: bool,
     stop: bool,
+    /// Deactivate every face before stopping.
+    deactivate_on_stop: bool,
 }
 
 struct Shared {
@@ -243,6 +260,8 @@ struct Shared {
     /// Signals a new request, the end of one, and stop.
     signal: Condvar,
     state: Mutex<Arc<ActivationState>>,
+    /// What deactivating every face on stop did: how many files were unregistered, or why not.
+    stopped: Mutex<Option<Result<usize, String>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -263,9 +282,10 @@ impl ActivationService {
     /// interrupted.
     pub fn start(config: Config, wake: Wake) -> ActivationService {
         let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue { requests: VecDeque::new(), busy: true, stop: false }),
+            queue: Mutex::new(Queue { requests: VecDeque::new(), busy: true, stop: false, deactivate_on_stop: false }),
             signal: Condvar::new(),
             state: Mutex::new(Arc::new(ActivationState::default())),
+            stopped: Mutex::new(None),
         });
         let worker_shared = Arc::clone(&shared);
         let (done_send, done) = mpsc::channel::<()>();
@@ -333,15 +353,39 @@ impl ActivationService {
         true
     }
 
-    /// What the app does as it quits: nothing, or with `deactivate_all` (the user's setting) a
-    /// deactivation of every face, waited for at most [`QUIT_WAIT`]. Returns whether every
-    /// request was handled.
+    /// What the app does as it quits: nothing, or with `deactivate_all` (the user's setting) stop
+    /// the worker after the request it is handling and deactivate every face, waited for at most
+    /// [`QUIT_WAIT`]. Requests still queued are dropped. Returns whether every face is inactive;
+    /// `false` (and logs why) when the time ran out or this process can't change activation.
     pub fn quit(&self, deactivate_all: bool) -> bool {
         if !deactivate_all {
             return true;
         }
-        self.send(Request::DeactivateAll);
-        self.wait_idle(QUIT_WAIT)
+        {
+            let mut queue = lock(&self.shared.queue);
+            queue.stop = true;
+            queue.deactivate_on_stop = true;
+        }
+        self.shared.signal.notify_all();
+        if self.thread.is_none() {
+            log::warn!("fonts could not be deactivated: font activation did not start");
+            return false;
+        }
+        if let Err(RecvTimeoutError::Timeout) = lock(&self.done).recv_timeout(QUIT_WAIT) {
+            log::warn!("fonts were still being deactivated after {QUIT_WAIT:?}");
+            return false;
+        }
+        match lock(&self.shared.stopped).take() {
+            Some(Ok(_)) => true,
+            Some(Err(why)) => {
+                log::warn!("fonts could not be deactivated: {why}");
+                false
+            }
+            None => {
+                log::warn!("fonts could not be deactivated: font activation stopped first");
+                false
+            }
+        }
     }
 }
 
@@ -365,11 +409,16 @@ impl Drop for ActivationService {
 /// were unregistered, without a worker or the library: for uninstallers, while the app is closed.
 /// Fails without a change when another process manages activation or the ledger can't be used.
 pub fn deactivate_everything(dir: impl Into<PathBuf>, os: &dyn OsFonts) -> Result<usize, String> {
-    let mut journal = Journal::open(dir);
+    deactivate_journal(&mut Journal::open(dir), os)
+}
+
+/// Finishes an interrupted batch in `journal`, then deactivates every face; returns how many files
+/// were unregistered. Any file the system would not unregister makes it fail.
+fn deactivate_journal(journal: &mut Journal, os: &dyn OsFonts) -> Result<usize, String> {
     if let Some(why) = journal.read_only() {
         return Err(why.to_string());
     }
-    journal.settle(os).map_err(|e| e.to_string())?;
+    let settled = journal.settle(os).map_err(|e| e.to_string())?;
     let ledger = journal.ledger();
     let batch = Batch {
         unwant: ledger.intents.iter().map(|i| i.face).collect(),
@@ -382,9 +431,14 @@ pub fn deactivate_everything(dir: impl Into<PathBuf>, os: &dyn OsFonts) -> Resul
             log::warn!("{artifact:?} could not be removed: {e}");
         }
     }
-    let total = applied.unregistered.len();
-    let failed: Vec<String> =
-        applied.unregistered.iter().filter_map(|(path, r)| r.as_ref().err().map(|e| format!("{}: {e}", path.display()))).collect();
+    let total = applied.unregistered.len() + settled.failed.len();
+    let failed: Vec<String> = settled
+        .failed
+        .iter()
+        .map(|(path, e)| (path, Err(e)))
+        .chain(applied.unregistered.iter().map(|(path, r)| (path, r.as_ref().map(|_| ()))))
+        .filter_map(|(path, r)| r.err().map(|e| format!("{}: {e}", path.display())))
+        .collect();
     match failed.first() {
         None => Ok(total),
         Some(first) => Err(format!("{} of {total} fonts could not be deactivated; {first}", failed.len())),
@@ -434,6 +488,22 @@ struct Candidate {
     sha256: Option<String>,
     /// The [`Decision::id`] that first held it.
     since: Option<u64>,
+    /// The file's content changed: each face asked for before, with the face of `wanted` that
+    /// stands for it now. The old face stays wanted until the new one is registered.
+    moves: Vec<(FaceId, FaceId)>,
+    /// It was read again after it changed during its checks.
+    rechecked: bool,
+}
+
+impl Candidate {
+    fn new(entry: Arc<FileEntry>, wanted: Vec<FaceId>) -> Candidate {
+        Candidate { entry, wanted, sha256: None, since: None, moves: Vec::new(), rechecked: false }
+    }
+
+    /// The faces asked for before the content changed.
+    fn old_faces(&self) -> impl Iterator<Item = FaceId> + '_ {
+        self.moves.iter().map(|(old, _)| *old)
+    }
 }
 
 /// Candidates sorted by the conflict check.
@@ -479,6 +549,13 @@ struct Worker {
     installed: HashSet<FaceId>,
     /// The library faces looked up in the installed fonts since they last changed.
     looked_up: HashSet<FaceId>,
+    /// Requested faces of the last activation that aren't in the library.
+    not_found: Vec<FaceId>,
+    /// Wanted faces whose file changed to content a check refused, with that file as it was read:
+    /// they are tried again once their face is in the library in another file or version.
+    refused_changes: HashMap<FaceId, FileKey>,
+    /// The version strings of the open decision.
+    versions: HashMap<(PathBuf, FaceId), String>,
 }
 
 impl Worker {
@@ -505,6 +582,9 @@ impl Worker {
             withdrawn: Vec::new(),
             installed: HashSet::new(),
             looked_up: HashSet::new(),
+            not_found: Vec::new(),
+            refused_changes: HashMap::new(),
+            versions: HashMap::new(),
         }
     }
 
@@ -523,24 +603,83 @@ impl Worker {
         }
         self.publish();
         loop {
-            let request = {
+            let next = {
                 let mut queue = lock(&self.shared.queue);
                 loop {
                     if queue.stop {
-                        return;
+                        break Next::Stop(queue.deactivate_on_stop);
                     }
                     if let Some(request) = queue.requests.pop_front() {
                         queue.busy = true;
-                        break request;
+                        break Next::Request(request);
                     }
                     queue.busy = false;
                     self.shared.signal.notify_all();
-                    queue = self.shared.signal.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                    if !self.follows_other() {
+                        queue = self.shared.signal.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                        continue;
+                    }
+                    let timed_out;
+                    (queue, timed_out) = match self.shared.signal.wait_timeout(queue, FOLLOW) {
+                        Ok((queue, timeout)) => (queue, timeout.timed_out()),
+                        Err(poisoned) => {
+                            let (queue, timeout) = poisoned.into_inner();
+                            (queue, timeout.timed_out())
+                        }
+                    };
+                    if timed_out && !queue.stop && queue.requests.is_empty() {
+                        queue.busy = true;
+                        break Next::Follow;
+                    }
                 }
             };
-            self.handle(request);
-            self.publish();
+            match next {
+                Next::Stop(deactivate) => {
+                    if deactivate {
+                        let result = self.deactivate_on_stop();
+                        *lock(&self.shared.stopped) = Some(result);
+                    }
+                    return;
+                }
+                Next::Follow => {
+                    if self.follow() {
+                        self.publish();
+                    }
+                }
+                Next::Request(request) => {
+                    self.handle(request);
+                    self.publish();
+                }
+            }
         }
+    }
+
+    /// Whether another process holds the activation lock, so this worker only follows its ledger.
+    fn follows_other(&self) -> bool {
+        matches!(self.journal.read_only(), Some(ReadOnly::OtherInstance))
+    }
+
+    /// While another process manages activation: takes the lock over once that process let it go
+    /// and brings the system in line, or else reads the ledger again if it changed. Returns
+    /// whether anything changed.
+    fn follow(&mut self) -> bool {
+        if self.journal.take_over() {
+            if self.writable() {
+                self.settle();
+                self.sync(true);
+                self.prune();
+            }
+            return true;
+        }
+        self.journal.reload_if_changed()
+    }
+
+    /// The last step before the worker stops, as the app quits: every face deactivated.
+    fn deactivate_on_stop(&mut self) -> Result<usize, String> {
+        if !self.writable() {
+            return Err(self.refused.as_ref().map_or_else(|| "activation can't be changed".to_owned(), refused_text));
+        }
+        deactivate_journal(&mut self.journal, &*self.os)
     }
 
     /// Whether requests may change activation now; sets `refused` either way.
@@ -578,9 +717,15 @@ impl Worker {
             }
             Request::RestoreBackup => self.restore_backup(),
             _ if !self.writable() => log::info!("activation is refused: {:?}", self.refused),
-            Request::Activate(faces) => self.activate(faces, Vec::new()),
-            Request::Deactivate(faces) => self.deactivate(&faces),
-            Request::DeactivateAll => self.deactivate_all(),
+            Request::Activate(faces) => self.not_found = self.activate(faces, Vec::new()),
+            Request::Deactivate(faces) => {
+                self.not_found.retain(|f| !faces.contains(f));
+                self.deactivate(&faces);
+            }
+            Request::DeactivateAll => {
+                self.not_found.clear();
+                self.deactivate_all();
+            }
             Request::DeactivateFolder(folder) => {
                 let faces = in_folder(&self.wanted_paths(), &folder);
                 self.deactivate(&faces);
@@ -605,7 +750,7 @@ impl Worker {
             return;
         }
         if let Err(why) = self.journal.restore_backup() {
-            self.error = Some(format!("the backup can't be used: {why:?}"));
+            self.error = Some(why.to_string());
         }
         if self.writable() {
             self.settle();
@@ -614,13 +759,15 @@ impl Worker {
         }
     }
 
-    /// Activates `faces`, and registers `extra` (files read again) for their wanted faces.
-    fn activate(&mut self, faces: Vec<FaceId>, extra: Vec<Candidate>) {
+    /// Activates `faces`, and registers `extra` (files read again) for their wanted faces. Returns
+    /// the faces of `faces` that aren't in the library.
+    fn activate(&mut self, faces: Vec<FaceId>, extra: Vec<Candidate>) -> Vec<FaceId> {
         let ledger = self.journal.ledger();
         let registered = registered_faces(ledger);
         let mut seen = HashSet::new();
         let mut want = Vec::new();
         let mut unwant = Vec::new();
+        let mut not_found = Vec::new();
         let mut candidates: Vec<Candidate> = extra;
         for face in faces {
             if !seen.insert(face) {
@@ -640,6 +787,7 @@ impl Worker {
                 Reach::File(entry) => entry,
                 Reach::NotInLibrary => {
                     log::debug!("face {face} can't be activated: it isn't in the library");
+                    not_found.push(face);
                     continue;
                 }
                 Reach::Unreachable(waiting) => {
@@ -657,7 +805,7 @@ impl Worker {
             }
             match candidates.iter_mut().find(|c| c.entry.key.path == *path) {
                 Some(c) => c.wanted.push(face),
-                None => candidates.push(Candidate { entry, wanted: vec![face], sha256: None, since: None }),
+                None => candidates.push(Candidate::new(entry, vec![face])),
             }
         }
 
@@ -665,21 +813,15 @@ impl Worker {
         let mut damaged = Vec::new();
         let mut sound = Vec::new();
         for mut c in candidates {
-            match integrity(ledger, &mut c, &mut checked) {
+            match integrity(self.journal.ledger(), &mut c, &mut checked) {
                 Ok(Check::Damaged(issues)) => {
-                    for &face in &c.wanted {
-                        self.notes.insert(face, FaceState::Blocked(Blocked::Damaged(issues.clone())));
-                    }
-                    unwant.extend(c.wanted.iter().copied());
+                    self.refuse(&c, &FaceState::Blocked(Blocked::Damaged(issues.clone())), &mut unwant);
                     damaged.push(DamagedFile { path: c.entry.key.path.clone(), faces: c.wanted, issues });
                 }
                 Ok(_) => sound.push(c),
                 Err(why) => {
                     log::warn!("{}: {why}", c.entry.key.path.display());
-                    for &face in &c.wanted {
-                        self.notes.insert(face, FaceState::Failed(OsError::Failed(why.clone())));
-                    }
-                    unwant.extend(c.wanted.iter().copied());
+                    self.refuse(&c, &FaceState::Failed(OsError::Failed(why)), &mut unwant);
                 }
             }
         }
@@ -697,6 +839,24 @@ impl Worker {
         }
         unwant.extend(sorted.unwant);
         self.apply(sorted.go, want, unwant, Vec::new(), &sorted.known);
+        not_found
+    }
+
+    /// Notes `state` for the faces of `c`, a file that won't be registered, and unwants them,
+    /// except faces a change of its content moved: those stay wanted, refused, until their file
+    /// changes again.
+    fn refuse(&mut self, c: &Candidate, state: &FaceState, unwant: &mut Vec<FaceId>) {
+        let old: HashSet<FaceId> = c.old_faces().collect();
+        for &face in &c.wanted {
+            self.notes.insert(face, state.clone());
+            if !old.contains(&face) {
+                unwant.push(face);
+            }
+        }
+        for face in old {
+            self.notes.insert(face, state.clone());
+            self.refused_changes.insert(face, c.entry.key.clone());
+        }
     }
 
     /// Runs the conflict check over `candidates`: requested faces that are installed or would
@@ -716,16 +876,18 @@ impl Worker {
                         c.wanted.retain(|w| *w != finding.face);
                         self.notes.insert(finding.face, FaceState::Installed);
                         sorted.unwant.push(finding.face);
+                        // The face is installed now, so the one it stands for needn't stay wanted.
+                        sorted.unwant.extend(c.moves.iter().filter(|(_, new)| *new == finding.face).map(|(old, _)| *old));
+                        c.moves.retain(|(_, new)| *new != finding.face);
                     }
                     Conflict::OsShipped(other) => shipped = Some(other.path.clone()),
                     _ => {}
                 }
             }
             if let Some(other) = shipped {
-                for face in c.wanted.drain(..) {
-                    self.notes.insert(face, FaceState::Blocked(Blocked::Conflict(other.clone())));
-                    sorted.unwant.push(face);
-                }
+                self.refuse(c, &FaceState::Blocked(Blocked::Conflict(other)), &mut sorted.unwant);
+                c.wanted.clear();
+                c.moves.clear();
             }
             if c.wanted.is_empty() {
                 out.insert(path.clone());
@@ -764,6 +926,7 @@ impl Worker {
         if held.is_empty() {
             self.held.clear();
             self.damaged.clear();
+            self.versions.clear();
             self.decision = None;
             return;
         }
@@ -772,13 +935,46 @@ impl Worker {
         for c in &mut held {
             c.since.get_or_insert(id);
         }
+        self.versions = self.versions_of(&held, &conflicts);
         self.held = held;
         self.damaged.extend(damaged);
-        self.decision = Some(Arc::new(Decision { id, conflicts, damaged: self.damaged.clone() }));
+        self.decision = Some(Arc::new(Decision { id, conflicts, damaged: self.damaged.clone(), versions: self.versions.clone() }));
     }
 
-    /// Sorts files that waited for the user again, after the questions about them changed.
-    fn hold_again(&mut self, held: Vec<Candidate>) {
+    /// The version strings of the faces `conflicts` names: from the files of `held` as read, from
+    /// the open decision, or read from the other files.
+    fn versions_of(&self, held: &[Candidate], conflicts: &Conflicts) -> HashMap<(PathBuf, FaceId), String> {
+        let mut named: Vec<(&Path, FaceId)> = Vec::new();
+        for f in &conflicts.faces {
+            named.push((&f.path, f.face));
+            match &f.conflict {
+                Conflict::Installed(other) | Conflict::OsShipped(other) => named.extend(other.face.map(|face| (other.path.as_path(), face))),
+                Conflict::WithInstalled { others, .. } => named.extend(others.iter().filter_map(|o| o.face.map(|face| (o.path.as_path(), face)))),
+                Conflict::WithActive(active) => named.extend(active.iter().filter_map(|a| a.face.map(|face| (a.path.as_path(), face)))),
+            }
+        }
+        named.extend(conflicts.clashes.iter().flat_map(|k| k.faces.iter().map(|f| (f.path.as_path(), f.face))));
+        let mut versions = HashMap::new();
+        for (path, face) in named {
+            let key = (path.to_path_buf(), face);
+            if versions.contains_key(&key) {
+                continue;
+            }
+            let found = match held.iter().find(|c| c.entry.key.path == path) {
+                Some(c) => c.entry.faces.iter().find(|f| f.id == face).and_then(|f| f.version.clone()),
+                None => self.versions.get(&key).cloned().or_else(|| version(path, face)),
+            };
+            if let Some(found) = found {
+                versions.insert(key, found);
+            }
+        }
+        versions
+    }
+
+    /// Sorts files that waited for the user again, with any still waiting, after the questions
+    /// about them changed.
+    fn hold_again(&mut self, mut held: Vec<Candidate>) {
+        held.append(&mut self.held);
         let mut sorted = self.sort(held);
         self.open_decision(std::mem::take(&mut sorted.held), std::mem::take(&mut sorted.conflicts), Vec::new());
         self.apply(sorted.go, Vec::new(), sorted.unwant, Vec::new(), &sorted.known);
@@ -807,14 +1003,15 @@ impl Worker {
                 .answers
                 .iter()
                 .find_map(|r| match r {
-                    Resolution::Clash { postscript, pick }
+                    Resolution::Clash { postscript, pick: None } if postscript.eq_ignore_ascii_case(&k.postscript) => Some(None),
+                    Resolution::Clash { postscript, pick: Some(pick) }
                         if postscript.eq_ignore_ascii_case(&k.postscript) && k.faces.iter().any(|f| f.face == *pick) =>
                     {
-                        Some(*pick)
+                        Some(Some(*pick))
                     }
                     _ => None,
                 })
-                .or_else(|| k.faces.first().map(|f| f.face))
+                .unwrap_or_else(|| k.faces.first().map(|f| f.face))
         };
 
         let mut go = Vec::new();
@@ -847,6 +1044,7 @@ impl Worker {
                 unregister.extend(give_way);
                 go.push(c);
             } else {
+                unwant.extend(c.old_faces());
                 unwant.extend(c.wanted);
             }
         }
@@ -883,7 +1081,9 @@ impl Worker {
         let mut held_changed = false;
         for c in &mut self.held {
             let before = c.wanted.len();
-            c.wanted.retain(|w| !faces.contains(w));
+            let gone: HashSet<FaceId> = c.moves.iter().filter(|(old, _)| faces.contains(old)).map(|(_, new)| *new).collect();
+            c.moves.retain(|(old, new)| !faces.contains(old) && !faces.contains(new));
+            c.wanted.retain(|w| !faces.contains(w) && !gone.contains(w));
             held_changed |= c.wanted.len() != before;
         }
 
@@ -983,13 +1183,9 @@ impl Worker {
                 }
                 Fate::Changed(entry) => {
                     let moves: Vec<(FaceId, FaceId)> = moved(f, &entry).into_iter().filter(|(old, _)| wanted.contains(old)).collect();
-                    for &(old, new) in moves.iter().filter(|(old, new)| old != new) {
-                        batch.unwant.push(old);
-                        batch.want.push(new);
-                    }
-                    let faces: Vec<FaceId> = moves.into_iter().map(|(_, new)| new).collect();
-                    if !faces.is_empty() {
-                        changed.push(Candidate { entry, wanted: faces, sha256: None, since: None });
+                    if !moves.is_empty() {
+                        let faces = moves.iter().map(|(_, new)| *new).collect();
+                        changed.push(Candidate { moves, ..Candidate::new(entry, faces) });
                     }
                 }
             }
@@ -1012,8 +1208,21 @@ impl Worker {
         let ledger = self.journal.ledger();
         let registered = registered_faces(ledger);
         self.notes.retain(|face, state| !matches!(state, FaceState::Waiting(_)) || (ledger.wants(*face) && !registered.contains(face)));
-        let held: HashSet<FaceId> = self.held.iter().flat_map(|c| c.wanted.iter().copied()).collect();
-        let checking: HashSet<FaceId> = changed.iter().flat_map(|c: &Candidate| c.wanted.iter().copied()).collect();
+        let snapshot = &self.snapshot;
+        let notes = &mut self.notes;
+        self.refused_changes.retain(|face, refused| {
+            if !ledger.wants(*face) || registered.contains(face) {
+                return false;
+            }
+            let now = snapshot.face(*face).and_then(|record| snapshot.preferred(record)).map(|(entry, _)| &entry.key);
+            let again = now.is_some_and(|key| key != refused);
+            if again {
+                notes.remove(face);
+            }
+            !again
+        });
+        let held: HashSet<FaceId> = self.held.iter().flat_map(|c| c.wanted.iter().chain(c.moves.iter().map(|(old, _)| old)).copied()).collect();
+        let checking: HashSet<FaceId> = changed.iter().flat_map(|c: &Candidate| c.wanted.iter().copied().chain(c.old_faces())).collect();
         let retry = |face: &FaceId| matches!(self.notes.get(face), None | Some(FaceState::Waiting(_)));
         let todo: Vec<FaceId> = ledger
             .intents
@@ -1123,22 +1332,85 @@ impl Worker {
     /// Writes one batch: registers `go` for their wanted faces, wants `want`, unwants `unwant`
     /// and unregisters `unregister`. `known` names the other font when the system reports a
     /// conflict without one.
-    fn apply(&mut self, go: Vec<Candidate>, mut want: Vec<FaceId>, unwant: Vec<FaceId>, unregister: Vec<PathBuf>, known: &[Finding]) {
+    ///
+    /// A file is registered only as it was checked: one whose stamp changed since is read again
+    /// and goes through the checks once more. A file registered for faces its content change
+    /// moved takes the intents of the faces they stand for.
+    fn apply(&mut self, go: Vec<Candidate>, mut want: Vec<FaceId>, mut unwant: Vec<FaceId>, unregister: Vec<PathBuf>, known: &[Finding]) {
         let mut register = Vec::new();
         let mut wanted_by: HashMap<PathBuf, Vec<FaceId>> = HashMap::new();
+        let mut changed = Vec::new();
         for c in go {
             let path = &c.entry.key.path;
+            let as_checked = || Stamp::at(path) == Some(c.entry.key.stamp);
+            if !as_checked() {
+                changed.push(c);
+                continue;
+            }
             let Some(sha256) = c.sha256.clone().or_else(|| sha256_file(path)) else {
                 for &face in &c.wanted {
                     self.notes.insert(face, FaceState::Failed(OsError::Failed("the file can't be read".into())));
                 }
                 continue;
             };
+            if !as_checked() {
+                changed.push(c);
+                continue;
+            }
             register.push(new_file(&c.entry, sha256));
             want.extend(c.wanted.iter().copied());
+            for (old, _) in c.moves.iter().filter(|(old, new)| old != new) {
+                self.notes.remove(old);
+                unwant.push(*old);
+            }
             wanted_by.insert(path.clone(), c.wanted);
         }
         self.write(Batch { want, unwant, unregister, register }, &wanted_by, known);
+        if !changed.is_empty() {
+            self.check_again(changed);
+        }
+    }
+
+    /// Reads the files of `changed`, whose content changed after their checks, and activates their
+    /// faces again: a face the new content still holds (at the same place, with the same
+    /// PostScript name) is checked in it, any other is looked up anew.
+    fn check_again(&mut self, changed: Vec<Candidate>) {
+        let mut fresh = Vec::new();
+        let mut lost = Vec::new();
+        for c in changed {
+            let path = &c.entry.key.path;
+            log::info!("{} changed while it was checked; checking it again", path.display());
+            // Each face with the face it was asked as.
+            let asked: Vec<(FaceId, FaceId)> =
+                c.wanted.iter().map(|&face| (c.moves.iter().find(|(_, new)| *new == face).map_or(face, |(old, _)| *old), face)).collect();
+            let entry = if c.rechecked { None } else { read_file(path) };
+            let Some(entry) = entry else {
+                if c.rechecked {
+                    for &(old, face) in &asked {
+                        let state = FaceState::Failed(OsError::Failed("the file keeps changing".into()));
+                        self.notes.insert(old, state.clone());
+                        self.notes.insert(face, state);
+                    }
+                } else {
+                    lost.extend(asked.iter().map(|(old, _)| *old));
+                }
+                continue;
+            };
+            let mut moves = Vec::new();
+            for (old, face) in asked {
+                let was = c.entry.faces.iter().find(|f| f.id == face);
+                let now = was.and_then(|was| entry.faces.iter().find(|f| f.index == was.index && f.postscript_name == was.postscript_name));
+                match now {
+                    Some(now) => moves.push((old, now.id)),
+                    None => lost.push(old),
+                }
+            }
+            if !moves.is_empty() {
+                let wanted = moves.iter().map(|(_, new)| *new).collect();
+                fresh.push(Candidate { moves, rechecked: true, ..Candidate::new(Arc::new(entry), wanted) });
+            }
+        }
+        self.activate(lost, fresh);
     }
 
     /// Writes `batch`; `wanted_by` names the wanted faces of each file it registers.
@@ -1212,6 +1484,7 @@ impl Worker {
             decision: self.decision.clone(),
             refused: self.refused.clone(),
             error: self.error.clone(),
+            not_found: self.not_found.clone(),
             paths: self.wanted_paths(),
         });
         drop(queue);
@@ -1287,6 +1560,23 @@ impl Worker {
         let Some(record) = self.snapshot.face(face) else { return FaceState::Waiting(Waiting::Missing) };
         let offline = self.snapshot.preferred(record).is_some_and(|(entry, _)| self.offline(&entry.key.path));
         if offline { FaceState::Waiting(Waiting::Offline) } else { FaceState::Pending }
+    }
+}
+
+/// What the worker does next.
+enum Next {
+    /// Handle this request.
+    Request(Request),
+    /// Follow the process that manages activation.
+    Follow,
+    /// Stop; deactivate every face first when `true`.
+    Stop(bool),
+}
+
+fn refused_text(refused: &Refused) -> String {
+    match refused {
+        Refused::ReadOnly(why) => why.to_string(),
+        Refused::Unsupported(why) => why.clone(),
     }
 }
 

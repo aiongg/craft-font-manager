@@ -12,7 +12,7 @@ use craft_font_activation::conflicts::{Answer, Places};
 use craft_font_activation::fake::Call;
 use craft_font_activation::ledger::LEDGER;
 use craft_font_activation::{
-    ActivationService, Answers, Artifact, Blocked, Config, FaceState, Fake, Ledger, LedgerStore, Refused, Request, Resolution, Waiting,
+    ActivationService, Answers, Artifact, Blocked, Config, FaceState, Fake, Ledger, LedgerStore, ReadOnly, Refused, Request, Resolution, Waiting,
     deactivate_everything, sha256_file,
 };
 use craft_font_library::{Check, FaceId, FileEntry, Issue, Snapshot, Status, read_file};
@@ -117,6 +117,27 @@ fn edited(font: &[u8]) -> Vec<u8> {
     font
 }
 
+/// `font` with the magic number of its `head` table broken and four bytes added: a damaged file
+/// with the same names, and a different length.
+fn damaged(font: &[u8]) -> Vec<u8> {
+    let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &font[r..r + 4] == b"head").unwrap();
+    let offset = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
+    let mut font = font.to_vec();
+    font[offset + 12] ^= 0xff;
+    font.extend([0; 4]);
+    font
+}
+
+/// Waits until `done` holds for the worker's state.
+fn wait_for(service: &ActivationService, done: impl Fn(&craft_font_activation::ActivationState) -> bool) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while !done(&service.state()) {
+        assert!(std::time::Instant::now() < deadline, "the state never arrived: {:?}", service.state().faces().collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// One file with two faces, as a collection has: it stays registered while either is wanted.
 #[test]
 fn a_shared_file_stays_registered_until_its_last_wanted_face_goes() {
@@ -216,6 +237,63 @@ fn a_conflicting_file_waits_for_the_user_and_a_clean_one_goes_ahead() {
     let state = service.state();
     assert!(state.decision.is_none(), "the choice is remembered: {:?}", state.decision);
     assert_eq!(state.face(h), &FaceState::Active);
+}
+
+/// A file replaced while the user decides is checked again before it is registered: the damaged
+/// replacement is refused whatever the answer.
+#[test]
+fn a_file_replaced_while_its_decision_is_open_is_checked_again() {
+    let mut setup = Setup::new("svc-replaced");
+    setup.install("Hack-Regular.ttf", &edited(HACK_REGULAR));
+    let hack = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+    let (h, path) = (hack.faces[0].id, hack.key.path.clone());
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![hack], &os);
+    run(&service, Request::Activate(vec![h]));
+    let decision = service.state().decision.clone().expect("a decision");
+
+    std::fs::write(&path, damaged(HACK_REGULAR)).unwrap();
+    let answer = Resolution::Finding { path: path.clone(), face: h, answer: Answer::ActivateAnyway };
+    run(&service, Request::Resolve(Answers { decision: decision.id, answers: vec![answer] }));
+    assert!(matches!(service.state().face(h), FaceState::Blocked(Blocked::Damaged(_))), "{:?}", service.state().face(h));
+    assert_eq!(registrations(&os), 0);
+    let ledger = setup.ledger();
+    assert!(ledger.files.is_empty() && ledger.intents.is_empty(), "{ledger:?}");
+}
+
+/// Two library files with one PostScript name: cancelling the question activates neither.
+#[test]
+fn a_clash_answered_with_no_pick_activates_none_of_its_files() {
+    let setup = Setup::new("svc-clash");
+    let first = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+    let second = setup.font("Hack-Edited.ttf", &edited(HACK_REGULAR));
+    let faces = vec![first.faces[0].id, second.faces[0].id];
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![first, second], &os);
+    run(&service, Request::Activate(faces.clone()));
+    let decision = service.state().decision.clone().expect("a decision");
+    let [clash] = decision.conflicts.clashes.as_slice() else { panic!("{decision:?}") };
+
+    let skip = Resolution::Clash { postscript: clash.postscript.clone(), pick: None };
+    run(&service, Request::Resolve(Answers { decision: decision.id, answers: vec![skip] }));
+    let state = service.state();
+    assert!(state.decision.is_none());
+    assert!(faces.iter().all(|&f| *state.face(f) == FaceState::Inactive));
+    assert_eq!(registrations(&os), 0);
+}
+
+/// An activation of a face the library doesn't hold is reported, not dropped.
+#[test]
+fn a_face_not_in_the_library_is_reported() {
+    let setup = Setup::new("svc-not-found");
+    let entry = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+    let face = entry.faces[0].id;
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![entry], &os);
+    run(&service, Request::Activate(vec![face, FaceId(7)]));
+    let state = service.state();
+    assert_eq!(state.face(face), &FaceState::Active);
+    assert_eq!(state.not_found, vec![FaceId(7)]);
 }
 
 #[test]
@@ -361,7 +439,7 @@ fn a_changed_file_that_passes_the_checks_is_registered_under_its_new_face() {
 fn a_changed_file_that_fails_the_checks_is_blocked() {
     let setup = Setup::new("svc-changed-damaged");
     let entry = setup.font("Hack-Regular.ttf", HACK_REGULAR);
-    let old = entry.faces[0].id;
+    let (old, path) = (entry.faces[0].id, entry.key.path.clone());
     let os = Arc::new(Fake::default());
     let service = setup.start(vec![entry], &os);
     run(&service, Request::Activate(vec![old]));
@@ -371,9 +449,17 @@ fn a_changed_file_that_fails_the_checks_is_blocked() {
     let new = changed.faces[0].id;
     run(&service, Request::LibraryChanged(setup.snapshot(vec![changed]), setup.status(false)));
     let state = service.state();
-    assert_eq!(state.face(old), &FaceState::Inactive);
+    assert!(matches!(state.face(old), FaceState::Blocked(Blocked::Damaged(_))), "{:?}", state.face(old));
     assert!(matches!(state.face(new), FaceState::Blocked(Blocked::Damaged(_))), "{:?}", state.face(new));
     assert!(os.registered().is_empty());
+    let ledger = setup.ledger();
+    assert!(ledger.wants(old) && !ledger.wants(new), "the intent stays with the face asked for: {:?}", ledger.intents);
+
+    // The good file is back: its face is active again.
+    let restored = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+    run(&service, Request::LibraryChanged(setup.snapshot(vec![restored]), setup.status(false)));
+    assert_eq!(service.state().face(old), &FaceState::Active);
+    assert_eq!(os.registered(), [session(&path)].into());
 }
 
 /// A crash between the journal's first write and its outcome, then a start with what the system
@@ -469,4 +555,37 @@ fn deactivating_everything_without_the_app_unregisters_every_file() {
     assert!(os.registered().is_empty());
     let ledger = setup.ledger();
     assert!(ledger.intents.is_empty() && ledger.files.is_empty());
+}
+
+/// Quitting with "deactivate all" deactivates every font, and a second window, which doesn't manage
+/// activation, says it could not. The second window follows the first one's changes, and takes
+/// activation over once the first is gone.
+#[test]
+fn a_second_window_follows_the_first_and_takes_over_once_it_quits() {
+    let setup = Setup::new("svc-second");
+    let hack = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+    let ubuntu = setup.font("Ubuntu-Light.ttf", UBUNTU_LIGHT);
+    let (h, u) = (hack.faces[0].id, ubuntu.faces[0].id);
+    let files = vec![hack.clone(), ubuntu];
+    let os = Arc::new(Fake::default());
+    let first = setup.start(files.clone(), &os);
+    let second_os = Arc::new(Fake::default());
+    let second = setup.start(files.clone(), &second_os);
+    assert_eq!(second.state().refused, Some(Refused::ReadOnly(ReadOnly::OtherInstance)));
+
+    run(&first, Request::Activate(vec![h]));
+    wait_for(&second, |state| *state.face(h) == FaceState::Active);
+    assert!(!second.quit(true), "the second window can't deactivate anything");
+    drop(second);
+
+    let second = setup.start(files.clone(), &second_os);
+    drop(first);
+    wait_for(&second, |state| state.refused.is_none() && *state.face(h) == FaceState::Active);
+    assert_eq!(second_os.registered(), [session(&hack.key.path)].into());
+    run(&second, Request::Activate(vec![u]));
+
+    assert!(second.quit(true));
+    assert!(second_os.registered().is_empty());
+    let ledger = setup.ledger();
+    assert!(ledger.intents.is_empty() && ledger.files.is_empty(), "{ledger:?}");
 }
