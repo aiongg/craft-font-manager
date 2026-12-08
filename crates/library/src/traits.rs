@@ -438,11 +438,16 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
     let family_class = os2.as_ref().map_or(0, |t| t.s_family_class());
     let panose: [u8; 10] = os2.as_ref().and_then(|t| t.panose_10().try_into().ok()).unwrap_or([0; 10]);
     let fixed_pitch = face.flags.contains(FaceFlags::FIXED_PITCH) || font.post().is_ok_and(|p| p.is_fixed_pitch() != 0);
-    let (x_height, contrast) = read_shape(&font, face, panose);
+    let scripts = read_scripts(&font);
+    // Monospacing, contrast and x-height are read from Latin letters: a face without them (an
+    // emoji, symbol or math face, or one for other scripts) gets none of them.
+    let letters = scripts & SCRIPT_LATIN != 0;
+    let (x_height, contrast) = if letters { read_shape(&font, face, panose) } else { (None, None) };
+    let class = classify(&face.family, family_class, panose, fixed_pitch).filter(|class| letters || *class != Class::Mono);
     let mut traits = Traits {
-        class: classify(&face.family, family_class, panose, fixed_pitch),
+        class,
         auto_tags: 0,
-        scripts: read_scripts(&font),
+        scripts,
         contrast,
         x_height,
         width_ratio: if face.width > 0.0 { face.width / 100.0 } else { 1.0 },
@@ -454,14 +459,34 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
     Some(traits)
 }
 
-/// The tags of a family: those of any of its faces, so one italic face makes the family italic.
+/// The tags that describe a family's look as one face shows it: weight, width, contrast and
+/// x-height.
+const LOOK_TAGS: u32 =
+    TAG_LIGHT | TAG_HEAVY | TAG_CONDENSED | TAG_WIDE | TAG_HIGH_CONTRAST | TAG_MONOLINE | TAG_BIG_X_HEIGHT | TAG_SMALL_X_HEIGHT;
+
+/// The regular weight.
+const REGULAR_WEIGHT: i32 = 400;
+
+/// The face that stands for a family's look: the upright one nearest the regular weight, then
+/// nearest the normal width.
+fn representative(faces: &[Traits]) -> Option<&Traits> {
+    faces.iter().min_by(|a, b| {
+        let key = |t: &Traits| (t.italic, (i32::from(t.weight) - REGULAR_WEIGHT).abs());
+        key(a).cmp(&key(b)).then((a.width_ratio - 1.0).abs().total_cmp(&(b.width_ratio - 1.0).abs()))
+    })
+}
+
+/// The tags of a family. Weight, width, contrast and x-height are those of its [`representative`]
+/// face, so a family with a Light style is not a light family; the other tags are those of any of
+/// its faces, so one italic face makes the family italic.
 pub fn family_tags(faces: &[Traits]) -> u32 {
-    faces.iter().fold(0, |tags, t| tags | t.auto_tags)
+    let any = faces.iter().fold(0, |tags, t| tags | t.auto_tags) & !LOOK_TAGS;
+    any | representative(faces).map_or(0, |t| t.auto_tags & LOOK_TAGS)
 }
 
 #[cfg(test)]
 mod tests {
-    use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
+    use epaint_default_fonts::{HACK_REGULAR, NOTO_EMOJI_REGULAR, UBUNTU_LIGHT};
 
     use super::*;
     use crate::id::FaceId;
@@ -497,5 +522,24 @@ mod tests {
         for t in [hack, ubuntu] {
             assert!(t.scripts & SCRIPT_LATIN != 0 && t.scripts & SCRIPT_CYRILLIC != 0);
         }
+
+        // An emoji face has no letters to be monospaced, monoline or tall in.
+        let emoji = analyzed(NOTO_EMOJI_REGULAR, "Noto Emoji");
+        assert!(emoji.scripts & SCRIPT_EMOJI != 0 && emoji.scripts & SCRIPT_LATIN == 0);
+        let letter_tags = TAG_MONO | TAG_HIGH_CONTRAST | TAG_MONOLINE | TAG_BIG_X_HEIGHT | TAG_SMALL_X_HEIGHT;
+        assert_eq!(emoji.auto_tags & letter_tags, 0, "emoji tags: {:#x}", emoji.auto_tags);
+
+        // A family's weight and width are its regular face's; italic is any face's.
+        let face = |weight: u16, width_ratio: f32, italic: bool| {
+            let mut t = Traits { weight, width_ratio, italic, ..ubuntu };
+            t.auto_tags = tags_of(&t);
+            t
+        };
+        let family = [face(300, 1.0, false), face(900, 1.0, false), face(400, 0.75, false), face(400, 1.0, true), face(400, 1.0, false)];
+        let tags = family_tags(&family);
+        assert_eq!(tags & (TAG_LIGHT | TAG_HEAVY | TAG_CONDENSED), 0, "family tags: {tags:#x}");
+        assert!(tags & TAG_ITALIC != 0 && tags & TAG_SANS != 0);
+        // A family of only light faces is light.
+        assert!(family_tags(&[face(300, 1.0, false), face(300, 1.0, true)]) & TAG_LIGHT != 0);
     }
 }

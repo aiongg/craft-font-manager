@@ -86,9 +86,9 @@ enum Editor {
     Choice,
 }
 
-fn editor_of(field: Field) -> Editor {
+fn editor_of(field: &Field) -> Editor {
     match field {
-        Field::Name | Field::Designer | Field::Foundry | Field::Folder | Field::Unknown => Editor::Text,
+        Field::Name | Field::Designer | Field::Foundry | Field::Folder | Field::Other(_) => Editor::Text,
         Field::Class | Field::AutoTag | Field::Tag | Field::Collection | Field::Script | Field::Format => Editor::Choice,
         Field::Variable | Field::Favourite => Editor::YesNo,
         Field::Styles => Editor::Number,
@@ -97,12 +97,15 @@ fn editor_of(field: Field) -> Editor {
 }
 
 /// The comparisons a field accepts, as the query engine reads them.
-fn ops_of(field: Field) -> &'static [Op] {
+fn ops_of(field: &Field) -> &'static [Op] {
+    const TEXT: &[Op] = &[Op::Is, Op::IsNot, Op::Contains, Op::NotContains];
+    const ORDERED: &[Op] = &[Op::Is, Op::IsNot, Op::Before, Op::After];
+    const SET: &[Op] = &[Op::Is, Op::IsNot];
     match field {
-        Field::Name | Field::Designer | Field::Foundry => &[Op::Is, Op::IsNot, Op::Contains, Op::NotContains],
-        Field::Styles | Field::Added => &[Op::Is, Op::IsNot, Op::Before, Op::After],
-        Field::Unknown => &[],
-        _ => &[Op::Is, Op::IsNot],
+        Field::Name | Field::Designer | Field::Foundry => TEXT,
+        Field::Styles | Field::Added => ORDERED,
+        Field::Other(_) => &[],
+        _ => SET,
     }
 }
 
@@ -188,7 +191,7 @@ impl SmartFilterDialog {
         let tags: Vec<(MarkId, String)> = data.tags.iter().map(|t| (t.id, t.name.clone())).collect();
         // A rule may name a collection or tag by its name; the choice lists hold ids.
         for row in &mut draft.rows {
-            let list = match row.rule.field {
+            let list = match &row.rule.field {
                 Field::Collection => &collections,
                 Field::Tag => &tags,
                 _ => continue,
@@ -211,7 +214,7 @@ impl SmartFilterDialog {
     }
 
     /// The choices of a rule on `field`: the value a rule holds and the words it shows.
-    fn choices(&self, field: Field, words: &LibraryWords) -> Vec<Entry<String>> {
+    fn choices(&self, field: &Field, words: &LibraryWords) -> Vec<Entry<String>> {
         match field {
             Field::Class => CLASS_TAGS.iter().filter_map(|&bit| auto_tag(bit, words)).collect(),
             Field::AutoTag => tag_names().iter().filter_map(|&(bit, _)| auto_tag(bit, words)).collect(),
@@ -232,7 +235,7 @@ impl SmartFilterDialog {
     }
 
     /// A value a new rule on `field` starts with.
-    fn first_value(&self, field: Field, words: &LibraryWords) -> String {
+    fn first_value(&self, field: &Field, words: &LibraryWords) -> String {
         match editor_of(field) {
             Editor::Choice => self.choices(field, words).first().and_then(|entry| entry.value().cloned()).unwrap_or_default(),
             Editor::YesNo => YES.to_owned(),
@@ -244,12 +247,13 @@ impl SmartFilterDialog {
 
     /// The comparison `Add rule` and a changed field start with.
     fn start_rule(&self, field: Field, words: &LibraryWords) -> RuleRow {
-        let op = match field {
+        let op = match &field {
             Field::Added => Op::After,
             Field::Name | Field::Designer | Field::Foundry => Op::Contains,
             _ => Op::Is,
         };
-        RuleRow::of(Rule { field, op, value: self.first_value(field, words) })
+        let value = self.first_value(&field, words);
+        RuleRow::of(Rule { field, op, value })
     }
 
     /// The reason Save is off, if it is.
@@ -368,19 +372,21 @@ impl SmartFilterDialog {
     fn rule_row(&self, ui: &mut Ui, words: &LibraryWords, row: &mut RuleRow, warning: Option<Problem>) -> bool {
         let mut remove = false;
         Stack::new().show(ui, |ui, _| {
-            if row.rule.field == Field::Unknown {
-                Notice::new(Tone::Neutral, words.smart_unknown_rule.clone()).layout(NoticeLayout::Inline).show(ui);
+            // A rule a newer version wrote shows as written and stays as it is.
+            if matches!(row.rule.field, Field::Other(_)) || matches!(row.rule.op, Op::Other(_)) {
+                let written = format!("{} {} {}", row.rule.field.name(), row.rule.op.name(), row.rule.value);
+                Notice::new(Tone::Neutral, words.smart_unknown_rule.clone()).layout(NoticeLayout::Inline).lines(vec![written]).show(ui);
                 return;
             }
             Row::new().show(ui, |ui, _| {
-                let fields: Vec<Entry<Field>> = FIELDS.iter().map(|&f| Entry::new(f, field_word(f, words).clone())).collect();
-                let before = row.rule.field;
+                let fields: Vec<Entry<Field>> = FIELDS.iter().map(|f| Entry::new(f.clone(), field_word(f, words).clone())).collect();
+                let before = row.rule.field.clone();
                 Select::new(words.smart_field.clone(), Bind::bound(&mut row.rule.field), &fields).show(ui);
                 if row.rule.field != before {
-                    *row = self.start_rule(row.rule.field, words);
+                    *row = self.start_rule(row.rule.field.clone(), words);
                 }
                 let ops: Vec<Entry<Op>> =
-                    ops_of(row.rule.field).iter().map(|&op| Entry::new(op, op_word(op, row.rule.field, words).clone())).collect();
+                    ops_of(&row.rule.field).iter().map(|op| Entry::new(op.clone(), op_word(op, &row.rule.field, words).clone())).collect();
                 Select::new(words.smart_op.clone(), Bind::bound(&mut row.rule.op), &ops).show(ui);
                 self.value_editor(ui, words, row);
                 if IconButton::new(craft::behavior::IconId::new("close")).label(words.smart_remove_rule.clone()).show(ui).clicked() {
@@ -398,7 +404,7 @@ impl SmartFilterDialog {
     fn value_editor(&self, ui: &mut Ui, words: &LibraryWords, row: &mut RuleRow) {
         let label = words.smart_value.clone();
         let value = &mut row.rule.value;
-        match editor_of(row.rule.field) {
+        match editor_of(&row.rule.field) {
             Editor::Text => {
                 TextField::new(label, Bind::bound(value)).sizing(Sizing::FillWidth).show(ui);
             }
@@ -412,7 +418,7 @@ impl SmartFilterDialog {
                 *value = shown;
             }
             Editor::Choice => {
-                let entries = self.choices(row.rule.field, words);
+                let entries = self.choices(&row.rule.field, words);
                 let known = entries
                     .iter()
                     .find(|entry| entry.value().is_some_and(|v| v.eq_ignore_ascii_case(value.trim())))
@@ -435,9 +441,9 @@ impl SmartFilterDialog {
     }
 }
 
-fn field_word(field: Field, words: &LibraryWords) -> &Label {
+fn field_word<'a>(field: &Field, words: &'a LibraryWords) -> &'a Label {
     match field {
-        Field::Name | Field::Unknown => &words.smart_f_name,
+        Field::Name | Field::Other(_) => &words.smart_f_name,
         Field::Designer => &words.smart_f_designer,
         Field::Foundry => &words.smart_f_foundry,
         Field::Class => &words.smart_f_class,
@@ -454,11 +460,11 @@ fn field_word(field: Field, words: &LibraryWords) -> &Label {
     }
 }
 
-fn op_word(op: Op, field: Field, words: &LibraryWords) -> &Label {
+fn op_word<'a>(op: &Op, field: &Field, words: &'a LibraryWords) -> &'a Label {
     match (op, field) {
         (Op::Before, Field::Styles) => &words.smart_op_fewer,
         (Op::After, Field::Styles) => &words.smart_op_more,
-        (Op::Is | Op::Unknown, _) => &words.smart_op_is,
+        (Op::Is | Op::Other(_), _) => &words.smart_op_is,
         (Op::IsNot, _) => &words.smart_op_is_not,
         (Op::Contains, _) => &words.smart_op_contains,
         (Op::NotContains, _) => &words.smart_op_not_contains,
@@ -567,9 +573,11 @@ pub(super) fn pump(library: &mut Library, dialogs: &mut DialogHost) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_font_library::MarksStore;
 
-    /// A filter a newer version wrote, with a rule on a field this version doesn't know, comes
-    /// back from the editor's model with that rule unchanged.
+    /// A filter a newer version wrote, with a rule on a field and a comparison this version
+    /// doesn't know, comes back from the editor's model with that rule unchanged, and a save after
+    /// an edit writes the rule's names and value as they were written.
     #[test]
     fn unknown_rule_survives_the_editor() {
         let written = r#"{"id":"00000000-0000-4000-8000-000000000001","name":"Mixed","all":false,"rules":[
@@ -578,9 +586,27 @@ mod tests {
         let filter: SmartFilter = serde_json::from_str(written).expect("a filter from a newer version loads");
         let draft = Draft::of(&filter);
         assert_eq!(draft.rules(), filter.rules);
-        assert_eq!(draft.rules()[1].field, Field::Unknown);
-        let saved = serde_json::to_string(&SmartFilter { rules: draft.rules(), ..draft.filter() }).expect("the filter writes");
-        let again: SmartFilter = serde_json::from_str(&saved).expect("what the editor wrote loads");
-        assert_eq!(again.rules, filter.rules);
+        assert_eq!(draft.rules()[1].field, Field::Other("optical-size".to_owned()));
+
+        let dir = std::env::temp_dir().join(format!("craft-font-manager-smart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = MarksStore::open(&dir);
+        let id = store.create_filter(&filter.name, filter.all, filter.rules.clone()).expect("the filter is created");
+        store.flush().expect("the store saves");
+
+        // Load, edit the name in the editor's model, save.
+        let mut store = MarksStore::open(&dir);
+        let loaded = store.data().smart_filters.iter().find(|f| f.id == id).cloned().expect("the filter loads");
+        let mut draft = Draft::of(&loaded);
+        draft.name = "Mixed sizes".to_owned();
+        store.edit_filter(id, &draft.name, draft.all, draft.rules()).expect("the edit saves");
+        store.flush().expect("the store saves");
+
+        let toml = std::fs::read_to_string(dir.join(craft::settings::store::CONFIG_FILE)).expect("the file is there");
+        let _ = std::fs::remove_dir_all(&dir);
+        for raw in ["\"optical-size\"", "\"between\"", "\"8-12\""] {
+            assert!(toml.contains(raw), "{raw} is in the saved file:\n{toml}");
+        }
+        assert!(toml.contains("Mixed sizes"));
     }
 }
