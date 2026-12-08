@@ -173,6 +173,7 @@ craft::ui::words! {
         style_state_unsupported: template "fontLibrary.styleStateUnsupported" = "Not supported here: {why}";
         style_warning: template "fontLibrary.styleWarning" = "Warning: {issue}";
         issue_unreadable: "fontLibrary.issueUnreadable" = "the file header or a table directory can't be read";
+        issue_too_many_tables: "fontLibrary.issueTooManyTables" = "it lists far more tables than a font has";
         issue_table_outside: template "fontLibrary.issueTableOutside" = "the {table} table lies outside the file";
         issue_tables_overlap: template "fontLibrary.issueTablesOverlap" = "the {first} and {second} tables share bytes";
         issue_missing_table: template "fontLibrary.issueMissingTable" = "the {table} table is missing";

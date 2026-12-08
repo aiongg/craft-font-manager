@@ -13,6 +13,12 @@ use skrifa::{FontRef, MetadataProvider};
 const MAX_FACES: usize = 64;
 /// The most issues kept for one file.
 const MAX_ISSUES: usize = 64;
+/// A face with more tables than this is damaged; real fonts have a few dozen.
+const MAX_TABLES: usize = 256;
+/// Checksums are summed over at most this many times the file's length in total.
+const CHECKSUM_BUDGET_FACTOR: usize = 4;
+/// The most code points of one font's `cmap` that are examined.
+const MAX_CMAP_MAPPINGS: usize = 0x11_0000;
 const HEAD_MAGIC: u32 = 0x5F0F_3CF5;
 const CHECKSUM_MAGIC: u32 = 0xB1B0_AFBA;
 const UNITS_PER_EM: std::ops::RangeInclusive<u16> = 16..=16384;
@@ -49,6 +55,8 @@ impl Check {
 pub enum Issue {
     /// Damaged: the file header or a table directory can't be read.
     Unreadable,
+    /// Damaged: the table directory lists more tables than any real font has.
+    TooManyTables,
     /// Damaged: a table lies partly or wholly outside the file.
     TableOutsideFile([u8; 4]),
     /// Damaged: two tables share bytes.
@@ -101,7 +109,7 @@ pub fn check(data: &[u8]) -> Check {
     let mut issues: Vec<Issue> = Vec::new();
     let starts = face_starts(data);
     let collection = data.starts_with(b"ttcf");
-    let mut sums: HashMap<(usize, usize, bool), u32> = HashMap::new();
+    let mut sums = Sums { cache: HashMap::new(), budget: data.len().saturating_mul(CHECKSUM_BUDGET_FACTOR) };
     match starts {
         None => issues.push(Issue::Unreadable),
         Some(starts) => {
@@ -146,6 +154,12 @@ fn face_starts(data: &[u8]) -> Option<Vec<usize>> {
     }
 }
 
+/// Table checksums already computed, and how many more bytes may be summed for this file.
+struct Sums {
+    cache: HashMap<(usize, usize, bool), u32>,
+    budget: usize,
+}
+
 struct Table {
     tag: [u8; 4],
     checksum: u32,
@@ -162,9 +176,12 @@ fn word_sum(bytes: &[u8]) -> u32 {
     })
 }
 
-fn check_face(data: &[u8], index: usize, start: usize, collection: bool, sums: &mut HashMap<(usize, usize, bool), u32>) -> Vec<Issue> {
+fn check_face(data: &[u8], index: usize, start: usize, collection: bool, sums: &mut Sums) -> Vec<Issue> {
     let mut issues = Vec::new();
     let Some(count) = be16(data, start.saturating_add(4)).map(usize::from) else { return vec![Issue::Unreadable] };
+    if count > MAX_TABLES {
+        return vec![Issue::TooManyTables];
+    }
     let mut tables: Vec<Table> = Vec::with_capacity(count);
     for i in 0..count {
         let rec = start.saturating_add(12).saturating_add(16 * i);
@@ -218,17 +235,25 @@ fn check_face(data: &[u8], index: usize, start: usize, collection: bool, sums: &
 
     for t in tables.iter().filter(|t| t.inside) {
         let is_head = &t.tag == b"head";
-        let sum = *sums.entry((t.offset, t.len, is_head)).or_insert_with(|| {
-            let Some(body) = data.get(t.offset..t.offset + t.len) else { return 0 };
-            if is_head && body.len() >= 12 {
-                // The adjustment field counts as zero in the table's own checksum.
-                let mut copy = body.to_vec();
-                copy[8..12].fill(0);
-                word_sum(&copy)
-            } else {
-                word_sum(body)
+        let key = (t.offset, t.len, is_head);
+        let sum = match sums.cache.get(&key) {
+            Some(sum) => *sum,
+            None if t.len > sums.budget => continue,
+            None => {
+                sums.budget -= t.len;
+                let Some(body) = data.get(t.offset..t.offset + t.len) else { continue };
+                let sum = if is_head && body.len() >= 12 {
+                    // The adjustment field counts as zero in the table's own checksum.
+                    let mut copy = body.to_vec();
+                    copy[8..12].fill(0);
+                    word_sum(&copy)
+                } else {
+                    word_sum(body)
+                };
+                sums.cache.insert(key, sum);
+                sum
             }
-        });
+        };
         if sum != t.checksum {
             issues.push(Issue::ChecksumMismatch(t.tag));
         }
@@ -295,7 +320,7 @@ fn check_face(data: &[u8], index: usize, start: usize, collection: bool, sums: &
                 Err(_) => issues.push(Issue::UnreadableTable(*b"cmap")),
                 Ok(_) => {
                     if let Some(n) = num_glyphs
-                        && font.charmap().mappings().any(|(_, gid)| gid.to_u32() >= n)
+                        && font.charmap().mappings().take(MAX_CMAP_MAPPINGS).any(|(_, gid)| gid.to_u32() >= n)
                     {
                         issues.push(Issue::CmapGlyphOutOfRange);
                     }
@@ -401,6 +426,41 @@ mod tests {
             Check::Damaged(issues) => assert!(issues.contains(issue), "{issue:?} not in {issues:?}"),
             other => panic!("expected {issue:?}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn many_table_records_are_damage_and_fast() {
+        let records = 5000usize;
+        let len = 12 + 16 * records + 4096;
+        let mut f = vec![0u8; len];
+        f[..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        f[4..6].copy_from_slice(&(records as u16).to_be_bytes());
+        for i in 0..records {
+            let r = 12 + 16 * i;
+            f[r..r + 4].copy_from_slice(&(i as u32).to_be_bytes());
+            f[r + 8..r + 12].copy_from_slice(&0u32.to_be_bytes());
+            f[r + 12..r + 16].copy_from_slice(&((len - i) as u32).to_be_bytes());
+        }
+        let started = std::time::Instant::now();
+        damaged(&f, &Issue::TooManyTables);
+        assert!(started.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn checksum_work_is_bounded() {
+        let (font, _) = FIXTURES[0];
+        let mut f = font.to_vec();
+        let count = usize::from(u16::from_be_bytes([f[4], f[5]]));
+        // Every table claims a different length of the whole file, so no sum is shared.
+        for i in 0..count {
+            let r = 12 + 16 * i;
+            put(&mut f, r + 8, &0u32.to_be_bytes());
+            put(&mut f, r + 12, &((font.len() - i) as u32).to_be_bytes());
+        }
+        let mut sums = Sums { cache: HashMap::new(), budget: font.len() * CHECKSUM_BUDGET_FACTOR };
+        let _ = check_face(&f, 0, 0, false, &mut sums);
+        assert!(sums.budget <= font.len() * CHECKSUM_BUDGET_FACTOR);
+        assert!(sums.cache.len() <= CHECKSUM_BUDGET_FACTOR);
     }
 
     #[test]

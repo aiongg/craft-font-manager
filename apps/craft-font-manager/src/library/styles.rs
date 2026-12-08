@@ -282,6 +282,7 @@ pub fn issue_text(issue: &Issue, words: &LibraryWords) -> String {
     let tag = |tag: &[u8; 4]| String::from_utf8_lossy(tag).trim_end().to_owned();
     match issue {
         Issue::Unreadable => words.issue_unreadable.as_str().to_owned(),
+        Issue::TooManyTables => words.issue_too_many_tables.as_str().to_owned(),
         Issue::TableOutsideFile(t) => words.issue_table_outside.fill(&[("table", &tag(t))]).to_string(),
         Issue::TablesOverlap(a, b) => words.issue_tables_overlap.fill(&[("first", &tag(a)), ("second", &tag(b))]).to_string(),
         Issue::MissingTable(t) => words.issue_missing_table.fill(&[("table", &tag(t))]).to_string(),

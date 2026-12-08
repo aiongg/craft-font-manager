@@ -31,9 +31,39 @@ fn value_name(full_names: &[String], file_stem: &str, cff: bool) -> String {
     format!("{name} ({})", if cff { "OpenType" } else { "TrueType" })
 }
 
-/// Whether two Windows paths name the same file, ignoring letter case.
+/// A path as Windows compares it: no `\\?\` or `\\?\UNC\` prefix, `\` as the only separator and
+/// no trailing separator.
+fn normalize(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let text = match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.strip_prefix(r"\\?\").map_or(text.clone(), str::to_owned),
+    };
+    text.trim_end_matches('\\').to_owned()
+}
+
+/// Whether two Windows paths name the same file. Case is folded for ASCII letters only, so text
+/// outside ASCII has to match exactly and a foreign value never matches through Unicode case mapping.
 fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    normalize(a).eq_ignore_ascii_case(&normalize(b))
+}
+
+/// Whether `path` lies inside `dir` (compared like `same_path`).
+fn is_inside(path: &Path, dir: &Path) -> bool {
+    let (path, dir) = (normalize(path), normalize(dir));
+    !dir.is_empty()
+        && path.len() > dir.len()
+        && path.is_char_boundary(dir.len())
+        && path[..dir.len()].eq_ignore_ascii_case(&dir)
+        && path[dir.len()..].starts_with('\\')
+}
+
+/// Whether `path` is in the system font folder (`windir\Fonts`) or the user's own
+/// (`local_app_data\Microsoft\Windows\Fonts`). This app never registers files there, so a
+/// ledger entry that points there is not ours to remove.
+fn in_system_font_folder(path: &Path, windir: Option<&Path>, local_app_data: Option<&Path>) -> bool {
+    windir.is_some_and(|w| is_inside(path, &w.join("Fonts")))
+        || local_app_data.is_some_and(|l| is_inside(path, &l.join("Microsoft").join("Windows").join("Fonts")))
 }
 
 /// The path of another font that holds a value `ours` wants, if there is one.
@@ -82,6 +112,11 @@ impl OsFonts for Windows {
             .iter()
             .map(|a| {
                 let (value, path) = registry_parts(a).ok_or_else(|| OsError::Failed("not a registry artifact".into()))?;
+                let env = |name| std::env::var_os(name).map(std::path::PathBuf::from);
+                if in_system_font_folder(path, env("WINDIR").as_deref(), env("LOCALAPPDATA").as_deref()) {
+                    log::warn!("not unregistering {value}: {} is in a system font folder", path.display());
+                    return Ok(());
+                }
                 craft::font_os_windows::unregister(value, path)
                     .map_err(|e| OsError::Failed(format!("unregistering {} from Windows: {e}", path.display())))
             })
@@ -134,5 +169,33 @@ mod tests {
         assert_eq!(conflict(Some(Path::new(r"c:\fonts\a.TTF")), ours), None);
         let other = Path::new(r"C:\Other\A.ttf");
         assert_eq!(conflict(Some(other), ours), Some(other));
+    }
+
+    #[test]
+    fn paths_compare_after_normalising() {
+        let p = |s: &str| std::path::PathBuf::from(s);
+        assert!(same_path(&p(r"\\?\C:\Fonts\A.ttf"), &p(r"c:\fonts\a.TTF")));
+        assert!(same_path(&p("C:/Fonts/A.ttf"), &p(r"C:\Fonts\A.ttf")));
+        assert!(same_path(&p(r"C:\Fonts\"), &p(r"C:\Fonts")));
+        assert!(same_path(&p(r"\\?\UNC\srv\share\A.ttf"), &p(r"\\SRV\share\a.ttf")));
+        assert!(!same_path(&p(r"C:\Fonts\A.ttf"), &p(r"C:\Fonts\B.ttf")));
+        // Unicode case mapping does not make paths equal.
+        assert!(!same_path(&p(r"C:\Fonts\\u{c9}.ttf"), &p(r"C:\Fonts\\u{e9}.ttf")));
+        assert!(!same_path(&p(r"C:\Fonts\\u{212a}.ttf"), &p(r"C:\Fonts\k.ttf")));
+        assert!(same_path(&p(r"C:\Fonts\\u{e9}.ttf"), &p(r"c:\fonts\\u{e9}.TTF")));
+    }
+
+    #[test]
+    fn system_font_folders_are_protected() {
+        let windir = Path::new(r"C:\Windows");
+        let local = Path::new(r"C:\Users\a\AppData\Local");
+        let inside = |s: &str| in_system_font_folder(Path::new(s), Some(windir), Some(local));
+        assert!(inside(r"c:\windows\fonts\arial.ttf"));
+        assert!(inside(r"\\?\C:\Windows\Fonts\sub\arial.ttf"));
+        assert!(inside(r"C:\Users\a\AppData\Local\Microsoft\Windows\Fonts\x.ttf"));
+        assert!(!inside(r"C:\Windows\FontsExtra\x.ttf"));
+        assert!(!inside(r"C:\Windows\Fonts"));
+        assert!(!inside(r"D:\Mine\x.ttf"));
+        assert!(!in_system_font_folder(Path::new(r"C:\Windows\Fonts\a.ttf"), None, None));
     }
 }
