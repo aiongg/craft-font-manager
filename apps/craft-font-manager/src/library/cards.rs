@@ -196,7 +196,7 @@ impl<'a> Card<'a> {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
                 Shown::Ready(font) => {
-                    let sample = Sample { text, font: &font, points, color: DataColor::new(ink.egui()) };
+                    let sample = Sample::new(text, &font, points, DataColor::new(ink.egui()));
                     if card { paint_wrapped_sample(cx, area, sample, align) } else { paint_line(cx, area, sample, align) }
                 }
                 // The sample shows once the face lands; the registry wakes the window.

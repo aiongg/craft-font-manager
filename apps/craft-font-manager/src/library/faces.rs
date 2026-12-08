@@ -3,17 +3,19 @@
 //! lately within its budget and wakes the window when one lands. The faces of one file (a
 //! collection) share its bytes, so the file is read once while any of them is kept.
 //!
-//! The one-line sample layout (`Sample`, `sample_text`, `sample_line`, `share`, `paint_sample`) is adapted
-//! from craft-libs' `crates/font-manager/src/panel/faces.rs`.
+//! The one-line sample layout (`sample_line`, `share`) is adapted from craft-libs'
+//! `crates/font-manager/src/panel/faces.rs`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use craft::egui::{Pos2, Rect};
+use craft::egui::epaint::text::{FontFeatures, FontId, VariationCoords};
+use craft::egui::text::{LayoutJob, TextFormat};
+use craft::egui::{Context, Galley, Pos2, Rect};
 use craft::i18n::{Direction, base_direction};
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
-use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, HAlign, TextLayout};
+use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, HAlign};
 use craft::ui::style::DataColor;
 use craft_font_library::{FaceFlags, FaceRecord, Family, Snapshot};
 
@@ -101,13 +103,125 @@ pub fn sample_face<'a>(snapshot: &'a Snapshot, family: &Family) -> Option<&'a Fa
     })
 }
 
-/// The layout of a sample's `runs`: one row, cut with an ellipsis where `room` does not fit it,
-/// or whole without `room`.
-fn sample_text<'a>(runs: &'a [DocRun<'a>], room: Option<f32>) -> DocText<'a> {
-    match room {
-        Some(_) => DocText { wrap: room, ..DocText::new(runs) }.elide(),
-        None => DocText::new(runs),
+/// A sample's text and the face, size, ink, features and variation it is drawn in. Every sample
+/// of the app is drawn by this module's painters from one of these.
+#[derive(Clone, Copy)]
+pub struct Sample<'a> {
+    pub text: &'a str,
+    pub font: &'a FontRef,
+    /// The size asked for, in points.
+    pub points: f32,
+    /// The ink: the pane's text colour, or the inverse surface's on an inverted sample.
+    pub color: DataColor,
+    /// OpenType features over the face's defaults, (tag, value); empty shapes with the defaults.
+    pub features: &'a [([u8; 4], u32)],
+    /// Variation coordinates over the face's own, (axis tag, value).
+    pub coords: &'a [([u8; 4], f32)],
+}
+
+impl<'a> Sample<'a> {
+    /// `text` in `font` at `points` in `color`, with the face's default features and variation.
+    pub fn new(text: &'a str, font: &'a FontRef, points: f32, color: DataColor) -> Self {
+        Sample { text, font, points, color, features: &[], coords: &[] }
     }
+}
+
+/// How a sample's size meets its band.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fit {
+    /// The size asked for, or smaller where the ink would cross the band's top or bottom.
+    Band,
+    /// The size asked for, always; ink past the band is clipped.
+    Exact,
+}
+
+/// How a sample's text is broken into lines.
+#[derive(Clone, Copy)]
+struct Breaks {
+    /// The width lines wrap at, or one line where it is `None`.
+    wrap: Option<f32>,
+    /// One line, cut with an ellipsis where `wrap` does not fit it.
+    elide: bool,
+    /// The side of the widest line the others keep to.
+    side: Side,
+}
+
+impl Breaks {
+    /// One whole line.
+    const LINE: Breaks = Breaks { wrap: None, elide: false, side: Side::Left };
+}
+
+/// A laid-out sample.
+struct Laid {
+    galley: Arc<Galley>,
+    /// The first line's baseline, from the layout's top.
+    first_baseline: f32,
+}
+
+impl Laid {
+    fn size(&self) -> craft::egui::Vec2 {
+        self.galley.size()
+    }
+}
+
+/// The one layout of a sample's text: `sample` at `size` points, broken by `breaks`. Each
+/// sample's direction is its own text's, whatever the interface's.
+fn lay_out(painter: &ContentPainterCx<'_>, sample: &Sample<'_>, size: f32, breaks: Breaks) -> Laid {
+    let runs = [DocRun::new(sample.text, sample.font.clone(), size, sample.color).coords(sample.coords)];
+    let doc = DocText { wrap: breaks.wrap, align: breaks.side.align(), elide: breaks.elide, ..DocText::new(&runs) };
+    if sample.features.is_empty() {
+        let laid = painter.layout(&doc);
+        return Laid { galley: laid.galley, first_baseline: laid.first_baseline };
+    }
+    with_features(painter.painter.ctx(), &doc, sample.features, breaks.side)
+}
+
+/// `doc` laid out as `DocText` lays it out, with `features` on each run. `DocRun` carries no
+/// features yet, so this builds egui's layout job itself: the same wrap and elision, rows kept to
+/// `side`, and each row's height rounded up to whole points as the framework's layout rounds it.
+/// It goes once runs carry their features, and [`lay_out`] passes them to `DocRun`.
+fn with_features(ctx: &Context, doc: &DocText<'_>, features: &[([u8; 4], u32)], side: Side) -> Laid {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = doc.wrap.unwrap_or(f32::INFINITY);
+    if doc.elide {
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+    }
+    for run in doc.runs {
+        let format = TextFormat {
+            font_id: FontId::new(run.size, run.font.family()),
+            color: run.color.0,
+            coords: VariationCoords::new(run.coords.iter().copied()),
+            font_features: FontFeatures::new(features.iter().copied()),
+            ..TextFormat::default()
+        };
+        job.append(run.text.as_ref(), run.indent, format);
+    }
+    let galley = ctx.fonts_mut(|fonts| {
+        for section in &mut job.sections {
+            section.format.line_height = Some(fonts.row_height(&section.format.font_id).ceil());
+        }
+        fonts.layout_job(job)
+    });
+    let galley = rows_to(galley, side, ctx.pixels_per_point());
+    let first_baseline = galley.rows.first().map_or(0.0, |placed| match placed.row.glyphs.first() {
+        Some(glyph) => placed.pos.y + glyph.pos.y,
+        None => placed.pos.y + placed.row.size.y,
+    });
+    Laid { galley, first_baseline }
+}
+
+/// `galley` with each row placed within the widest one at `side`, on whole pixels.
+fn rows_to(mut galley: Arc<Galley>, side: Side, pixels_per_point: f32) -> Arc<Galley> {
+    let width = galley.rect.width();
+    if side.share() == 0.0 || galley.rows.iter().all(|placed| placed.size.x >= width) {
+        return galley;
+    }
+    for placed in &mut Arc::make_mut(&mut galley).rows {
+        let free = (width - placed.size.x).max(0.0);
+        placed.pos.x = (free * side.share() * pixels_per_point).round() / pixels_per_point;
+    }
+    galley
 }
 
 /// The text the interface face's line is laid out with for a band's baseline: any letter gives
@@ -122,50 +236,41 @@ const FIT_STEPS: usize = 3;
 /// A sample laid out for its band: the layout and the baseline it sits on, below the band's top.
 struct SampleLine {
     /// The sample at the size it is drawn at.
-    layout: TextLayout,
+    laid: Laid,
     /// The band's baseline, from its top.
     baseline: f32,
 }
 
-/// A sample's text and the face, size and colour it is drawn in.
-#[derive(Clone, Copy)]
-pub struct Sample<'a> {
-    pub text: &'a str,
-    pub font: &'a FontRef,
-    pub points: f32,
-    pub color: DataColor,
-}
-
-/// `sample` for a band `band` high, laid out by `layout` and cut with an ellipsis where `room` does
-/// not fit it; without `room` it stays whole, for the painter to clip. Every face sits on one baseline: that of the interface face's line at `points`
-/// centred in the band. The sample is laid out at `points`, or, where its ink would cross the
-/// band's top or bottom from that baseline, at the largest size whose ink stays inside the band.
-fn sample_line(layout: impl Fn(&DocText<'_>) -> TextLayout, sample: Sample<'_>, band: f32, room: Option<f32>) -> SampleLine {
-    let Sample { text, font, points, color } = sample;
-    let probe = [DocRun::new(BASELINE_PROBE, FontRef::proportional(), points, color)];
-    let line = layout(&DocText::new(&probe));
+/// `sample` for a band `band` high, cut with an ellipsis where `room` does not fit it; without
+/// `room` it stays whole, for the painter to clip. Every face sits on one baseline: that of the
+/// interface face's line at the asked size centred in the band. With [`Fit::Band`] the sample is
+/// laid out at its size, or, where its ink would cross the band's top or bottom from that
+/// baseline, at the largest size whose ink stays inside the band; with [`Fit::Exact`] always at its
+/// size.
+fn sample_line(painter: &ContentPainterCx<'_>, sample: Sample<'_>, band: f32, room: Option<f32>, fit: Fit) -> SampleLine {
+    let probe = [DocRun::new(BASELINE_PROBE, FontRef::proportional(), sample.points, sample.color)];
+    let line = painter.layout(&DocText::new(&probe));
     let baseline = (band - line.size().y) / 2.0 + line.first_baseline;
-    let at = |size: f32| {
-        let runs = [DocRun::new(text, font.clone(), size, color)];
-        layout(&sample_text(&runs, room))
-    };
-    let mut size = points;
-    let mut laid = at(size);
-    for _ in 0..FIT_STEPS {
-        let ink = laid.galley.mesh_bounds;
-        if !ink.is_positive() {
-            break;
+    let breaks = Breaks { wrap: room, elide: room.is_some(), ..Breaks::LINE };
+    let mut size = sample.points;
+    let mut laid = lay_out(painter, &sample, size, breaks);
+    if fit == Fit::Band {
+        for _ in 0..FIT_STEPS {
+            let ink = laid.galley.mesh_bounds;
+            if !ink.is_positive() {
+                break;
+            }
+            let above = laid.first_baseline - ink.top();
+            let below = ink.bottom() - laid.first_baseline;
+            let share = share(baseline, above).min(share(band - baseline, below));
+            if share >= 1.0 || share <= 0.0 {
+                break;
+            }
+            size *= share;
+            laid = lay_out(painter, &sample, size, breaks);
         }
-        let above = laid.first_baseline - ink.top();
-        let below = ink.bottom() - laid.first_baseline;
-        let fit = share(baseline, above).min(share(band - baseline, below));
-        if fit >= 1.0 || fit <= 0.0 {
-            break;
-        }
-        size *= fit;
-        laid = at(size);
     }
-    SampleLine { layout: laid, baseline }
+    SampleLine { laid, baseline }
 }
 
 /// The share of `ink` that `room` holds, at most all of it.
@@ -173,42 +278,37 @@ fn share(room: f32, ink: f32) -> f32 {
     if ink > room { room / ink } else { 1.0 }
 }
 
-/// `sample` on one line in the band `rect` ([`sample_line`]), at the reading start of `rect`,
-/// clipped at its edge where it is wider.
-pub fn paint_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>) {
-    paint_line(painter, rect, sample, SampleAlign::Start);
-}
-
 /// `name` in its own face on one line in the band `rect`, at the reading start of `rect`, cut
-/// with an ellipsis where it is wider.
+/// with an ellipsis where it is wider, smaller where its ink would cross the band.
 pub fn paint_name(painter: &ContentPainterCx<'_>, rect: Rect, name: Sample<'_>) {
-    let line = sample_line(|doc| painter.layout(doc), name, rect.height(), Some(rect.width()));
-    let free = (rect.width() - line.layout.size().x).max(0.0);
-    let x = rect.left() + free * side_of(SampleAlign::Start, name.text).share();
-    place(painter, rect, line, x);
+    let line = sample_line(painter, name, rect.height(), Some(rect.width()), Fit::Band);
+    place(painter, rect, line, name.text, SampleAlign::Start);
 }
 
-/// `sample` on one line in the band `rect` ([`sample_line`]), placed across `rect` by `align`.
-/// A sample wider than `rect` starts at its reading start and is clipped at the other edge, as
-/// type on a page runs off it. The sample keeps its own direction whatever the interface's: its
-/// reading start is the right edge for a right-to-left sample.
+/// `sample` on one line in the band `rect`, placed across `rect` by `align`, smaller where its ink
+/// would cross the band's top or bottom ([`sample_line`]). A sample wider than `rect` starts at its
+/// reading start and is clipped at the other edge, as type on a page runs off it. The sample keeps
+/// its own direction whatever the interface's: its reading start is the right edge for a
+/// right-to-left sample.
 pub fn paint_line(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
-    let line = sample_line(|doc| painter.layout(doc), sample, rect.height(), None);
-    let free = rect.width() - line.layout.size().x;
-    let side = if free < 0.0 { side_of(SampleAlign::Start, sample.text) } else { side_of(align, sample.text) };
-    let x = rect.left() + free * side.share();
-    place(painter, rect, line, x);
+    let line = sample_line(painter, sample, rect.height(), None, Fit::Band);
+    place(painter, rect, line, sample.text, align);
+}
+
+/// [`paint_line`] at exactly the asked size: ink past the band is clipped, never shrunk. For
+/// previews whose size is the point, such as a waterfall of sizes.
+#[expect(dead_code, reason = "the size previews of the details pane draw with it")]
+pub fn paint_exact(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
+    let line = sample_line(painter, sample, rect.height(), None, Fit::Exact);
+    place(painter, rect, line, sample.text, align);
 }
 
 /// `sample` wrapped to the width of `rect`, as many whole lines as its height holds, the lines
 /// placed across `rect` by `align` and the block centred in its height. A face whose first line
 /// does not fit the height shows on one line ([`paint_line`]).
 pub fn paint_wrapped_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
-    let Sample { text, font, points, color } = sample;
-    let runs = [DocRun::new(text, font.clone(), points, color)];
-    let rtl = painter.style_cx().direction == Direction::Rtl;
-    let doc = DocText { wrap: Some(rect.width()), align: side_of(align, text).align(rtl), ..DocText::new(&runs) };
-    let laid = painter.layout(&doc);
+    let side = side_of(align, sample.text);
+    let laid = lay_out(painter, &sample, sample.points, Breaks { wrap: Some(rect.width()), elide: false, side });
     let rows = &laid.galley.rows;
     let whole = rows.iter().take_while(|row| row.max_y() <= rect.height()).count();
     let Some(last) = whole.checked_sub(1).and_then(|at| rows.get(at)) else {
@@ -218,11 +318,9 @@ pub fn paint_wrapped_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: 
     let height = last.max_y();
     let top = rect.top() + (rect.height() - height) / 2.0;
     let block = Rect::from_min_size(Pos2::new(rect.left(), top), craft::egui::vec2(rect.width(), height));
-    painter.clipped(block, |cx| {
-        cx.with_draw(|draw| {
-            draw.doc(block, &doc);
-        });
-    });
+    let x = rect.left() + (rect.width() - laid.size().x).max(0.0) * side.share();
+    let clip = block.intersect(painter.painter.clip_rect());
+    painter.painter.with_clip_rect(clip).galley(Pos2::new(x, top), laid.galley, painter.ink());
 }
 
 /// The side of a sample's band its lines keep to.
@@ -243,12 +341,12 @@ impl Side {
         }
     }
 
-    /// The text alignment that keeps to this side in an interface that reads right to left or not.
-    fn align(self, rtl: bool) -> HAlign {
-        match (self, rtl) {
-            (Side::Centre, _) => HAlign::Center,
-            (Side::Left, false) | (Side::Right, true) => HAlign::Start,
-            (Side::Left, true) | (Side::Right, false) => HAlign::End,
+    /// The text alignment that keeps to this side in a left-to-right layout.
+    fn align(self) -> HAlign {
+        match self {
+            Side::Left => HAlign::Start,
+            Side::Centre => HAlign::Center,
+            Side::Right => HAlign::End,
         }
     }
 }
@@ -263,9 +361,77 @@ fn side_of(align: SampleAlign, text: &str) -> Side {
     }
 }
 
-/// Paints `line` from `x` on its baseline in `rect`, clipped to `rect`.
-fn place(painter: &ContentPainterCx<'_>, rect: Rect, line: SampleLine, x: f32) {
-    let at = Pos2::new(x, rect.top() + line.baseline - line.layout.first_baseline);
+/// Paints `line` on its baseline in `rect`, placed across it by `align` in the direction of `text`,
+/// or from its reading start where it is wider than `rect`; clipped to `rect`.
+fn place(painter: &ContentPainterCx<'_>, rect: Rect, line: SampleLine, text: &str, align: SampleAlign) {
+    let free = rect.width() - line.laid.size().x;
+    let side = if free < 0.0 { side_of(SampleAlign::Start, text) } else { side_of(align, text) };
+    let at = Pos2::new(rect.left() + free * side.share(), rect.top() + line.baseline - line.laid.first_baseline);
     let clip = rect.intersect(painter.painter.clip_rect());
-    painter.painter.with_clip_rect(clip).galley(at, line.layout.galley, painter.ink());
+    painter.painter.with_clip_rect(clip).galley(at, line.laid.galley, painter.ink());
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use craft::egui::Color32;
+    use craft::host::{AppInfo, Host, ManualJobs};
+    use craft::ui::runtime::env::Env;
+    use craft::ui::testing::Frames;
+    use epaint_default_fonts::UBUNTU_LIGHT;
+
+    use super::*;
+
+    /// Runs `measure` in a frame over a painter whose document face is Ubuntu Light, once the
+    /// face has loaded.
+    fn with_face<R>(measure: impl Fn(&ContentPainterCx<'_>, &FontRef) -> R) -> R {
+        let jobs = Arc::new(ManualJobs::new());
+        let host = Arc::new(Host::builder(AppInfo { id: "faces-test", name: "Faces test", version: "0" }).jobs(jobs.clone()).build());
+        let mut frames = Frames::new();
+        frames.host(host);
+        let out = RefCell::new(None);
+        for _ in 0..2 {
+            frames.frame(Vec::new(), |ui| {
+                let env = Env::of(ui);
+                let cx = ContentPainterCx::new(ui.painter().clone(), &env, env.ink);
+                let state = cx.document_face("test:ubuntu", || || Some(FaceBytes::new(Arc::from(UBUNTU_LIGHT), 0)));
+                if let FaceState::Ready(font) = state {
+                    *out.borrow_mut() = Some(measure(&cx, &font));
+                }
+            });
+            jobs.run_all();
+        }
+        out.into_inner().expect("the face loaded")
+    }
+
+    /// A band shorter than a 40-point sample's ink, though taller than its capitals.
+    const BAND: f32 = 30.0;
+
+    #[test]
+    fn features_change_the_sample_and_only_band_fitting_shrinks_it() {
+        let ink = DataColor::new(Color32::BLACK);
+        let (plain, proportional, absent, (tall, tall_ink), band, exact) = with_face(|cx, font| {
+            let size = |sample: &Sample<'_>| lay_out(cx, sample, sample.points, Breaks::LINE);
+            let figures = Sample::new("1111", font, 40.0, ink);
+            let tall = Sample::new("Égy", font, 40.0, ink);
+            let fitted = |fit| sample_line(cx, tall, BAND, None, fit).laid.size();
+            let whole = size(&tall);
+            (
+                size(&figures).size(),
+                size(&Sample { features: &[(*b"pnum", 1)], ..figures }).size(),
+                size(&Sample { features: &[(*b"smcp", 1)], ..figures }).size(),
+                (whole.size(), whole.galley.mesh_bounds.height()),
+                fitted(Fit::Band),
+                fitted(Fit::Exact),
+            )
+        });
+        // Ubuntu's figures are tabular by default; proportional ones make "1" narrower.
+        assert!(proportional.x < plain.x, "pnum narrows the figures: {proportional:?} against {plain:?}");
+        // A feature the face lacks lays out as the default does, line height and all.
+        assert_eq!(absent, plain, "the feature path lays out like the default one");
+        assert!(tall_ink > BAND, "the sample's ink is taller than the band");
+        assert!(band.x < tall.x, "a band shorter than the ink shrinks a fitted sample");
+        assert_eq!(exact, tall, "an exact sample keeps its size in the same band");
+    }
 }
