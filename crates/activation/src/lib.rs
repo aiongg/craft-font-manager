@@ -12,13 +12,14 @@ pub mod ledger;
 pub mod lock;
 pub mod service;
 
-pub use backend::{Artifact, Disabled, FileJob, OsError, OsFonts};
+pub use backend::{Artifact, Disabled, FileJob, OsError, OsFonts, for_this_system};
 pub use fake::Fake;
 pub use journal::{Applied, Batch, Journal, JournalError, NewFile, ReadOnly, Settled, sha256_bytes, sha256_file};
 pub use ledger::{FileState, Intent, Ledger, LedgerFile, LedgerStore, Unusable};
 pub use lock::ActivationLock;
 pub use service::{
-    ActivationService, ActivationState, Answers, Blocked, Config, DamagedFile, Decision, FaceState, Refused, Request, Resolution, Waiting,
+    ActivationService, ActivationState, Answers, Blocked, Config, DamagedFile, Decision, FaceState, QUIT_WAIT, Refused, Request, Resolution, Waiting,
+    deactivate_everything,
 };
 
 /// The activation folder's name in the app's local data folder

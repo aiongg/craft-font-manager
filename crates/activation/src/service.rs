@@ -20,11 +20,14 @@ use craft_font_library::{Check, FaceFlags, FaceId, FileEntry, Issue, ScannedFace
 use crate::backend::{FileJob, OsError, OsFonts};
 use crate::conflicts::{Answer, Clash, Conflict, Conflicts, Finding, InstalledIndex, Places, choice, classify};
 use crate::journal::{Applied, Batch, Journal, JournalError, NewFile, ReadOnly, sha256_bytes, sha256_file};
-use crate::ledger::{FileState, Ledger};
+use crate::ledger::{FileState, Ledger, LedgerFile};
 
 /// How long dropping the service waits for the worker; a worker stuck on an unresponsive drive is
 /// left behind after that.
 const STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// How long [`ActivationService::quit`] waits for every face to be deactivated.
+pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
 /// The last generation published by any activation state in this process.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -45,11 +48,21 @@ pub enum Request {
     DeactivateAll,
     /// The user's answers to the open [`Decision`].
     Resolve(Answers),
-    /// Bring the system in line with the ledger: finish an interrupted batch, register what is
-    /// wanted and not registered, unregister what nothing wants.
+    /// Make every face inactive whose file is in this folder ([`ActivationState::wanted_in`]):
+    /// the folder is leaving the library.
+    DeactivateFolder(PathBuf),
+    /// Bring the system in line with the ledger and the library: finish an interrupted batch,
+    /// register what is wanted and not registered (again, where the system lost it), and
+    /// unregister what nothing wants or what changed.
     Reconcile,
-    /// The library changed: its newest snapshot and status.
+    /// The library changed: its newest snapshot and status. Files of unavailable folders are
+    /// unregistered until they come back; a file that is gone gives way to another copy of its
+    /// faces; a file whose content changed is checked again and its faces' intents follow it.
     LibraryChanged(Arc<Snapshot>, Status),
+    /// Stop wanting the faces whose files are gone from the library ([`Waiting::Missing`]).
+    ForgetMissing,
+    /// Try the wanted faces the system refused ([`FaceState::Failed`]) again.
+    RetryActivation,
 }
 
 /// The answers to a [`Decision`]. A question without an answer takes its default: skip, keep the
@@ -170,6 +183,8 @@ pub struct ActivationState {
     pub refused: Option<Refused>,
     /// Why the last request's changes could not be saved.
     pub error: Option<String>,
+    /// The file of each wanted face: the one registered for it, or the one it waits for.
+    paths: HashMap<FaceId, PathBuf>,
 }
 
 static INACTIVE: FaceState = FaceState::Inactive;
@@ -184,6 +199,17 @@ impl ActivationState {
     pub fn faces(&self) -> impl Iterator<Item = (FaceId, &FaceState)> {
         self.faces.iter().map(|(id, state)| (*id, state))
     }
+
+    /// The wanted faces whose file is in `folder`: what [`Request::DeactivateFolder`] deactivates.
+    pub fn wanted_in(&self, folder: &Path) -> Vec<FaceId> {
+        in_folder(&self.paths, folder)
+    }
+}
+
+fn in_folder(paths: &HashMap<FaceId, PathBuf>, folder: &Path) -> Vec<FaceId> {
+    let mut faces: Vec<FaceId> = paths.iter().filter(|(_, path)| path.starts_with(folder)).map(|(face, _)| *face).collect();
+    faces.sort();
+    faces
 }
 
 /// What the worker needs.
@@ -267,7 +293,8 @@ impl ActivationService {
         let pending: Vec<FaceId> = match &request {
             Request::Activate(faces) | Request::Deactivate(faces) => faces.clone(),
             Request::DeactivateAll => state.faces().filter(|(_, s)| **s != FaceState::Installed).map(|(id, _)| id).collect(),
-            Request::Resolve(_) | Request::Reconcile | Request::LibraryChanged(..) => Vec::new(),
+            Request::DeactivateFolder(folder) => state.wanted_in(folder),
+            Request::Resolve(_) | Request::Reconcile | Request::LibraryChanged(..) | Request::ForgetMissing | Request::RetryActivation => Vec::new(),
         };
         push(&mut queue.requests, request);
         self.shared.signal.notify_all();
@@ -297,6 +324,17 @@ impl ActivationService {
         }
         true
     }
+
+    /// What the app does as it quits: nothing, or with `deactivate_all` (the user's setting) a
+    /// deactivation of every face, waited for at most [`QUIT_WAIT`]. Returns whether every
+    /// request was handled.
+    pub fn quit(&self, deactivate_all: bool) -> bool {
+        if !deactivate_all {
+            return true;
+        }
+        self.send(Request::DeactivateAll);
+        self.wait_idle(QUIT_WAIT)
+    }
 }
 
 impl Drop for ActivationService {
@@ -315,13 +353,51 @@ impl Drop for ActivationService {
     }
 }
 
+/// Deactivates every face of the activation folder `dir` with `os` and returns how many files
+/// were unregistered, without a worker or the library: for uninstallers, while the app is closed.
+/// Fails without a change when another process manages activation or the ledger can't be used.
+pub fn deactivate_everything(dir: impl Into<PathBuf>, os: &dyn OsFonts) -> Result<usize, String> {
+    let mut journal = Journal::open(dir);
+    if let Some(why) = journal.read_only() {
+        return Err(why.to_string());
+    }
+    journal.settle(os).map_err(|e| e.to_string())?;
+    let ledger = journal.ledger();
+    let batch = Batch {
+        unwant: ledger.intents.iter().map(|i| i.face).collect(),
+        unregister: ledger.files.iter().filter(|f| f.state == FileState::Active).map(|f| f.path.clone()).collect(),
+        ..Batch::default()
+    };
+    let applied = journal.apply(os, batch).map_err(|e| e.to_string())?;
+    for (artifact, result) in os.prune() {
+        if let Err(e) = result {
+            log::warn!("{artifact:?} could not be removed: {e}");
+        }
+    }
+    let total = applied.unregistered.len();
+    let failed: Vec<String> =
+        applied.unregistered.iter().filter_map(|(path, r)| r.as_ref().err().map(|e| format!("{}: {e}", path.display()))).collect();
+    match failed.first() {
+        None => Ok(total),
+        Some(first) => Err(format!("{} of {total} fonts could not be deactivated; {first}", failed.len())),
+    }
+}
+
 /// Queues `request`. An activation or deactivation takes its faces out of the activations and
 /// deactivations waiting right before it, so only the last request for a face runs, and joins the
-/// last waiting request when that is of the same kind.
+/// last waiting request when that is of the same kind. A library change replaces one waiting
+/// right before it.
 fn push(queue: &mut VecDeque<Request>, request: Request) {
     let (faces, activate) = match request {
         Request::Activate(faces) => (faces, true),
         Request::Deactivate(faces) => (faces, false),
+        Request::LibraryChanged(snapshot, status) => {
+            match queue.back_mut() {
+                Some(last @ Request::LibraryChanged(..)) => *last = Request::LibraryChanged(snapshot, status),
+                _ => queue.push_back(Request::LibraryChanged(snapshot, status)),
+            }
+            return;
+        }
         other => {
             queue.push_back(other);
             return;
@@ -388,6 +464,13 @@ struct Worker {
     last_decision: u64,
     refused: Option<Refused>,
     error: Option<String>,
+    /// The records of files unregistered while their folder is unavailable, to register again
+    /// without checks when they come back unchanged.
+    withdrawn: Vec<LedgerFile>,
+    /// The library faces installed in the system.
+    installed: HashSet<FaceId>,
+    /// The library faces looked up in the installed fonts since they last changed.
+    looked_up: HashSet<FaceId>,
 }
 
 impl Worker {
@@ -411,14 +494,24 @@ impl Worker {
             last_decision: 0,
             refused: None,
             error: None,
+            withdrawn: Vec::new(),
+            installed: HashSet::new(),
+            looked_up: HashSet::new(),
         }
     }
 
     fn run(mut self) {
-        if self.writable()
-            && let Err(e) = self.journal.settle(&*self.os)
-        {
-            log::error!("activation could not finish an interrupted batch: {e}");
+        let writable = self.writable();
+        if writable {
+            self.settle();
+        }
+        self.publish();
+        self.update_installed();
+        // The restore: on macOS the system forgot every registration at logout; elsewhere this
+        // repairs what changed while the app was closed.
+        if writable {
+            self.sync(true);
+            self.prune();
         }
         self.publish();
         loop {
@@ -470,23 +563,41 @@ impl Worker {
             Request::LibraryChanged(snapshot, status) => {
                 self.snapshot = snapshot;
                 self.status = status;
+                self.update_installed();
+                if self.writable() {
+                    self.sync(false);
+                }
             }
             _ if !self.writable() => log::info!("activation is refused: {:?}", self.refused),
-            Request::Activate(faces) => self.activate(faces),
+            Request::Activate(faces) => self.activate(faces, Vec::new()),
             Request::Deactivate(faces) => self.deactivate(&faces),
             Request::DeactivateAll => self.deactivate_all(),
+            Request::DeactivateFolder(folder) => {
+                let faces = in_folder(&self.wanted_paths(), &folder);
+                self.deactivate(&faces);
+            }
             Request::Resolve(answers) => self.resolve(answers),
-            Request::Reconcile => self.reconcile(),
+            Request::Reconcile => {
+                self.settle();
+                self.sync(true);
+                self.prune();
+            }
+            Request::ForgetMissing => self.forget_missing(),
+            Request::RetryActivation => {
+                self.notes.retain(|_, state| !matches!(state, FaceState::Failed(_)));
+                self.sync(false);
+            }
         }
     }
 
-    fn activate(&mut self, faces: Vec<FaceId>) {
+    /// Activates `faces`, and registers `extra` (files read again) for their wanted faces.
+    fn activate(&mut self, faces: Vec<FaceId>, extra: Vec<Candidate>) {
         let ledger = self.journal.ledger();
         let registered = registered_faces(ledger);
         let mut seen = HashSet::new();
         let mut want = Vec::new();
         let mut unwant = Vec::new();
-        let mut candidates: Vec<Candidate> = Vec::new();
+        let mut candidates: Vec<Candidate> = extra;
         for face in faces {
             if !seen.insert(face) {
                 continue;
@@ -496,15 +607,20 @@ impl Worker {
                 want.push(face);
                 continue;
             }
-            let entry = match preferred_file(&self.snapshot, face) {
-                Ok(entry) => entry,
-                Err(None) => {
-                    log::warn!("face {face} can't be activated: it isn't in the library");
+            if self.installed.contains(&face) {
+                self.notes.insert(face, FaceState::Installed);
+                unwant.push(face);
+                continue;
+            }
+            let entry = match self.usable_copy(face) {
+                Reach::File(entry) => entry,
+                Reach::NotInLibrary => {
+                    log::debug!("face {face} can't be activated: it isn't in the library");
                     continue;
                 }
-                Err(Some(why)) => {
-                    log::warn!("face {face} can't be activated: {why}");
-                    self.notes.insert(face, FaceState::Failed(OsError::Failed(why)));
+                Reach::Unreachable(waiting) => {
+                    self.notes.insert(face, FaceState::Waiting(waiting));
+                    want.push(face);
                     continue;
                 }
             };
@@ -770,7 +886,8 @@ impl Worker {
     }
 
     fn deactivate_all(&mut self) {
-        self.notes.clear();
+        self.notes.retain(|_, state| *state == FaceState::Installed);
+        self.withdrawn.clear();
         self.open_decision(Vec::new(), Conflicts::default(), Vec::new());
         let ledger = self.journal.ledger();
         let unwant = ledger.intents.iter().map(|i| i.face).collect();
@@ -778,24 +895,205 @@ impl Worker {
         self.apply(Vec::new(), Vec::new(), unwant, unregister, &[]);
     }
 
-    fn reconcile(&mut self) {
+    fn settle(&mut self) {
         if let Err(e) = self.journal.settle(&*self.os) {
             log::error!("activation could not finish an interrupted batch: {e}");
         }
+    }
+
+    /// Removes what our registrations left behind that the ledger can't name.
+    fn prune(&self) {
+        for (artifact, result) in self.os.prune() {
+            if let Err(e) = result {
+                log::warn!("{artifact:?} could not be removed: {e}");
+            }
+        }
+    }
+
+    /// Brings the registered files in line with the intents and the library. Every registered
+    /// file must be wanted, reachable and unchanged: a file no intent wants is unregistered; one
+    /// in an unavailable folder is unregistered and remembered; one that is gone is unregistered
+    /// and its faces look for another copy; one whose content changed is unregistered, and its
+    /// faces' intents move to the faces it holds now, which are checked and registered again.
+    /// A remembered file whose folder is back is registered again when its content is unchanged.
+    /// Then every wanted face that isn't registered is activated, except those that wait for the
+    /// user or that a check or the system refused.
+    ///
+    /// `thorough` (at start, and on [`Request::Reconcile`]): every file's stamp is read, and
+    /// the system asked whether it still holds each registration. Otherwise the library's
+    /// snapshot tells which files changed.
+    fn sync(&mut self, thorough: bool) {
         let ledger = self.journal.ledger();
         let wanted: HashSet<FaceId> = ledger.intents.iter().map(|i| i.face).collect();
-        let registered = registered_faces(ledger);
-        let missing: Vec<FaceId> = ledger.intents.iter().map(|i| i.face).filter(|f| !registered.contains(f)).collect();
-        let unwanted: Vec<PathBuf> = ledger
-            .files
-            .iter()
-            .filter(|f| f.state == FileState::Active && !f.faces.iter().any(|x| wanted.contains(x)))
-            .map(|f| f.path.clone())
-            .collect();
-        self.apply(Vec::new(), Vec::new(), Vec::new(), unwanted, &[]);
-        if !missing.is_empty() {
-            self.activate(missing);
+        let active: Vec<&LedgerFile> = ledger.files.iter().filter(|f| f.state == FileState::Active).collect();
+        let provided: HashSet<FaceId> = active.iter().flat_map(|f| f.faces.iter().copied()).collect();
+        let listed: HashMap<&Path, &Arc<FileEntry>> = self.snapshot.files.iter().map(|e| (e.key.path.as_path(), e)).collect();
+
+        let mut batch = Batch::default();
+        let mut wanted_by: HashMap<PathBuf, Vec<FaceId>> = HashMap::new();
+        let mut restamp: Vec<(PathBuf, Stamp)> = Vec::new();
+        let mut withdrawn = Vec::new();
+        let mut changed = Vec::new();
+        let records = active.iter().map(|f| (*f, true)).chain(self.withdrawn.iter().map(|f| (f, false)));
+        for (f, registered) in records {
+            let needed = |x: &FaceId| wanted.contains(x) && (registered || !provided.contains(x));
+            let fate = if !f.faces.iter().any(needed) {
+                Fate::Unwanted
+            } else if self.offline(&f.path) {
+                Fate::Offline
+            } else {
+                self.examine(f, registered, thorough, listed.get(f.path.as_path()).copied())
+            };
+            let path = &f.path;
+            if registered && !matches!(fate, Fate::Keep | Fate::Restamp(_)) {
+                batch.unregister.push(path.clone());
+            }
+            match fate {
+                Fate::Keep => {}
+                Fate::Restamp(stamp) => restamp.push((path.clone(), stamp)),
+                Fate::Offline => withdrawn.push(f.clone()),
+                Fate::Unwanted | Fate::Gone => {}
+                Fate::Lost(new) => {
+                    wanted_by.insert(path.clone(), f.faces.iter().copied().filter(|x| wanted.contains(x)).collect());
+                    batch.register.push(new);
+                }
+                Fate::Changed(entry) => {
+                    let moves: Vec<(FaceId, FaceId)> = moved(f, &entry).into_iter().filter(|(old, _)| wanted.contains(old)).collect();
+                    for &(old, new) in moves.iter().filter(|(old, new)| old != new) {
+                        batch.unwant.push(old);
+                        batch.want.push(new);
+                    }
+                    let faces: Vec<FaceId> = moves.into_iter().map(|(_, new)| new).collect();
+                    if !faces.is_empty() {
+                        changed.push(Candidate { entry, wanted: faces, sha256: None, since: None });
+                    }
+                }
+            }
         }
+        self.withdrawn = withdrawn;
+
+        if !restamp.is_empty()
+            && let Err(e) = self.journal.update(|l| {
+                for (path, stamp) in restamp {
+                    if let Some(f) = l.files.iter_mut().find(|f| f.path == path && f.state == FileState::Active) {
+                        f.stamp = stamp;
+                    }
+                }
+            })
+        {
+            log::warn!("{e}");
+        }
+        self.write(batch, &wanted_by, &[]);
+
+        let ledger = self.journal.ledger();
+        let registered = registered_faces(ledger);
+        self.notes.retain(|face, state| !matches!(state, FaceState::Waiting(_)) || (ledger.wants(*face) && !registered.contains(face)));
+        let held: HashSet<FaceId> = self.held.iter().flat_map(|c| c.wanted.iter().copied()).collect();
+        let checking: HashSet<FaceId> = changed.iter().flat_map(|c: &Candidate| c.wanted.iter().copied()).collect();
+        let retry = |face: &FaceId| matches!(self.notes.get(face), None | Some(FaceState::Waiting(_)));
+        let todo: Vec<FaceId> = ledger
+            .intents
+            .iter()
+            .map(|i| i.face)
+            .filter(|f| !registered.contains(f) && !held.contains(f) && !checking.contains(f) && retry(f))
+            .collect();
+        if !todo.is_empty() || !changed.is_empty() {
+            self.activate(todo, changed);
+        }
+    }
+
+    /// What became of a file of ours (`registered`, or withdrawn while its folder was away) whose
+    /// folder is available. `listed`: the library's entry for its path.
+    fn examine(&self, f: &LedgerFile, registered: bool, thorough: bool, listed: Option<&Arc<FileEntry>>) -> Fate {
+        let stamp = match listed {
+            Some(e) if !thorough && e.key.stamp == f.stamp => Some(f.stamp),
+            Some(_) => Stamp::at(&f.path),
+            // A file outside every library folder has left the library; one inside may not have
+            // been read yet.
+            None if !thorough && !self.snapshot.roots.iter().any(|root| f.path.starts_with(root)) => None,
+            None => Stamp::at(&f.path),
+        };
+        let Some(stamp) = stamp else { return if self.root_gone(&f.path) { Fate::Offline } else { Fate::Gone } };
+        let entry = || match listed {
+            Some(e) if e.key.stamp == stamp => Some(Arc::clone(e)),
+            _ => read_file(&f.path).map(Arc::new),
+        };
+        if stamp != f.stamp {
+            match sha256_file(&f.path) {
+                None => return Fate::Gone,
+                Some(sha256) if sha256 != f.sha256 => return entry().map_or(Fate::Gone, Fate::Changed),
+                Some(_) => {}
+            }
+        }
+        if !registered || (thorough && !self.os.is_registered(&f.artifact)) {
+            return entry().map_or(Fate::Gone, |e| Fate::Lost(new_file(&e, f.sha256.clone())));
+        }
+        if stamp == f.stamp { Fate::Keep } else { Fate::Restamp(stamp) }
+    }
+
+    /// Stops wanting the faces whose files are gone.
+    fn forget_missing(&mut self) {
+        let states = self.face_states(&HashSet::new(), false, &[]);
+        let missing: Vec<FaceId> = states.into_iter().filter(|(_, s)| *s == FaceState::Waiting(Waiting::Missing)).map(|(f, _)| f).collect();
+        for face in &missing {
+            self.notes.remove(face);
+        }
+        self.write(Batch { unwant: missing, ..Batch::default() }, &HashMap::new(), &[]);
+    }
+
+    /// Finds the library faces that are installed in the system, looking up only faces not looked
+    /// up since the installed fonts last changed.
+    fn update_installed(&mut self) {
+        if self.index.refresh(&self.catalog) {
+            self.installed.clear();
+            self.looked_up.clear();
+        }
+        let snapshot = Arc::clone(&self.snapshot);
+        self.installed.retain(|id| snapshot.face(*id).is_some());
+        self.looked_up.retain(|id| snapshot.face(*id).is_some());
+        let new: Vec<(&str, FaceId)> = snapshot
+            .faces
+            .iter()
+            .filter(|r| !self.looked_up.contains(&r.id))
+            .filter_map(|r| snapshot.preferred(r).map(|(_, face)| (face.postscript_name.as_deref().unwrap_or_default(), r.id)))
+            .collect();
+        self.looked_up.extend(new.iter().map(|(_, id)| *id));
+        let found = self.index.installed(new, self.journal.ledger(), self.link_dir.as_deref());
+        self.installed.extend(found);
+    }
+
+    fn offline(&self, path: &Path) -> bool {
+        self.status.unavailable.iter().any(|root| path.starts_with(root))
+    }
+
+    /// Whether the library folder of a file that can't be found is gone too: it is unavailable,
+    /// though the library may not have said so yet (at start).
+    fn root_gone(&self, path: &Path) -> bool {
+        self.snapshot.roots.iter().any(|root| path.starts_with(root) && !root.is_dir())
+    }
+
+    /// The file to register for `face`: its first copy that is reachable and still holds it.
+    fn usable_copy(&self, face: FaceId) -> Reach {
+        let Some(record) = self.snapshot.face(face) else { return Reach::NotInLibrary };
+        let mut offline = false;
+        for copy in self.snapshot.copies(record) {
+            let Some(entry) = self.snapshot.files.get(copy.file as usize) else { continue };
+            let path = &entry.key.path;
+            if self.offline(path) {
+                offline = true;
+                continue;
+            }
+            match Stamp::at(path) {
+                Some(stamp) if stamp == entry.key.stamp => return Reach::File(Arc::clone(entry)),
+                Some(_) => {
+                    if let Some(fresh) = read_file(path).filter(|e| e.faces.iter().any(|f| f.id == face)) {
+                        return Reach::File(Arc::new(fresh));
+                    }
+                }
+                None => offline |= self.root_gone(path),
+            }
+        }
+        Reach::Unreachable(if offline { Waiting::Offline } else { Waiting::Missing })
     }
 
     /// Writes one batch: registers `go` for their wanted faces, wants `want`, unwants `unwant`
@@ -816,12 +1114,19 @@ impl Worker {
             want.extend(c.wanted.iter().copied());
             wanted_by.insert(path.clone(), c.wanted);
         }
-        if want.is_empty() && unwant.is_empty() && unregister.is_empty() && register.is_empty() {
+        self.write(Batch { want, unwant, unregister, register }, &wanted_by, known);
+    }
+
+    /// Writes `batch`; `wanted_by` names the wanted faces of each file it registers.
+    fn write(&mut self, mut batch: Batch, wanted_by: &HashMap<PathBuf, Vec<FaceId>>, known: &[Finding]) {
+        let ledger = self.journal.ledger();
+        batch.want.retain(|&f| !ledger.wants(f) || batch.unwant.contains(&f));
+        batch.unwant.retain(|&f| ledger.wants(f));
+        if batch.want.is_empty() && batch.unwant.is_empty() && batch.unregister.is_empty() && batch.register.is_empty() {
             return;
         }
-        let batch = Batch { want, unwant, unregister, register };
         match self.journal.apply(&*self.os, batch) {
-            Ok(applied) => self.outcome(applied, &wanted_by, known),
+            Ok(applied) => self.outcome(applied, wanted_by, known),
             Err(JournalError::ReadOnly(why)) => self.refused = Some(Refused::ReadOnly(why)),
             Err(e) => {
                 log::error!("{e}");
@@ -867,39 +1172,71 @@ impl Worker {
         let queue = lock(&self.shared.queue);
         let mut pending: HashSet<FaceId> = self.held.iter().flat_map(|c| c.wanted.iter().copied()).collect();
         let mut all = false;
+        let mut folders = Vec::new();
         for request in &queue.requests {
             match request {
                 Request::Activate(faces) | Request::Deactivate(faces) => pending.extend(faces.iter().copied()),
                 Request::DeactivateAll => all = true,
+                Request::DeactivateFolder(folder) => folders.push(folder.as_path()),
                 _ => {}
             }
         }
-        let faces = self.face_states(&pending, all);
+        let faces = self.face_states(&pending, all, &folders);
         *lock(&self.shared.state) = Arc::new(ActivationState {
             generation: next_generation(),
             faces,
             decision: self.decision.clone(),
             refused: self.refused.clone(),
             error: self.error.clone(),
+            paths: self.wanted_paths(),
         });
         drop(queue);
         (self.wake)();
     }
 
+    /// The file of each wanted face: the registered one, the remembered one of an unavailable
+    /// folder, or its preferred copy.
+    fn wanted_paths(&self) -> HashMap<FaceId, PathBuf> {
+        let ledger = self.journal.ledger();
+        let mut files: HashMap<FaceId, &Path> = HashMap::new();
+        for f in ledger.files.iter().filter(|f| f.state == FileState::Active).chain(&self.withdrawn) {
+            for &face in &f.faces {
+                files.entry(face).or_insert(&f.path);
+            }
+        }
+        ledger
+            .intents
+            .iter()
+            .filter_map(|i| {
+                let path = files.get(&i.face).map(|p| p.to_path_buf()).or_else(|| {
+                    let record = self.snapshot.face(i.face)?;
+                    self.snapshot.preferred(record).map(|(entry, _)| entry.key.path.clone())
+                })?;
+                Some((i.face, path))
+            })
+            .collect()
+    }
+
     /// Every face's state, from the ledger, the notes and what is waiting (`all`: a deactivation
-    /// of every face).
-    fn face_states(&self, pending: &HashSet<FaceId>, all: bool) -> HashMap<FaceId, FaceState> {
+    /// of every face; `folders`: deactivations of the faces in these folders).
+    fn face_states(&self, pending: &HashSet<FaceId>, all: bool, folders: &[&Path]) -> HashMap<FaceId, FaceState> {
         let ledger = self.journal.ledger();
         let wanted: HashSet<FaceId> = ledger.intents.iter().map(|i| i.face).collect();
         let registered = registered_faces(ledger);
-        let ids: HashSet<FaceId> = wanted.iter().chain(&registered).chain(self.notes.keys()).chain(pending).copied().collect();
+        let mut pending = pending.clone();
+        if !folders.is_empty() {
+            let paths = self.wanted_paths();
+            pending.extend(folders.iter().flat_map(|folder| in_folder(&paths, folder)));
+        }
+        let ids: HashSet<FaceId> =
+            wanted.iter().chain(&registered).chain(self.notes.keys()).chain(&pending).chain(&self.installed).copied().collect();
         let mut states = HashMap::with_capacity(ids.len());
         for id in ids {
             let (wants, has) = (wanted.contains(&id), registered.contains(&id));
             let note = self.notes.get(&id);
             let state = if pending.contains(&id) || (all && (wants || has)) {
                 FaceState::Pending
-            } else if note == Some(&FaceState::Installed) {
+            } else if note == Some(&FaceState::Installed) || self.installed.contains(&id) {
                 FaceState::Installed
             } else if wants && has {
                 FaceState::Active
@@ -924,8 +1261,7 @@ impl Worker {
     /// offline, or it waits to be registered again.
     fn waiting(&self, face: FaceId) -> FaceState {
         let Some(record) = self.snapshot.face(face) else { return FaceState::Waiting(Waiting::Missing) };
-        let offline =
-            self.snapshot.preferred(record).is_some_and(|(entry, _)| self.status.unavailable.iter().any(|root| entry.key.path.starts_with(root)));
+        let offline = self.snapshot.preferred(record).is_some_and(|(entry, _)| self.offline(&entry.key.path));
         if offline { FaceState::Waiting(Waiting::Offline) } else { FaceState::Pending }
     }
 }
@@ -935,18 +1271,45 @@ fn registered_faces(ledger: &Ledger) -> HashSet<FaceId> {
     ledger.files.iter().filter(|f| f.state == FileState::Active).flat_map(|f| f.faces.iter().copied()).collect()
 }
 
-/// The file of `face`'s preferred copy, read again when it changed since the library read it.
-/// `Err(None)`: the face isn't in the library; `Err(Some(why))`: its file can't be used.
-fn preferred_file(snapshot: &Snapshot, face: FaceId) -> Result<Arc<FileEntry>, Option<String>> {
-    let record = snapshot.face(face).ok_or(None)?;
-    let copy = snapshot.copies(record).first().ok_or(None)?;
-    let entry = snapshot.files.get(copy.file as usize).ok_or(None)?;
-    if Stamp::at(&entry.key.path) == Some(entry.key.stamp) {
-        return Ok(Arc::clone(entry));
-    }
-    let gone = || Some("the font's file is gone or no longer holds it".to_owned());
-    let fresh = read_file(&entry.key.path).ok_or_else(gone)?;
-    if fresh.faces.iter().any(|f| f.id == face) { Ok(Arc::new(fresh)) } else { Err(gone()) }
+/// What a file of ours became, as [`Worker::sync`] finds it.
+enum Fate {
+    /// Unchanged.
+    Keep,
+    /// Unchanged content with a new stamp.
+    Restamp(Stamp),
+    /// No intent needs it.
+    Unwanted,
+    /// Its folder is unavailable.
+    Offline,
+    /// Gone from the library.
+    Gone,
+    /// Unchanged, and not registered in the system: register it again as this.
+    Lost(NewFile),
+    /// Its content changed; the file as read now.
+    Changed(Arc<FileEntry>),
+}
+
+/// The file a face can be registered from.
+enum Reach {
+    /// This one.
+    File(Arc<FileEntry>),
+    /// None of its copies can be reached now.
+    Unreachable(Waiting),
+    /// It isn't in the library.
+    NotInLibrary,
+}
+
+/// The faces of `record` that `entry`, its file with new content, still holds (at the same place
+/// in the file, with the same PostScript name), as their old and new ids.
+fn moved(record: &LedgerFile, entry: &FileEntry) -> Vec<(FaceId, FaceId)> {
+    record
+        .faces
+        .iter()
+        .zip(&record.postscript)
+        .zip(&entry.faces)
+        .filter(|((_, name), new)| new.postscript_name.as_deref().unwrap_or_default() == name.as_str())
+        .map(|((old, _), new)| (*old, new.id))
+        .collect()
 }
 
 /// The integrity of a candidate's file: the library's result for it as read, else the ledger's

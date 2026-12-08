@@ -162,6 +162,10 @@ impl OsFonts for Linux {
         let read = rooted.ancestors().filter(|a| a.components().any(|c| matches!(c, Component::Normal(_)))).any(|a| dirs.iter().any(|d| d == a));
         if read { Ok(()) } else { Err(format!("fontconfig does not read {}; add it as a <dir> to your fontconfig configuration", folder.display())) }
     }
+
+    fn prune(&self) -> Vec<(Artifact, Result<(), OsError>)> {
+        self.remove_dangling()
+    }
 }
 
 #[cfg(test)]

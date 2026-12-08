@@ -31,12 +31,38 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     env_logger::init();
+    if std::env::args().nth(1).as_deref() == Some("--deactivate-all") {
+        return deactivate_all();
+    }
     let placement = Arc::new(Mutex::new(Store::open(prefs::SETTINGS_ID)));
     let spec = AppSpec::new(APP_ID, NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement);
     match run(spec, app::FontManager::new) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("craft-font-manager: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--deactivate-all`: deactivates every font the app activated, without a window, for
+/// uninstallers. Fails while the app runs.
+fn deactivate_all() -> ExitCode {
+    let data = match prefs::data_place() {
+        prefs::DataPlace::Nowhere => None,
+        prefs::DataPlace::At { .. } => craft::settings::paths::data_dir(prefs::SETTINGS_ID),
+    };
+    let Some(dir) = data.map(|d| d.join(craft_font_activation::FOLDER)).filter(|d| d.is_dir()) else {
+        println!("craft-font-manager: no fonts are active");
+        return ExitCode::SUCCESS;
+    };
+    match craft_font_activation::deactivate_everything(dir, &*craft_font_activation::for_this_system()) {
+        Ok(files) => {
+            println!("craft-font-manager: deactivated every font ({files} files)");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("craft-font-manager: fonts could not be deactivated: {e}");
             ExitCode::FAILURE
         }
     }
