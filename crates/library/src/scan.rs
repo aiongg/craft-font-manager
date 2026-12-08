@@ -5,11 +5,12 @@ use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use craft::font_catalog::{Catalog, FaceInfo, Source, is_font_file, read_faces};
+use craft::font_catalog::{Catalog, FaceInfo, FontData, Source, is_font_file, read_faces};
 use serde::{Deserialize, Serialize};
 
 use crate::face::ScannedFace;
-use crate::id::{FileKey, Sfnt};
+use crate::id::{FileKey, Sfnt, Stamp};
+use crate::traits;
 
 /// How deep a walk goes below a library folder.
 const MAX_DEPTH: usize = 12;
@@ -22,6 +23,9 @@ pub struct FileEntry {
     pub key: FileKey,
     /// Its faces in file order, named instances after their font's own face.
     pub faces: Vec<ScannedFace>,
+    /// Its faces' [`ScannedFace::traits`] are filled in: [`analyze_file`] ran on it, or there was
+    /// nothing to analyze.
+    pub analyzed: bool,
 }
 
 /// What a walk of the library's folders found.
@@ -60,11 +64,30 @@ pub fn scan(roots: &[PathBuf]) -> Vec<FileEntry> {
 pub fn read_file(path: &Path) -> Option<FileEntry> {
     let key = FileKey::at(path)?;
     let infos = read_faces(path, Source::User);
-    let faces = if suitcase(path) { suitcase_faces(infos) } else { file_faces(path, infos) };
+    // A suitcase's faces are analyzed as they are read, while their `sfnt` resources are loaded.
+    let suitcase = suitcase(path);
+    let faces = if suitcase { suitcase_faces(infos) } else { file_faces(path, infos) };
     if faces.is_empty() {
         log::warn!("{}: no readable font in it", path.display());
     }
-    Some(FileEntry { key, faces })
+    let analyzed = suitcase || faces.is_empty();
+    Some(FileEntry { key, faces, analyzed })
+}
+
+/// `entry` with its faces' traits ([`traits::analyze`]) read from its file, a slower read than
+/// [`read_file`]'s, so a scan does it after the files are listed. `None` when the file can't be
+/// read or is no longer the one `entry` was read from; a face that can't be analyzed keeps `None`.
+pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
+    if entry.analyzed {
+        return Some(entry.clone());
+    }
+    let path = &entry.key.path;
+    let data = std::fs::read(path).ok()?;
+    if Stamp::at(path) != Some(entry.key.stamp) {
+        return None;
+    }
+    let faces = entry.faces.iter().map(|face| ScannedFace { traits: traits::analyze(&data, face.index, face), ..face.clone() }).collect();
+    Some(FileEntry { key: entry.key.clone(), faces, analyzed: true })
 }
 
 fn file_faces(path: &Path, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
@@ -88,14 +111,16 @@ fn suitcase_faces(infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
     // The catalog only reads a suitcase's resource here; it scans nothing.
     let loader = Catalog::of_files(Vec::new());
     let mut faces = Vec::with_capacity(infos.len());
-    let mut read: Option<(u32, Option<Sfnt>)> = None;
+    let mut read: Option<(u32, Option<(Sfnt, FontData)>)> = None;
     for info in infos {
         if read.as_ref().is_none_or(|(index, _)| *index != info.index) {
-            read = Some((info.index, loader.load(&info).ok().and_then(|font| Sfnt::of_bytes(&font.bytes))));
+            read = Some((info.index, loader.load(&info).ok().and_then(|font| Some((Sfnt::of_bytes(&font.bytes)?, font)))));
         }
-        let Some((_, Some(sfnt))) = &read else { continue };
+        let Some((_, Some((sfnt, font)))) = &read else { continue };
         let id = sfnt.face_id(&info.variations, info.postscript_name.as_deref());
-        faces.push(ScannedFace::new(info, id, sfnt.name_table()));
+        let mut face = ScannedFace::new(info, id, sfnt.name_table());
+        face.traits = traits::analyze(&font.bytes, font.index, &face);
+        faces.push(face);
     }
     faces
 }

@@ -11,6 +11,7 @@ use skrifa::raw::types::NameId;
 use skrifa::raw::{FontData, FontRead};
 
 use crate::id::FaceId;
+use crate::traits::Traits;
 
 /// Yes/no facts about a face.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -79,6 +80,8 @@ pub struct ScannedFace {
     pub designer: Option<String>,
     /// The manufacturer or foundry (name ID 8).
     pub manufacturer: Option<String>,
+    /// What [`crate::analyze`] found; `None` until the file is analyzed, or when it can't be.
+    pub traits: Option<Traits>,
 }
 
 impl ScannedFace {
@@ -106,6 +109,7 @@ impl ScannedFace {
             version: text(NameId::VERSION_STRING),
             designer: text(NameId::DESIGNER),
             manufacturer: text(NameId::MANUFACTURER),
+            traits: None,
         }
     }
 }
@@ -156,7 +160,7 @@ pub struct FaceCopy {
 pub struct FaceRecord {
     /// The face's identity.
     pub id: FaceId,
-    /// The scripts the face covers, one bit each (left for the classifier to fill).
+    /// The scripts the face covers, a set of `traits::SCRIPT_*` bits; 0 until it is analyzed.
     pub scripts: u128,
     /// The style, from the preferred copy.
     pub style: Arc<str>,
@@ -166,7 +170,7 @@ pub struct FaceRecord {
     pub copies_start: u32,
     /// How many copies it has (at least one).
     pub copies_len: u32,
-    /// Tags the classifier gives the face, one bit each.
+    /// The face's automatic tags, a set of `traits::TAG_*` bits; 0 until it is analyzed.
     pub auto_tags: u32,
     /// The day the library first saw the face, in days since 1970-01-01; 0 when not known.
     pub added_day: u32,
