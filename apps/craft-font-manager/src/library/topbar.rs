@@ -1,20 +1,16 @@
-//! The top bar: the app menu at the reading start, the library's search field with the sort and
-//! filter popover in the middle, and the help menu at the reading end.
+//! The top bar: the library's search field and the sort and filter popover.
 
 use craft::behavior::IconId;
 use craft::egui::{Id, Ui};
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::{Radio, RadioGroup};
-use craft::ui::contract::{Bind, Gap, Props as _, RowAlign, Show as _, ShowContainer as _, Trigger};
-use craft::ui::display::Divider;
+use craft::ui::contract::{Bind, Gap, Props as _, RowAlign, Show as _, ShowContainer as _};
 use craft::ui::layout_components::Stack;
-use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
 
-use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place};
 use crate::prefs::SortBy;
@@ -36,52 +32,27 @@ pub(super) fn search_id() -> Id {
 pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let in_library = matches!(library.place, Place::Library(_));
-    let (mut ask, mut about) = (None, false);
-    Bar::new(words.top_bar.clone(), BarKind::Tool)
-        .tab_stops()
-        .gap(Gap::Item)
-        .align(RowAlign::Center)
-        .leading(|ui, _| {
-            let opener = IconButton::new(IconId::new("menu")).label(words.app_menu.clone()).show(ui);
-            Menu::new(words.app_menu.clone()).opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
-                for command in [LibraryCommand::AddFolder, LibraryCommand::NewCollection, LibraryCommand::NewTag, LibraryCommand::NewSmartFilter] {
-                    MenuItem::command(command).show(ui);
-                }
-                Divider::horizontal().show(ui);
-                MenuItem::command(LibraryCommand::DeactivateAll).show(ui);
-                Divider::horizontal().show(ui);
-                MenuItem::command(LibraryCommand::Settings).show(ui);
-            });
-        })
-        .trailing(|ui, _| {
-            let opener = IconButton::new(IconId::new("info")).label(words.help.clone()).show(ui);
-            Menu::new(words.help.clone()).opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
-                about |= MenuItem::new(words.about.clone()).show(ui).ran;
-            });
-        })
-        .show(ui, |ui, _| {
-            TextField::search(words.search.clone(), Bind::bound(&mut library.search))
-                .placeholder(words.search_hint.clone())
-                .id(search_id())
-                .enabled(in_library)
-                .show(ui);
-            let filter = IconButton::new(IconId::new("funnel"))
-                .label(words.sort_filter.clone())
-                .selected(library.view.sort != SortBy::default())
-                .enabled(in_library)
-                .show(ui);
-            if filter.clicked() {
-                library.topbar.filter_open = !library.topbar.filter_open;
-            }
-            if let Some(action) = filter_popover(ui, library, &words, &filter) {
-                ask = Some(action);
-            }
-        });
+    let mut ask = None;
+    Bar::new(words.top_bar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).align(RowAlign::Center).show(ui, |ui, _| {
+        TextField::search(words.search.clone(), Bind::bound(&mut library.search))
+            .placeholder(words.search_hint.clone())
+            .id(search_id())
+            .enabled(in_library)
+            .show(ui);
+        let filter = IconButton::new(IconId::new("funnel"))
+            .label(words.sort_filter.clone())
+            .selected(library.view.sort != SortBy::default())
+            .enabled(in_library)
+            .show(ui);
+        if filter.clicked() {
+            library.topbar.filter_open = !library.topbar.filter_open;
+        }
+        if let Some(action) = filter_popover(ui, library, &words, &filter) {
+            ask = Some(action);
+        }
+    });
     if let Some(action) = ask {
         library.ask(action);
-    }
-    if about {
-        library.ask(Action::About);
     }
 }
 

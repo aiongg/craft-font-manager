@@ -89,6 +89,7 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
                            details pane, marks_ui.rs,
                            smart_ui.rs, faces.rs, samples.rs, activation(_ui).rs, styles.rs
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
+  src/menus.rs             the menu bar: craft-menu's model over the commands, native on macOS
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
 crates/library             craft-font-library: the user's font library, no UI

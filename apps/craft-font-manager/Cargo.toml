@@ -28,6 +28,8 @@ craft = { workspace = true, features = [
     "font-store",
     # Command labels from the catalogs for the Host.
     "keymap",
+    # The menu bar: the system's on macOS, drawn in the window elsewhere.
+    "menu",
     "settings",
     "theme-store",
     "window",

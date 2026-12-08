@@ -315,10 +315,12 @@ craft::ui::words! {
         panes: "fontLibrary.panes" = "Library panes";
         details: "fontLibrary.details" = "Details";
         resize_details: "fontLibrary.resizeDetails" = "Resize details";
-        top_bar: "fontLibrary.topBar" = "Search and menus";
-        app_menu: "fontLibrary.appMenu" = "App Menu";
+        top_bar: "fontLibrary.topBar" = "Search bar";
+        file_menu: "fontLibrary.fileMenu" = "File";
+        edit_menu: "fontLibrary.editMenu" = "Edit";
+        view_menu: "fontLibrary.viewMenu" = "View";
+        fonts_menu: "fontLibrary.fontsMenu" = "Fonts";
         help: "fontLibrary.help" = "Help";
-        about: "fontLibrary.about" = "About Craft Font Manager";
         about_blurb: "fontLibrary.aboutBlurb" = "The fonts of the Craft App Suite, and the font collections to add to them.";
         sort_filter: "fontLibrary.sortFilter" = "Sort and Filter";
         rail: "fontLibrary.rail" = "Window actions";

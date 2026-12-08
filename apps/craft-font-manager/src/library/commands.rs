@@ -14,8 +14,9 @@ use craft_font_activation::Request as ActivationRequest;
 
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
+use super::view::{SIZE_STEP, SIZES};
 use super::{Action, Library, Place};
-use crate::prefs::SAMPLE_SIZE;
+use crate::prefs::{Layout, SAMPLE_SIZE};
 use crate::words::LibraryWords;
 
 /// The library's commands.
@@ -53,10 +54,10 @@ pub enum LibraryCommand {
     #[command(label = "Deactivate All Now", icon = "circle")]
     DeactivateAll,
     /// Stop wanting the active fonts whose files are gone from the library.
-    #[command(label = "Forget Missing", icon = "close")]
+    #[command(label = "Forget Missing Fonts", icon = "close")]
     ForgetMissing,
     /// Try the active fonts the system refused again.
-    #[command(label = "Retry", icon = "refresh")]
+    #[command(label = "Retry Failed Fonts", icon = "refresh")]
     RetryActivation,
     /// Put the activation record's backup in place of one that can't be used.
     #[command(label = "Restore Backup", icon = "undo")]
@@ -77,6 +78,21 @@ pub enum LibraryCommand {
     /// Set the sample size and the sample text back to their defaults.
     #[command(label = "Reset Preview", icon = "reset")]
     ResetPreview,
+    /// Show the families as a list.
+    #[command(label = "List", icon = "list", kind = "radio", group = "library.layout")]
+    ShowList,
+    /// Show the families as tiles.
+    #[command(label = "Tiles", icon = "grid", kind = "radio", group = "library.layout")]
+    ShowTiles,
+    /// Make the samples a step larger.
+    #[command(label = "Zoom In", icon = "zoom_in", default = "Cmd+=", default = "Cmd++")]
+    ZoomIn,
+    /// Make the samples a step smaller.
+    #[command(label = "Zoom Out", icon = "zoom_out", default = "Cmd+-")]
+    ZoomOut,
+    /// Show the About window.
+    #[command(label = "About Craft Font Manager", icon = "info")]
+    About,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -89,6 +105,12 @@ struct StatesKey {
     details_shown: bool,
     /// The sample size and text are their defaults.
     preview_default: bool,
+    layout: Layout,
+    /// The sample size can grow, and shrink.
+    zoom: (bool, bool),
+    /// Active fonts are missing from the library, and the system refused some.
+    missing: bool,
+    failed: bool,
     /// Why activation can't be changed.
     refused: Option<String>,
 }
@@ -115,6 +137,10 @@ impl Commands {
             sidebar_shown: library.sidebar_shown(),
             details_shown: library.details_family().is_some(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
+            layout: library.view.layout,
+            zoom: (f64::from(library.view.size) < *SIZES.end(), f64::from(library.view.size) > *SIZES.start()),
+            missing: library.activation_ui.has_missing(),
+            failed: library.activation_ui.has_failed(),
             refused: library.activation.refused(words).map(|why| why.as_str().to_owned()),
         };
         if self.key.as_ref() == Some(&key) {
@@ -135,6 +161,12 @@ impl Commands {
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.in_library && key.selected));
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.in_library && !key.preview_default));
+            states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
+            states.set(LibraryCommand::ShowTiles, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::Tiles));
+            states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.in_library && key.zoom.0));
+            states.set(LibraryCommand::ZoomOut, CommandState::new().enabled(key.in_library && key.zoom.1));
+            states.set(LibraryCommand::ForgetMissing, CommandState::new().enabled(key.missing));
+            states.set(LibraryCommand::RetryActivation, CommandState::new().enabled(key.failed));
             // A context menu gives these a target of its own, so they don't wait for a selection.
             let activation = match &key.refused {
                 Some(why) => CommandState::new().enabled(false).hint(why.as_str()),
@@ -196,6 +228,16 @@ impl Library {
                 self.view.sample.clear();
                 self.save_view();
             }
+            LibraryCommand::ShowList | LibraryCommand::ShowTiles => {
+                self.view.layout = if command == LibraryCommand::ShowList { Layout::List } else { Layout::Tiles };
+                self.save_view();
+            }
+            LibraryCommand::ZoomIn | LibraryCommand::ZoomOut => {
+                let step = if command == LibraryCommand::ZoomIn { SIZE_STEP } else { -SIZE_STEP };
+                self.view.size = (f64::from(self.view.size) + step).clamp(*SIZES.start(), *SIZES.end()) as f32;
+                self.save_view();
+            }
+            LibraryCommand::About => self.ask(Action::About),
         }
     }
 }
