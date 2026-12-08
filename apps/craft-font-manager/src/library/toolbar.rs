@@ -13,6 +13,8 @@ use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::text::NumberField;
 use craft::ui::value_drag::Slider;
+use craft_font_library::Snapshot;
+use craft_font_library::traits::script_codes;
 
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, Request};
@@ -23,10 +25,11 @@ use crate::words::LibraryWords;
 
 /// Shows the toolbar over the families, and the selection bar under it.
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    let scripts = script_entries(&library.snapshot, &library.view.script, words);
     let view = &mut library.view;
     Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         let mut size = f64::from(view.size);
-        controls(ui, words, view, &mut size);
+        controls(ui, words, view, &scripts, &mut size);
         if size != f64::from(view.size) {
             view.size = size as f32;
         }
@@ -36,7 +39,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 
 /// The bar's controls. On a bar too short for them the size's slider leaves first, whole; its
 /// field and Reset stay, and the bar keeps one line.
-fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, size: &mut f64) {
+fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, scripts: &[Entry<String>], size: &mut f64) {
     let layouts = [
         Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
         Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
@@ -50,6 +53,10 @@ fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, size: &mu
     Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
     ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
     Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
+    ToggleButton::new(words.rtl.clone(), Bind::bound(&mut view.rtl)).show(ui);
+    Row::new().fit_rank(1).show(ui, |ui, _| {
+        Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), scripts).look(SelectLook::Fitted).show(ui);
+    });
     Row::new().fit_rank(0).show(ui, |ui, _| {
         Slider::new(Bind::bound(size), SIZES).label(words.size.clone()).show(ui);
     });
@@ -59,6 +66,21 @@ fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, size: &mu
         *size = value;
     }
     IconButton::command(IconId::new("reset"), LibraryCommand::ResetPreview).show(ui);
+}
+
+/// The script select's entries: all scripts, then each script some family covers, by name with the
+/// number of families, and the chosen script even when no family covers it.
+fn script_entries(snapshot: &Snapshot, chosen: &str, words: &LibraryWords) -> Vec<Entry<String>> {
+    let mut entries = vec![Entry::new(String::new(), words.all_scripts.clone())];
+    for (code, bit) in script_codes() {
+        let count = snapshot.families.iter().filter(|family| family.scripts & bit != 0).count() as u64;
+        if count == 0 && !code.eq_ignore_ascii_case(chosen) {
+            continue;
+        }
+        let label = words.script_option.fill(&[("name", words.script_name(code).as_str()), ("count", &count.to_string())]);
+        entries.push(Entry::new(code.to_owned(), label));
+    }
+    entries
 }
 
 /// The bar of what the selection can do, shown while two or more families are selected.

@@ -182,6 +182,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     sidebar_matches(ui, library, words);
     let size = library.view.size;
     library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
+    script_notice(ui, library, words);
     let families = library.families();
     let snapshot = Arc::clone(&families.snapshot);
     let view = library.view.clone();
@@ -268,6 +269,21 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         }
     }
     marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
+}
+
+/// The notice that says the script filter is on, with a way to clear it.
+fn script_notice(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    if library.view.script.trim().is_empty() {
+        return;
+    }
+    let name = words.script_name(&library.view.script);
+    let out = Notice::new(Tone::Info, words.script_notice.fill(&[("script", name.as_str())]))
+        .layout(NoticeLayout::Bar)
+        .action(NoticeAction::new(words.clear_script.clone()))
+        .show(ui);
+    if out.action == Some(0) {
+        library.view.script.clear();
+    }
 }
 
 /// The notice in place of the families when the view `shown` lists none: what the view would

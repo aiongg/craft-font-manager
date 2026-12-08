@@ -104,6 +104,9 @@ pub struct Request {
     pub query: String,
     /// The order.
     pub sort: Sort,
+    /// An ISO 15924 script code (any case): only families that cover the script. A code the
+    /// library doesn't know finds nothing. Empty: any script.
+    pub script: String,
 }
 
 /// The families a [`Request`] found, as indices into [`Snapshot::families`] of the snapshot with
@@ -283,7 +286,10 @@ impl QueryEngine {
     pub fn results(&mut self, snapshot: &Snapshot, marks: &MarksStore, request: &Request) -> Results {
         let data = marks.data();
         let marked_key = self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
-        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort };
+        let script = Some(request.script.trim())
+            .filter(|code| !code.is_empty())
+            .map(|code| script_codes().find(|(name, _)| name.eq_ignore_ascii_case(code)).map_or(0, |(_, bit)| bit));
+        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort, script };
         let words = words(&self.state.folder, &request.query);
         let last = self.last.take();
         let results = match last {
@@ -292,7 +298,7 @@ impl QueryEngine {
                 let found = self.state.narrow(&words, &last.results.families);
                 Results { generation: snapshot.generation, families: found.into() }
             }
-            _ => self.state.evaluate(snapshot, data, &request.view, &words, request.sort),
+            _ => self.state.evaluate(snapshot, data, &request.view, &words, request.sort, script),
         };
         self.last = Some(Last { key, words, results: results.clone() });
         results
@@ -353,6 +359,8 @@ struct ResultKey {
     marked: MarkedKey,
     view: View,
     sort: Sort,
+    /// The scripts bit the request wants; zero when the code is unknown.
+    script: Option<u128>,
 }
 
 struct Last {
@@ -396,14 +404,15 @@ impl State {
     }
 
     /// The families `view` holds, matched by `words`, in `sort` order.
-    fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], sort: Sort) -> Results {
+    fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], sort: Sort, script: Option<u128>) -> Results {
         let generation = snapshot.generation;
         let bits = self.view(snapshot, data, view);
         let State { library: Some(library), marked: Some(marked), auto_names, .. } = self else {
             return Results { generation, families: Arc::from([]) };
         };
         let matchers = matchers(words, library, marked, auto_names);
-        let mut found: Vec<u32> = bits.iter().filter(|&i| matches(i, &matchers, library)).collect();
+        let mut found: Vec<u32> =
+            bits.iter().filter(|&i| matches(i, &matchers, library) && script.is_none_or(|bit| library.facet(i).scripts & bit != 0)).collect();
         match sort {
             Sort::Name => {}
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),

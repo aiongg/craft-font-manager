@@ -434,6 +434,14 @@ craft::ui::words! {
         colour_sbix: "fontLibrary.colourSbix" = "Bitmap (sbix)";
         colour_cbdt: "fontLibrary.colourCbdt" = "Bitmap (CBDT)";
         colour_svg: "fontLibrary.colourSvg" = "SVG (not shown)";
+        // Right-to-left samples and the script menu.
+        rtl: "fontLibrary.rtl" = "Right to Left";
+        script_filter: "fontLibrary.scriptFilter" = "Script";
+        all_scripts: "fontLibrary.allScripts" = "All scripts";
+        script_option: template "fontLibrary.scriptOption" = "{name} ({count})";
+        script_notice: template "fontLibrary.scriptNotice" = "Showing only families that cover {script}.";
+        clear_script: "fontLibrary.clearScript" = "Show All Scripts";
+        by_script: "fontLibrary.byScript" = "By Script";
     }
 }
 
