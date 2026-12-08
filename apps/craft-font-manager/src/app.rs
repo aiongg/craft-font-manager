@@ -153,7 +153,7 @@ impl ShellApp for FontManager {
         let library = &mut self.views.library;
         let (host, panels) = (&self.host, &mut self.panels);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| {
-            library.act(host, dialogs, &words, &cancel);
+            library.act(host, dialogs, &words, &cancel, env.format());
             // ShellApp gives no window handle, so the panels show free-standing.
             panels.pump_with(dialogs, None::<&eframe::Frame>);
         });
@@ -174,7 +174,7 @@ fn status(ui: &mut Ui, library: &Library) {
     let (shown, selected) = (library.shown.0 as u64, library.shown.1 as u64);
     let mut text = words.shown_families.text(shown, &format.integer(shown)).to_string();
     if selected > 0 {
-        text.push_str(" · ");
+        text.push_str(words.detail_join.as_str());
         text.push_str(&words.selected_families.text(selected, &format.integer(selected)));
     }
     Bar::new(words.status.clone(), BarKind::Status).show(ui, |ui, _| {

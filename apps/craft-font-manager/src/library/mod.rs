@@ -20,10 +20,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use craft::behavior::Selection;
+use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::Context;
 use craft::host::{Host, PickId, PickRequest, Picked};
-use craft::i18n::Folder;
+use craft::i18n::{Folder, Format};
 use craft::settings::SaveStatus;
 use craft_font_library::{
     Counts, FaceId, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot, Status, View,
@@ -127,6 +127,8 @@ pub struct Library {
     pub(crate) shown: (usize, usize),
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
+    /// The marks of the shown families.
+    marks_cache: marks_ui::MarksCache,
     /// Loads the faces the samples are drawn in.
     pub(crate) faces: faces::FaceLoader,
     #[cfg(debug_assertions)]
@@ -172,6 +174,7 @@ impl Library {
             selection: Selection::default(),
             shown: (0, 0),
             families: None,
+            marks_cache: marks_ui::MarksCache::default(),
             faces: faces::FaceLoader::default(),
             #[cfg(debug_assertions)]
             synthetic: synthetic::Synthetic::from_env(),
@@ -212,6 +215,11 @@ impl Library {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
             self.tree = (self.snapshot.generation, roots, nodes);
         }
+        // The status bar reads these counts before the body runs.
+        if matches!(self.place, Place::Library(_)) {
+            let families = self.families();
+            self.shown = (families.len(), self.selection.items.len());
+        }
     }
 
     /// Saves the user data once its changes pause; returns when to call again.
@@ -237,7 +245,7 @@ impl Library {
 
     /// Carries out what the sidebar and the body asked for this pass, with the Host's file
     /// service and the window's dialogs, and reads the answers of earlier asks.
-    pub fn act(&mut self, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label) {
+    pub fn act(&mut self, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, format: &Format) {
         if let Some(id) = self.pick
             && let Some(picked) = host.files().take_answer(id)
         {
@@ -267,7 +275,7 @@ impl Library {
                 Action::StartOver => self.recover(MarksStore::start_over),
                 Action::Smart(ask) => smart_ui::carry_out(self, dialogs, words, cancel, ask),
                 Action::Dismiss => self.problem = None,
-                Action::Marks(request) => marks_ui::run(self, dialogs, words, cancel, request),
+                Action::Marks(request) => marks_ui::run(self, dialogs, words, cancel, format, request),
             }
         }
     }
@@ -350,6 +358,11 @@ impl Library {
             Some(families) if families.holds(&results) => families.clone(),
             _ => {
                 let families = view::Families::new(Arc::clone(&self.snapshot), results);
+                // Only shown families stay selected, so what acts on or counts the selection agrees with the list.
+                let shown = |key: &FamilyKey| families.index_of(key).is_some();
+                self.selection.items.retain(shown);
+                self.selection.lead.take_if(|key| !shown(key));
+                self.selection.anchor.take_if(|key| !shown(key));
                 self.families = Some(families.clone());
                 families
             }

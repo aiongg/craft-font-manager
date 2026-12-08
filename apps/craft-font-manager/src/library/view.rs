@@ -25,7 +25,7 @@ use craft::ui::primitives::{ContentPainterCx, TextRun};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::text::TextField;
-use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TileMark, TilePartEvent, TileZoom};
+use craft::ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileBadge, TileGrid, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC, TAG_LIGHT, TAG_MONO,
     TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
@@ -132,8 +132,6 @@ const TILE_ASPECT: f32 = 1.5;
 const LIST_TAGS: usize = 3;
 /// The most automatic tags a tile's narrower caption names.
 const TILE_TAGS: usize = 1;
-/// What joins the parts of a caption's detail line.
-const DETAIL_JOIN: &str = " · ";
 /// The most sidebar entries a search names over the families.
 const MOST_MATCHES: usize = 6;
 
@@ -161,6 +159,19 @@ impl Families {
     /// again while nothing changed.
     pub(crate) fn holds(&self, results: &Results) -> bool {
         self.results.generation() == results.generation() && std::ptr::eq(self.results.indices(), results.indices())
+    }
+
+    /// What identifies these families among others: the query's generation and answer.
+    pub(super) fn identity(&self) -> (u64, usize) {
+        (self.results.generation(), self.results.indices().as_ptr() as usize)
+    }
+
+    pub(super) fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub(super) fn keys(&self) -> impl Iterator<Item = &FamilyKey> {
+        self.results.keys(&self.snapshot)
     }
 
     pub(super) fn family(&self, at: usize) -> Option<&Family> {
@@ -239,8 +250,9 @@ fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     toolbar(ui, library, words);
     sidebar_matches(ui, library, words);
+    let size = library.view.size;
+    library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
     let families = library.families();
-    library.shown = (families.len(), library.selection.items.len());
     let snapshot = Arc::clone(&families.snapshot);
     let view = library.view.clone();
     let loader = library.faces.clone();
@@ -268,12 +280,18 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         Place::Source(_) => craft_font_library::View::All,
     };
     let in_tag = matches!(shown, craft_font_library::View::Tag(_));
-    let marks = FamilyMarks::of(&mut library.marks, &Place::Library(shown), &snapshot, families.results.keys(&snapshot));
+    let marks = FamilyMarks::cached(&mut library.marks_cache, &mut library.marks, &shown, &families);
     let card = Card { snapshot: &snapshot, view: &view, loader: &loader, words, format, aspect, tags, marks: &marks, in_tag };
     let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
         Some(family) => card.tile(family),
         None => Tile::new(Label::Empty),
     });
+    let counts = (families.len(), library.selection.items.len());
+    if library.shown != counts {
+        // The status bar read the old counts before this pass changed them.
+        library.shown = counts;
+        ui.ctx().request_repaint();
+    }
     if factor != before {
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
@@ -376,14 +394,13 @@ impl<'a> Card<'a> {
             if tiles { samples::short_for_family(&self.view.sample, family.scripts) } else { samples::for_family(&self.view.sample, family.scripts) };
         let paint = if tiles { paint_short_sample } else { paint_sample };
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
-        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(DETAIL_JOIN));
+        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
         let name = &[("family", &*family.name)];
         if self.marks.is_favourite(&family.key) {
-            tile = tile.mark(TileMark::new(IconId::new("star_filled"), words.favourite_mark.clone())).action_named(
-                IconId::new("star_filled"),
-                LibraryCommand::ToggleFavourite,
-                words.unfavourite_family.fill(name),
-            );
+            // The picture's start-top corner stays free for the activation status.
+            let badge =
+                TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star_filled")), Tone::Neutral, Some(words.favourite_mark.clone()));
+            tile = tile.badge(badge).action_named(IconId::new("star_filled"), LibraryCommand::ToggleFavourite, words.unfavourite_family.fill(name));
         } else {
             tile = tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name));
         }

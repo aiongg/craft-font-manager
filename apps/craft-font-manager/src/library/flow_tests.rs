@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use craft::behavior::DisplayOrder as _;
+use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::{Key, Modifiers};
 use craft::host::{AppInfo, Host};
 use craft::ui::runtime::commands::FireSource;
@@ -55,7 +55,7 @@ fn window(library: Shared, host: Arc<Host>) -> impl FnMut(&mut craft::egui::Ui) 
             )
             .body(move |ui, _, library: &mut Library| view::families(ui, library, &body_words))
             .show(ui, library);
-        WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel));
+        WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel, env.format()));
     }
 }
 
@@ -119,6 +119,15 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
     }
     fx.settle();
 
+    // A family that the next view won't list is selected.
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let ubuntu = library.snapshot.families.iter().find(|f| &*f.name == "Ubuntu").map(|f| f.key.clone()).expect("Ubuntu is listed");
+        library.selection = Selection::single(ubuntu);
+    }
+    fx.settle();
+
     // Picking the collection in the sidebar lists Hack alone.
     let name = shared.borrow().as_ref().and_then(|l| l.marks.data().collections.first().map(|c| c.name.clone())).expect("named");
     let row = fx.by_label(&name).expect("the collection is in the sidebar");
@@ -127,6 +136,8 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
     let library = held.as_mut().expect("open");
     assert!(matches!(library.place, Place::Library(View::Collection(_))), "the collection is shown: {:?}", library.place);
     assert_eq!(names(library), ["Hack"]);
+    assert!(library.selection.items.is_empty(), "the selection holds only shown families: {:?}", library.selection.items);
+    assert_eq!(library.shown, (1, 0));
     drop(held);
     fx.settle();
     assert!(on_screen(&fx, "Hack") && !on_screen(&fx, "Ubuntu"), "only the collection's family is on screen: {:?}", seen(&fx));
