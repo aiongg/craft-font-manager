@@ -1,21 +1,20 @@
 # Craft Font Manager
 
-The fonts of the Craft App Suite in one place: every font the suite's apps can use, and the Google
-Fonts collection to add to them. A native Rust app (egui), MIT OR Apache-2.0: the standalone
-wrapper around craft-libs' Fonts panel.
+The fonts of the Craft App Suite in one place: every font the suite's apps can use, and the font
+collections to add to them. A native Rust app on the craft-libs framework, MIT OR Apache-2.0.
 
 ## What it does
 
+- **Browse**: the Google Fonts and Noto collections, from indexes built into the app, so browsing
+  and searching work offline. Search by name, and filter by category, language (by its English
+  name or its own name), script, source and install state. Set the sample text and size.
 - **Installed**: every font the suite's apps see, grouped by family: the system's fonts and the
-  fonts in the suite's font store. Each family shows where it comes from, its styles, and a sample
-  line drawn in the face itself. Fonts in the font store can be removed; system fonts are removed
-  with the system's own tools.
-- **Catalogue**: the Google Fonts collection. Search by name, filter by category, language (by
-  its English name or its own name) and script, and set the sample text and size. Installed
-  families show their styles at once; for the others, **Preview** downloads the family for this
-  session without installing it.
+  fonts in the suite's font store. Fonts in the font store can be removed; system fonts are
+  removed with the system's own tools.
+- **Details**: every style of a family in its own face, its designer, licence, scripts and
+  languages, with Install and Remove for each style.
 - **Install and remove** with progress. Installed fonts go to the suite's font store, a folder
-  every Craft app reads and no other program does:
+  every Craft app reads:
 
   | Platform | Folder |
   |---|---|
@@ -23,23 +22,26 @@ wrapper around craft-libs' Fonts panel.
   | Windows | `%LOCALAPPDATA%\Craft Fonts` |
   | Linux and the BSDs | `$XDG_DATA_HOME/craft-fonts` (`~/.local/share/craft-fonts`) |
 
+  A family can also be made available to every other program on the computer.
+
+The app follows the theme, mode and sizes chosen in any Craft app, and shows its interface in the
+system's language where it has translations (English otherwise).
+
+Planned: a library of the user's own font folders, activating fonts on demand, collections, tags
+and smart filters.
+
 ## Network use
 
-Nothing is downloaded until you allow it. The **Allow downloads** switch is off by default; the
-first Install or Preview asks first. Files come from
-[google/fonts](https://github.com/google/fonts) at a pinned commit, through jsDelivr (raw GitHub as
-the fallback), and each one is checked against the index's size and sha256 before it is used.
-The setting belongs to the suite's font store, so it holds for every Craft app. Browsing and
-searching the catalogue work offline: the app bundles the
-[Google Fonts index](https://github.com/aiongg/google-fonts-index).
+No font is installed or downloaded until you allow it. Downloads are off by default; the first
+Install or Preview asks first. The setting belongs to the suite's font store, so it holds for
+every Craft app. Files come from each collection's repositories at the commit its index records,
+through jsDelivr (raw GitHub as the fallback), and each is checked against the index's size and
+sha256 before it is used.
 
-## Where the code lives
-
-The interface is [craft-libs](https://github.com/aiongg/craft-libs)' `craft-font-manager` crate:
-`FontsPanel`, one egui panel with no window of its own, and the search, installed fonts and font
-store interface behind it. ArtCraft Launcher shows the same panel as its Fonts tab. This repository
-is the standalone app that wraps it: the window, the settings file, the font store and the
-interface fonts. Changes to the interface and its tests go to craft-libs.
+A font preview service draws samples of fonts you haven't installed. The app has no service of its
+own: set one with `CRAFT_FONT_PREVIEW_URL=https://…` or in another Craft app's settings. With a
+service set and previews on, the app fetches small preview subsets of the fonts on screen without
+asking.
 
 ## Building
 
@@ -47,11 +49,15 @@ interface fonts. Changes to the interface and its tests go to craft-libs.
 cargo run -p craft-font-manager-app --release
 ```
 
-Optional build inputs:
+The interface is craft-libs' Fonts panel (`craft-font-manager` crate); this repository is the app
+around it. Optional build inputs, absolute paths to local checkouts:
 
 | Variable | Effect |
 |---|---|
 | `CRAFT_FONTS_DIR` | A [craft-fonts](https://github.com/storytold/craft-fonts) checkout: its interface faces are embedded, so non-Latin interface text draws without system fonts |
+| `CRAFT_I18N_DIR` | A [craft-i18n](https://github.com/storytold/craft-i18n) checkout: its translations for the app are embedded |
+
+Without them the app builds and runs; missing translations show in English.
 
 `craft-font-manager --version` prints `craft-font-manager <version>`.
 

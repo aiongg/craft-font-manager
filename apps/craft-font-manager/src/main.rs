@@ -2,63 +2,53 @@
 // No console window behind the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Craft Font Manager: the fonts installed for the Craft App Suite, and Google Fonts to add to
-//! the suite's font store.
+//! Craft Font Manager: the fonts the Craft App Suite's apps can use, and the font collections to
+//! add to the suite's font store.
 
-use std::sync::Arc;
+mod app;
+mod fonts;
+mod look;
+mod prefs;
+mod words;
 
-use craft_font_manager::index;
-use craft_font_manager::store::{Installer, NoStore, SuiteStore};
-use craft_font_manager::{Catalog, FontsPanel, Options, Runner, Settings, install_interface_fonts};
-use craft_ui::fonts::CraftFace as EmbeddedFace;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
-/// craft-fonts' interface faces (build.rs); empty unless built with `CRAFT_FONTS_DIR`.
-static CRAFT_FONTS: &[EmbeddedFace] = include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
+use craft::behavior::placement::Defaults;
+use craft::ui::shell::app::{AppSpec, run};
+use craft::window::restore::Store;
 
-const SETTINGS_KEY: &str = "craft-font-manager.settings";
+/// The Wayland app id and the name eframe keeps the app under.
+const APP_ID: &str = "ai.storyteller.craft-font-manager";
+/// The product name, in the window title.
+const NAME: &str = "Craft Font Manager";
 
-struct Shell {
-    app: FontsPanel,
-}
-
-impl eframe::App for Shell {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::no_frame().show(ui, |ui| self.app.ui(ui));
-    }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, SETTINGS_KEY, self.app.settings());
-    }
-}
-
-fn main() -> eframe::Result {
+fn main() -> ExitCode {
     // The launcher reads the installed version from this line.
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("craft-font-manager {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
     env_logger::init();
-    let catalog = Arc::clone(Catalog::global());
-    catalog.scan_in_background();
-    let index = index::bundled().map_err(|e| e.to_string());
-    let installer: Arc<dyn Installer> = match SuiteStore::for_user(Arc::clone(&catalog)) {
-        Some(store) => Arc::new(store),
-        None => Arc::new(NoStore),
-    };
-    let viewport = egui::ViewportBuilder::default()
-        .with_title("Craft Font Manager")
-        .with_app_id("ai.storyteller.craft-font-manager")
-        .with_inner_size([1180.0, 760.0])
-        .with_min_inner_size([720.0, 480.0]);
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native(
-        "Craft Font Manager",
-        options,
-        Box::new(move |cc| {
-            install_interface_fonts(&cc.egui_ctx, CRAFT_FONTS);
-            let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
-            let options = Options { catalog, installer, index, runner: Runner::Thread };
-            Ok(Box::new(Shell { app: FontsPanel::new(options, settings) }))
-        }),
-    )
+    let placement = Arc::new(Mutex::new(Store::open(prefs::SETTINGS_ID)));
+    let spec = AppSpec::new(APP_ID, NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement);
+    match run(spec, app::FontManager::new) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("craft-font-manager: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Two egui revisions in one build give two incompatible `Ui` types, and `[patch]` applies only
+    /// at the workspace root, so the patches here must follow craft-libs' pins.
+    #[test]
+    fn egui_and_winit_come_from_the_forks_craft_libs_pins() {
+        if let Err(e) = craft::egui_fork::check_lockfile(include_str!("../../../Cargo.lock")) {
+            panic!("Cargo.lock: {e}");
+        }
+    }
 }
