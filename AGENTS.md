@@ -84,17 +84,16 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/app.rs               FontManager (ShellApp): the Host, settings, appearance, and the AppShell
                            over the Views
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store
-  src/library/             the library in the window: its state and actions (mod.rs), the commands
-                           (commands.rs), the sidebar (sidebar.rs), the body with its notices and
-                           search matches (view.rs), the folder tree (folders.rs), collections, tags
-                           and favourites (marks_ui.rs), the smart filter editor (smart_ui.rs),
-                           sample faces and texts (faces.rs, samples.rs)
+  src/library/             the library in the window: state and actions (mod.rs), commands,
+                           sidebar, body with notices and search matches (view.rs), folder tree,
+                           collections, tags and favourites (marks_ui.rs), smart filter editor
+                           (smart_ui.rs), sample faces and texts (faces.rs, samples.rs)
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
 crates/library             craft-font-library: the user's font library, no UI
-crates/activation          craft-font-activation: activation ledger, OS backends, recovery, no UI
-crates/os-macos            craft-font-os-macos-shim: CoreText calls; the only crate with `unsafe`
+crates/activation          craft-font-activation: making library fonts active, no UI
+crates/os-macos            craft-font-os-macos-shim: the CoreText calls
 ```
 
 - Features read their services from the `Host` the app passes in each frame's `FrameInput`: the
@@ -104,7 +103,7 @@ crates/os-macos            craft-font-os-macos-shim: CoreText calls; the only cr
 - A new view is a field of `Views` with its own module, shown by the `AppShell` in `app.rs`; a
   sidebar is a `start` slot of that shell. App settings are fields of `Prefs`, one `config.toml`
   section each. Strings go in the app's craft-i18n catalog, `craft-font-manager.tsv`.
-- `unsafe` is allowed only in crates/os-macos; the workspace sets `unsafe_code = "forbid"`.
+- `unsafe` is allowed only in crates/os-macos; the workspace forbids it.
 - Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and
   the panel enforce this. The app adds no network use of its own and names no preview service.
 - A missing translation never fails the build: the word shows in English.
