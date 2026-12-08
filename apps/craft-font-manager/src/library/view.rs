@@ -54,11 +54,11 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
                 fonts.show(ui);
             }
             Place::Library(_) if library.marks().data().folders.is_empty() => {
-                Notice::new(Tone::Neutral, words.empty_text.clone())
+                let notice = Notice::new(Tone::Neutral, words.empty_text.clone())
                     .layout(NoticeLayout::Centred)
                     .title(words.empty_title.clone())
-                    .action(NoticeAction::command(LibraryCommand::AddFolder))
-                    .show(ui);
+                    .action(NoticeAction::command(LibraryCommand::AddFolder));
+                centred(ui, notice);
             }
             Place::Library(_) => families(ui, library, &words),
         }
@@ -286,7 +286,23 @@ fn empty(ui: &mut Ui, shown: &View, searching: bool, words: &LibraryWords) {
     if let Some(title) = title {
         notice = notice.title(title.clone());
     }
-    notice.show(ui);
+    centred(ui, notice);
+}
+
+/// Shows a centred notice in the middle of the room left in the pane. A centred notice stands at
+/// the top of its room and takes its natural height, so the height it had last pass sets the
+/// offset.
+fn centred(ui: &mut Ui, notice: Notice<'_>) {
+    let room = ui.available_rect_before_wrap();
+    let key = ui.scope_id().with("centred notice");
+    let known: f32 = ui.data(|data| data.get_temp(key)).unwrap_or(0.0);
+    let top = room.top() + ((room.height() - known) / 2.0).max(0.0);
+    let at = craft::egui::Rect::from_min_max(craft::egui::pos2(room.left(), top), room.max);
+    let height = ui.scope_builder(craft::egui::UiBuilder::new().max_rect(at), |ui| notice.show(ui).response.rect.height()).inner;
+    if (height - known).abs() > 0.5 {
+        ui.data_mut(|data| data.insert_temp(key, height));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The collections, tags, smart filters and folders whose names hold the search, as links that
