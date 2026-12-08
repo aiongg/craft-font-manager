@@ -5,6 +5,7 @@ use std::time::Instant;
 use craft::i18n::Folder;
 
 use super::{QueryEngine, Request, Sort, View};
+use crate::activity::{ActivationIndex, FaceActivity};
 use crate::face::{FaceFlags, ScannedFace};
 use crate::id::{FaceId, FileKey, Stamp};
 use crate::marks::{Field, MarkId, MarksStore, Op, Rule};
@@ -184,6 +185,7 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Favourite,
         Field::Styles,
         Field::Added,
+        Field::Activation,
         Field::Other("optical-size".to_owned()),
     ];
     let ops = [Op::Is, Op::IsNot, Op::Contains, Op::NotContains, Op::Before, Op::After];
@@ -202,6 +204,7 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Variable | Field::Favourite => rng.pick(&["", "no", "maybe"]).to_string(),
         Field::Styles => rng.pick(&["1", "4", "x"]).to_string(),
         Field::Added => rng.pick(&["10", "2024-09-01", "soon"]).to_string(),
+        Field::Activation => rng.pick(&["active", "Partly-Active", "inactive", "waiting", "installed", "asleep"]).to_string(),
         Field::Other(_) => String::new(),
     };
     Rule { field, op: rng.pick(&ops).clone(), value }
@@ -225,8 +228,9 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
     let mut snapshot = library.snapshot(generation, |_| true);
     let mut engine = new_engine();
     let mut request = Request::default();
+    let mut activation = Arc::new(ActivationIndex::default());
     let mut found_some = 0;
-    for step in 0..400 {
+    for step in 0..500 {
         let data = marks.data().clone();
         let face = |rng: &mut Rng, snapshot: &Snapshot| snapshot.faces[rng.below(snapshot.faces.len())].id;
         match rng.below(16) {
@@ -276,6 +280,18 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
             }
             6 => request.sort = *rng.pick(&[Sort::Name, Sort::RecentlyAdded, Sort::Styles]),
             7 => engine.set_today(TODAY + rng.below(3) as u32),
+            13 if rng.chance(30) => {
+                let seed = rng.next();
+                let states = [FaceActivity::Inactive, FaceActivity::Active, FaceActivity::Implied, FaceActivity::Installed, FaceActivity::Waiting];
+                activation = Arc::new(ActivationIndex::build(&snapshot, |id| {
+                    let pick = (id.0 as u64 ^ seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 61;
+                    states.get(pick as usize).copied().unwrap_or_default()
+                }));
+                engine.set_activation(Arc::clone(&activation));
+            }
+            14 if rng.chance(20) => {
+                request.view = rng.pick(&[View::Active, View::Inactive, View::NeedsAttention]).clone();
+            }
             8 | 9 => {
                 request.query.pop();
             }
@@ -286,6 +302,7 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
 
         let mut fresh = new_engine();
         fresh.set_today(engine.state.today);
+        fresh.set_activation(Arc::clone(&activation));
         let cached = engine.results(&snapshot, &marks, &request);
         assert_eq!(cached, fresh.results(&snapshot, &marks, &request), "step {step}: {request:?}");
         found_some += usize::from(!cached.is_empty() && !request.query.trim().is_empty());

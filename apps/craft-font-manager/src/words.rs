@@ -210,5 +210,32 @@ craft::ui::words! {
         status: "fontLibrary.status" = "Library status";
         shown_families: count "fontLibrary.shownFamilies" = "{n} family" | "{n} families";
         selected_families: count "fontLibrary.selectedFamilies" = "{n} selected" | "{n} selected";
+        active_view: "fontLibrary.activeView" = "Active";
+        inactive_view: "fontLibrary.inactiveView" = "Inactive";
+        attention_view: "fontLibrary.attentionView" = "Needs Attention";
+        activate_family: template "fontLibrary.activateFamily" = "Activate {family}";
+        deactivate_family: template "fontLibrary.deactivateFamily" = "Deactivate {family}";
+        badge_active: "fontLibrary.badgeActive" = "Active";
+        badge_count: template "fontLibrary.badgeCount" = "{on}/{total}";
+        badge_partly: template "fontLibrary.badgePartly" = "{on} of {total} styles active";
+        badge_installed: "fontLibrary.badgeInstalled" = "Installed";
+        badge_installed_tip: "fontLibrary.badgeInstalledTip" = "Installed on this computer";
+        badge_attention: "fontLibrary.badgeAttention" = "Needs attention: some wanted styles aren't active";
+        badge_pending: "fontLibrary.badgePending" = "Changing activation";
+        activation_elsewhere: "fontLibrary.activationElsewhere" = "Another copy of Craft Font Manager is managing activation.";
+        activation_read_only: template "fontLibrary.activationReadOnly" = "Activation can't be changed: {reason}";
+        activation_unsupported: template "fontLibrary.activationUnsupported" = "Font activation isn't available: {reason}";
+        fonts_activated: count "fontLibrary.fontsActivated" = "{n} font activated" | "{n} fonts activated";
+        fonts_deactivated: count "fontLibrary.fontsDeactivated" = "{n} font deactivated" | "{n} fonts deactivated";
+        fonts_skipped: count "fontLibrary.fontsSkipped" = "{n} skipped" | "{n} skipped";
+        outcome_join: "fontLibrary.outcomeJoin" = ", ";
+        smart_f_activation: "fontLibrary.smartFActivation" = "Activation";
+        smart_a_active: "fontLibrary.smartAActive" = "Active";
+        smart_a_partly: "fontLibrary.smartAPartly" = "Partly active";
+        smart_a_inactive: "fontLibrary.smartAInactive" = "Inactive";
+        smart_a_waiting: "fontLibrary.smartAWaiting" = "Waiting";
+        smart_a_conflict: "fontLibrary.smartAConflict" = "Conflict";
+        smart_a_damaged: "fontLibrary.smartADamaged" = "Damaged";
+        smart_a_installed: "fontLibrary.smartAInstalled" = "Installed";
     }
 }

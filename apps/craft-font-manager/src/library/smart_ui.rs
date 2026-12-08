@@ -22,7 +22,7 @@ use craft_font_library::marks::{Field, Op, Rule, SmartFilter};
 use craft_font_library::traits::{
     TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names,
 };
-use craft_font_library::{MarkId, Problem, View, Warning};
+use craft_font_library::{ACTIVATION, MarkId, Problem, View, Warning};
 
 use super::view::tag_word;
 use super::{Library, Place, describe};
@@ -44,7 +44,7 @@ pub enum Ask {
 }
 
 /// The fields a rule can look at, in the order the editor offers them.
-const FIELDS: [Field; 14] = [
+const FIELDS: [Field; 15] = [
     Field::Name,
     Field::Designer,
     Field::Foundry,
@@ -59,6 +59,7 @@ const FIELDS: [Field; 14] = [
     Field::Favourite,
     Field::Styles,
     Field::Added,
+    Field::Activation,
 ];
 
 /// The automatic tags that name a design class, as the query engine reads a Class rule.
@@ -89,7 +90,7 @@ enum Editor {
 fn editor_of(field: &Field) -> Editor {
     match field {
         Field::Name | Field::Designer | Field::Foundry | Field::Folder | Field::Other(_) => Editor::Text,
-        Field::Class | Field::AutoTag | Field::Tag | Field::Collection | Field::Script | Field::Format => Editor::Choice,
+        Field::Class | Field::AutoTag | Field::Tag | Field::Collection | Field::Script | Field::Format | Field::Activation => Editor::Choice,
         Field::Variable | Field::Favourite => Editor::YesNo,
         Field::Styles => Editor::Number,
         Field::Added => Editor::Date,
@@ -232,6 +233,7 @@ impl SmartFilterDialog {
                 .collect(),
             Field::Tag => self.tags.iter().map(|(id, name)| Entry::new(id.to_string(), name.clone())).collect(),
             Field::Collection => self.collections.iter().map(|(id, name)| Entry::new(id.to_string(), name.clone())).collect(),
+            Field::Activation => ACTIVATION.iter().map(|&(name, _)| Entry::new(name.to_owned(), activation_word(name, words).clone())).collect(),
             _ => Vec::new(),
         }
     }
@@ -460,6 +462,20 @@ fn field_word<'a>(field: &Field, words: &'a LibraryWords) -> &'a Label {
         Field::Favourite => &words.smart_f_favourite,
         Field::Styles => &words.smart_f_styles,
         Field::Added => &words.smart_f_added,
+        Field::Activation => &words.smart_f_activation,
+    }
+}
+
+/// The words of the Activation rule value `name` (one of [`ACTIVATION`]).
+fn activation_word<'a>(name: &str, words: &'a LibraryWords) -> &'a Label {
+    match name {
+        "partly-active" => &words.smart_a_partly,
+        "inactive" => &words.smart_a_inactive,
+        "waiting" => &words.smart_a_waiting,
+        "conflict" => &words.smart_a_conflict,
+        "damaged" => &words.smart_a_damaged,
+        "installed" => &words.smart_a_installed,
+        _ => &words.smart_a_active,
     }
 }
 

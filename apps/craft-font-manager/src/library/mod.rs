@@ -1,6 +1,7 @@
 //! The user's font library in the window: the library service and the user's data, what the
 //! sidebar has picked, and the changes the sidebar and the body ask for.
 
+pub mod activation;
 pub mod commands;
 pub mod faces;
 #[cfg(test)]
@@ -142,25 +143,34 @@ pub struct Library {
     problem: Option<Problem>,
     /// Whether the window had the focus last frame.
     focused: bool,
+    /// The activation worker and each family's activation summary.
+    pub(crate) activation: activation::Activation,
+    /// What the activation command a context menu ran acts on.
+    pub(crate) menu_target: Option<activation::Target>,
 }
 
 impl Library {
     /// Opens the user's data and starts the library service over its folders; the service wakes
     /// `ctx` when it has something new. `language` decides how search folds text.
     pub fn new(ctx: &Context, language: &str) -> Self {
-        let (marks, cache) = match prefs::data_place() {
+        let place = prefs::data_place();
+        let setup = activation::Setup::for_app(&place);
+        let (marks, cache) = match place {
             DataPlace::Nowhere => (MarksStore::in_memory(), None),
             DataPlace::At { library, cache } => (MarksStore::open(library), cache),
         };
-        Library::with_marks(ctx, language, marks, cache)
+        Library::with_marks(ctx, language, marks, cache, setup)
     }
 
-    /// The library over the user data `marks`, its index cached in the folder `cache`.
-    pub fn with_marks(ctx: &Context, language: &str, marks: MarksStore, cache: Option<PathBuf>) -> Self {
+    /// The library over the user data `marks`, its index cached in the folder `cache`, with
+    /// activation through `setup`.
+    pub fn with_marks(ctx: &Context, language: &str, marks: MarksStore, cache: Option<PathBuf>, setup: activation::Setup) -> Self {
         let roots = roots_of(&marks);
         let wake = ctx.clone();
         let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
+        let wake = ctx.clone();
+        let activation = activation::Activation::start(setup, Arc::clone(&snapshot), Arc::new(move || wake.request_repaint()));
         Library {
             service,
             marks,
@@ -184,6 +194,8 @@ impl Library {
             pick: None,
             problem: None,
             focused: true,
+            activation,
+            menu_target: None,
         }
     }
 
@@ -204,12 +216,16 @@ impl Library {
                 self.service.ack_replaced(&pending);
             }
         }
-        self.snapshot = self.service.snapshot();
+        let library = self.service.snapshot();
+        self.snapshot = Arc::clone(&library);
         #[cfg(debug_assertions)]
         {
             self.snapshot = self.synthetic.widen(&self.snapshot);
         }
         self.status = self.service.status();
+        if self.activation.sync(&library, &self.status, &self.snapshot) {
+            self.query.set_activation(Arc::clone(self.activation.index()));
+        }
         let roots = roots_of(&self.marks);
         if self.tree.0 != self.snapshot.generation || self.tree.1 != roots {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
@@ -375,7 +391,7 @@ impl Library {
     }
 
     /// The version of what the sidebar shows: the snapshot, the user data, the folders that
-    /// can't be reached, the picked place and the sidebar's own state.
+    /// can't be reached, the picked place, the sidebar's own state and the activation counts.
     pub fn sidebar_version(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.snapshot.generation.hash(&mut hasher);
@@ -383,6 +399,7 @@ impl Library {
         self.status.unavailable.hash(&mut hasher);
         self.place.hash(&mut hasher);
         self.sidebar.revision.hash(&mut hasher);
+        self.activation.index().revision().hash(&mut hasher);
         hasher.finish()
     }
 }

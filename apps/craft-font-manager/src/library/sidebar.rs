@@ -9,12 +9,14 @@ use craft::egui::Ui;
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, CollectionEvent, LeastWidth, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
+use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
 use craft::ui::list::{List, ListRow, OpenSet, RowInk};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Label};
 use craft_font_library::{Counts, MarkId, View};
 
+use super::activation::Target;
 use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place, Source, marks_ui};
@@ -141,6 +143,9 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
     rows.push(view(View::All, words.all_fonts.clone(), 1));
     rows.push(view(View::Recent, words.recent.clone(), 1));
     rows.push(view(View::Favourites, words.favourites.clone(), 1));
+    rows.push(view(View::Active, words.active_view.clone(), 1));
+    rows.push(view(View::Inactive, words.inactive_view.clone(), 1));
+    rows.push(view(View::NeedsAttention, words.attention_view.clone(), 1));
 
     let data = library.marks().data();
     head(&mut rows, Head::Collections, &words.collections, !data.collections.is_empty());
@@ -267,19 +272,29 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         let read_only = library.marks().read_only().is_some();
         match out.menu.as_ref().map(|request| &request.key) {
             Some(Row::View(View::Folder(path))) => {
-                if let Some(id) = root_id(library, path) {
-                    Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
+                let target = Target::View(View::Folder(path.clone()));
+                let root = root_id(library, path);
+                Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
+                    if activation_items(ui) {
+                        library.menu_target = Some(target.clone());
+                    }
+                    if let Some(id) = root {
+                        Divider::horizontal().show(ui);
                         let item = MenuItem::new(words.remove_folder.clone()).enabled(!read_only);
                         let item = if read_only { item.tooltip(words.marks_read_only.clone()) } else { item };
                         if item.show(ui).ran {
                             library.ask(Action::AskRemove(id));
                         }
-                    });
-                }
+                    }
+                });
             }
             Some(Row::View(View::SmartFilter(id))) => {
                 let id = *id;
                 Menu::context(words.smart_menu.clone(), &out.response).show(ui, |ui, _| {
+                    if activation_items(ui) {
+                        library.menu_target = Some(Target::View(View::SmartFilter(id)));
+                    }
+                    Divider::horizontal().show(ui);
                     for (label, ask) in [
                         (&words.smart_edit, Ask::Edit(id)),
                         (&words.smart_duplicate, Ask::Duplicate(id)),
@@ -304,6 +319,16 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         Button::command(LibraryCommand::AddFolder).show(ui);
         Button::command(LibraryCommand::NewSmartFilter).show(ui);
     });
+}
+
+/// The Activate and Deactivate rows of a context menu; returns whether one ran, so the caller
+/// sets the command's target.
+pub(super) fn activation_items(ui: &mut Ui) -> bool {
+    let mut ran = false;
+    for command in [LibraryCommand::Activate, LibraryCommand::Deactivate] {
+        ran |= MenuItem::command(command).show(ui).ran;
+    }
+    ran
 }
 
 /// The place a picked row shows; a section's title shows none.
