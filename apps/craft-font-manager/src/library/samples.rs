@@ -1,7 +1,7 @@
 //! Sample text: the text a family shows, chosen from the scripts it covers, and the toolbar's
 //! presets.
 
-use craft_font_library::traits::{SCRIPT_LATIN, script_codes};
+use craft_font_library::traits::{SCRIPT_EMOJI, SCRIPT_LATIN, script_codes};
 
 /// The English pangram, the sample for Latin.
 pub const PANGRAM: &str = "The quick brown fox jumps over the lazy dog";
@@ -67,6 +67,10 @@ fn for_script(script: &str) -> Option<&'static str> {
 /// first of its scripts there is one for, so a sample never comes out as boxes.
 pub fn for_family(text: &str, scripts: u128) -> &str {
     let latin = || if text.is_empty() { PANGRAM } else { text };
+    // An emoji font often carries a few ASCII characters, which the Latin sample would draw as boxes.
+    if scripts & SCRIPT_EMOJI != 0 {
+        return for_script("Zsye").unwrap_or_else(latin);
+    }
     if scripts == 0 || scripts & SCRIPT_LATIN != 0 {
         return latin();
     }
@@ -77,6 +81,9 @@ pub fn for_family(text: &str, scripts: u128) -> &str {
 /// the same script, or the first words of the user's own text, so the sample fits a tile at its
 /// size without being cut.
 pub fn short_for_family(text: &str, scripts: u128) -> &str {
+    if scripts & SCRIPT_EMOJI != 0 {
+        return SHORT_BY_SCRIPT.iter().find(|(code, _)| *code == "Zsye").map_or(SHORT_LATIN, |(_, text)| text);
+    }
     if scripts == 0 || scripts & SCRIPT_LATIN != 0 {
         return match text {
             "" | PANGRAM | ALPHABET => SHORT_LATIN,
@@ -123,6 +130,10 @@ mod tests {
         assert!(arabic.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c)));
         // The first covered script with a sentence: Greek comes before Cyrillic.
         assert!(for_family("", SCRIPT_CYRILLIC | SCRIPT_GREEK).chars().any(|c| ('\u{370}'..='\u{3FF}').contains(&c)));
+
+        // An emoji font with incidental ASCII still gets the emoji sample.
+        assert!(for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI).contains('😀'));
+        assert!(short_for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI).contains('😀'));
 
         // A tile's sample is shorter, in the same script, and never cut inside a word.
         for (text, scripts) in [("", SCRIPT_LATIN), (PANGRAM, SCRIPT_LATIN), ("", SCRIPT_ARABIC), ("", SCRIPT_CYRILLIC), (mine, 0)] {
