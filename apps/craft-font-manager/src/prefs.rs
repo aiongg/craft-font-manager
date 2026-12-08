@@ -97,6 +97,11 @@ pub struct LibraryView {
     pub inverted: bool,
     /// Where samples sit across their row or tile.
     pub align: SampleAlign,
+    /// Families that cover a right-to-left script show that script's sentence, set from the right.
+    pub rtl: bool,
+    /// An ISO 15924 script code: only families that cover it show, each in that script's
+    /// sentence. Empty shows every family.
+    pub script: String,
 }
 
 impl Default for LibraryView {
@@ -108,6 +113,8 @@ impl Default for LibraryView {
             sort: SortBy::default(),
             inverted: false,
             align: SampleAlign::default(),
+            rtl: false,
+            script: String::new(),
         }
     }
 }

@@ -213,6 +213,26 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
 }
 
 #[test]
+fn a_script_keeps_only_the_families_that_cover_it() {
+    let library = Synthetic::new(300, 3);
+    let marks = MarksStore::in_memory();
+    let snapshot = library.snapshot(1, |_| true);
+    let mut engine = new_engine();
+    let mut request = Request::default();
+    let all = engine.results(&snapshot, &marks, &request).len();
+    for (code, bit) in crate::traits::script_codes().take(4) {
+        request.script = code.to_lowercase();
+        let found = engine.results(&snapshot, &marks, &request);
+        let expected = snapshot.families.iter().filter(|f| f.scripts & bit != 0).count();
+        assert_eq!(found.len(), expected, "{code}");
+    }
+    request.script = "Qqqq".into();
+    assert_eq!(engine.results(&snapshot, &marks, &request).len(), 0);
+    request.script.clear();
+    assert_eq!(engine.results(&snapshot, &marks, &request).len(), all);
+}
+
+#[test]
 fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
     let library = Synthetic::new(600, 11);
     let mut rng = Rng(5);

@@ -61,6 +61,13 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                         picked = Some(text.to_owned());
                     }
                 }
+                Menu::submenu_row(ui, words.by_script.clone(), |ui, _| {
+                    for code in samples::SCRIPTS {
+                        if MenuItem::new(words.script_name(code)).show(ui).ran {
+                            picked = samples::for_script(code).map(str::to_owned);
+                        }
+                    }
+                });
                 Divider::horizontal().show(ui);
                 if MenuItem::new(words.sample_own.clone()).show(ui).ran {
                     picked = Some(String::new());

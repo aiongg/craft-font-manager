@@ -169,7 +169,7 @@ impl<'a> Card<'a> {
         };
 
         let caption = Caption { mark: (mark, tone), name: &family.name, file, styles, partly, chips, auto, favourite, card };
-        let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample);
+        let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
         tile.thumb(ThumbAspect::from_ratio(self.shape.aspect), move |cx, rect| {
