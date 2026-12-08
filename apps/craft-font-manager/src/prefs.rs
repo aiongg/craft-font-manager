@@ -22,16 +22,47 @@ pub struct Prefs {
     pub library_view: LibraryView,
     /// What the app does with active fonts.
     pub activation: ActivationPrefs,
-    /// The library sidebar's width.
+    /// Whether the library sidebar shows, and its width.
     pub sidebar: SidebarPrefs,
+    /// The details pane's width and tab.
+    pub details: DetailsPrefs,
 }
 
 /// The library sidebar: `[sidebar]`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SidebarPrefs {
+    /// Whether the sidebar shows beside the families.
+    pub shown: bool,
     /// The width the user dragged the sidebar to, in points; none is the theme's dock column width.
     pub width: Option<f32>,
+}
+
+impl Default for SidebarPrefs {
+    fn default() -> Self {
+        SidebarPrefs { shown: true, width: None }
+    }
+}
+
+/// The details pane beside the families: `[details]`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DetailsPrefs {
+    /// The width the user dragged the pane to, in points; none is the pane's default width.
+    pub width: Option<f32>,
+    /// The tab the pane shows, kept across families.
+    pub tab: DetailsTab,
+}
+
+/// The tabs of the details pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DetailsTab {
+    /// The family's faces.
+    #[default]
+    Styles,
+    /// What the files say about the family and its faces.
+    Info,
 }
 
 /// What the app does with active fonts: `[activation]`.
@@ -54,12 +85,36 @@ pub struct LibraryView {
     pub size: f32,
     /// The order of the families.
     pub sort: SortBy,
+    /// Samples draw in the background colour on a band of the text colour.
+    pub inverted: bool,
+    /// Where samples sit across their row or tile.
+    pub align: SampleAlign,
 }
 
 impl Default for LibraryView {
     fn default() -> Self {
-        LibraryView { layout: Layout::default(), sample: String::new(), size: SAMPLE_SIZE, sort: SortBy::default() }
+        LibraryView {
+            layout: Layout::default(),
+            sample: String::new(),
+            size: SAMPLE_SIZE,
+            sort: SortBy::default(),
+            inverted: false,
+            align: SampleAlign::default(),
+        }
     }
+}
+
+/// Where a sample sits across its row or tile, in reading order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SampleAlign {
+    /// At the reading start.
+    #[default]
+    Start,
+    /// Centred.
+    Centre,
+    /// At the reading end.
+    End,
 }
 
 /// How the library view lays out its families.

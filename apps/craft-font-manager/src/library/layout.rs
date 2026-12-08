@@ -1,0 +1,177 @@
+//! The window's body as three panes: the sidebar at the reading start, the families in the
+//! middle and the details pane at the reading end, each at the width the user drags it to.
+
+use craft::behavior::Axis;
+use craft::behavior::dock::SplitSize;
+use craft::egui::{Rect, Ui, vec2};
+use craft::settings::SharedSettings;
+use craft::ui::contract::{PaneEdge, Props as _, ShellPane, ShowContainer as _, SizeLimits, Sizing};
+use craft::ui::docking::SplitArea;
+use craft::ui::docking::SplitFramesCx as _;
+use craft::ui::docking::tree::FrameRules;
+use craft::ui::layout_components::Stack;
+use craft::ui::runtime::env::Env;
+use craft::ui::shell::ShellRegion;
+use craft::ui::style::SurfaceKind;
+
+use crate::prefs::Prefs;
+use crate::words::LibraryWords;
+
+/// Which of the side panes show this frame; the middle always does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub sidebar: bool,
+    pub details: bool,
+}
+
+/// The bodies of the two splits: the outer one puts the details pane after the rest, the inner
+/// one the sidebar before the middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Pane {
+    Sidebar,
+    Middle,
+    Rest,
+    Details,
+}
+
+/// The sidebar's width limits under the theme's dock column width `column`: the width it starts
+/// at, the least and the most.
+fn sidebar_widths(column: f32) -> (f32, f32, f32) {
+    (column, column / 2.0, column * 2.0)
+}
+
+/// The details pane's width limits under the dock column width `column` in a body `room` wide:
+/// the width it starts at, the least and the most.
+fn details_widths(column: f32, room: f32) -> (f32, f32, f32) {
+    let least = column * 1.25;
+    (column * 1.75, least, (room / 2.0).max(least))
+}
+
+/// What a split's rules read, as the revision `SplitArea` keys its layout by.
+fn revision(values: &[f32]) -> u128 {
+    values.iter().fold(0u128, |key, value| key.rotate_left(32) ^ u128::from(value.to_bits()))
+}
+
+/// The panes `shown` over the body, at the widths the user gave them in `settings`. A drag of a
+/// divider or its arrow keys save the new width there; a double click on it sets the default
+/// back. The middle keeps at least a dock column's width; when the body is too narrow for the
+/// details pane beside the rest, the details pane leaves first.
+pub fn panes<S>(
+    ui: &mut Ui,
+    settings: &SharedSettings<Prefs>,
+    shown: Shown,
+    state: &mut S,
+    mut sidebar: impl FnMut(&mut Ui, &mut S),
+    mut middle: impl FnMut(&mut Ui, &mut S),
+    mut details: impl FnMut(&mut Ui, &mut S),
+) {
+    if !shown.details {
+        rest(ui, settings, shown.sidebar, state, &mut sidebar, &mut middle);
+        return;
+    }
+    let env = Env::of(ui);
+    let words = env.words::<LibraryWords>().clone();
+    let column = env.tokens.size.dock.column;
+    let room = ui.available_width();
+    let (start, least, most) = details_widths(column, room);
+    let width = settings.lock().get().details.width.unwrap_or(start).clamp(least, most);
+    let rest_least = if shown.sidebar { column + sidebar_widths(column).1 } else { column };
+    let limits = move |pane: &Pane| match pane {
+        Pane::Details => SizeLimits::new(vec2(least, 0.0), vec2(most, SizeLimits::BOUND)),
+        _ => SizeLimits::at_least(vec2(rest_least, 0.0)),
+    };
+    let stripless = |_: &Pane| true;
+    let rules = FrameRules::new(&limits).stripless(&stripless);
+    let area = SplitArea::pair(
+        words.panes.clone(),
+        Axis::X,
+        (Pane::Rest, Pane::Details),
+        SplitSize::FixedSecond(width),
+        rules,
+        revision(&[column, room, rest_least]),
+    )
+    .first_alone_when_tight()
+    .divider_label(words.resize_details.clone())
+    .show(ui, |ui, cx| {
+        for (pane, rect) in cx.group_frames::<Pane>() {
+            match pane {
+                Pane::Details => {
+                    let pane = ShellPane::new("details").edge(PaneEdge::End).extent(rect.width()).at(rect);
+                    ShellRegion::pane(pane).surface(SurfaceKind::Panel).label(words.details.clone()).show(ui, |ui, _| details(ui, state));
+                }
+                _ => {
+                    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| rest(ui, settings, shown.sidebar, state, &mut sidebar, &mut middle));
+                }
+            }
+        }
+    });
+    let mut saved = None;
+    for event in area.output.pair_size() {
+        if let Some(SplitSize::FixedSecond(width)) = event.value() {
+            saved = Some(Some(width.clamp(least, most)));
+        }
+    }
+    if area.output.reset.is_some() {
+        saved = Some(None);
+    }
+    if let Some(width) = saved {
+        settings.lock().update(|prefs| prefs.details.width = width);
+    }
+}
+
+/// The sidebar, when it shows, beside the middle.
+fn rest<S>(
+    ui: &mut Ui,
+    settings: &SharedSettings<Prefs>,
+    with_sidebar: bool,
+    state: &mut S,
+    sidebar: &mut impl FnMut(&mut Ui, &mut S),
+    middle: &mut impl FnMut(&mut Ui, &mut S),
+) {
+    if !with_sidebar {
+        let rect = ui.available_rect_before_wrap();
+        show_middle(ui, rect, state, middle);
+        return;
+    }
+    let env = Env::of(ui);
+    let words = env.words::<LibraryWords>().clone();
+    let (start, least, most) = sidebar_widths(env.tokens.size.dock.column);
+    let width = settings.lock().get().sidebar.width.unwrap_or(start).clamp(least, most);
+    let limits = move |pane: &Pane| match pane {
+        Pane::Sidebar => SizeLimits::new(vec2(least, 0.0), vec2(most, SizeLimits::BOUND)),
+        _ => SizeLimits::at_least(vec2(start, 0.0)),
+    };
+    let stripless = |_: &Pane| true;
+    let rules = FrameRules::new(&limits).stripless(&stripless);
+    let area =
+        SplitArea::pair(words.library.clone(), Axis::X, (Pane::Sidebar, Pane::Middle), SplitSize::FixedFirst(width), rules, revision(&[start]))
+            .divider_label(words.resize_sidebar.clone())
+            .show(ui, |ui, cx| {
+                for (pane, rect) in cx.group_frames::<Pane>() {
+                    match pane {
+                        // The sidebar's pane looks as an edge slot of the shell does, with the divider as its rule.
+                        Pane::Sidebar => {
+                            let pane = ShellPane::new("library").edge(PaneEdge::Start).extent(rect.width()).at(rect);
+                            ShellRegion::pane(pane).surface(SurfaceKind::Chrome).label(words.sidebar.clone()).show(ui, |ui, _| sidebar(ui, state));
+                        }
+                        _ => show_middle(ui, rect, state, middle),
+                    }
+                }
+            });
+    let mut saved = None;
+    for event in area.output.pair_size() {
+        if let Some(SplitSize::FixedFirst(width)) = event.value() {
+            saved = Some(Some(width.clamp(least, most)));
+        }
+    }
+    if area.output.reset.is_some() {
+        saved = Some(None);
+    }
+    if let Some(width) = saved {
+        settings.lock().update(|prefs| prefs.sidebar.width = width);
+    }
+}
+
+fn show_middle<S>(ui: &mut Ui, rect: Rect, state: &mut S, middle: &mut impl FnMut(&mut Ui, &mut S)) {
+    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| middle(ui, state));
+}

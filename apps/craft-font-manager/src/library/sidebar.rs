@@ -1,38 +1,27 @@
 //! The sidebar: one tree of the library's views, the user's collections, smart filters and tags,
-//! the library folders with the folders below them, and the sources the Fonts panel shows; and
-//! the split that shows it beside the window's body at the width the user drags it to.
+//! the library folders with the folders below them, and the sources the Fonts panel shows.
 
 use std::borrow::Cow;
 use std::path::Path;
 
-use craft::behavior::dock::SplitSize;
-use craft::behavior::{Axis, DisplayOrder, EditEvent, ItemSource, Selection, SelectionChange};
-use craft::egui::{Ui, vec2};
+use craft::behavior::{DisplayOrder, EditEvent, ItemSource, Selection, SelectionChange};
+use craft::egui::Ui;
 use craft::i18n::Format;
-use craft::settings::SharedSettings;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{
-    Bind, CollectionEvent, Gap, PaneEdge, Props as _, ShellPane, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, Sizing,
-};
+use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
-use craft::ui::docking::SplitArea;
-use craft::ui::docking::SplitFramesCx as _;
-use craft::ui::docking::tree::FrameRules;
 use craft::ui::layout_components::Stack;
 use craft::ui::list::{List, ListRow, OpenSet, RowInk};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::shell::ShellRegion;
-use craft::ui::style::SurfaceKind;
 use craft_font_library::{Counts, MarkId, View};
 
 use super::activation::Target;
 use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place, Source, marks_ui};
-use crate::prefs::Prefs;
 use crate::words::LibraryWords;
 
 /// A section of the sidebar.
@@ -208,76 +197,6 @@ fn shown<'a>(rows: &'a [Entry], open: &OpenSet<Row>) -> Vec<&'a Entry> {
 /// The library folder at `path`, when it is one.
 fn root_id(library: &Library, path: &Path) -> Option<MarkId> {
     library.marks().data().folders.iter().find(|f| f.path == path).map(|f| f.id)
-}
-
-/// The two bodies of the window's split.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Side {
-    Sidebar,
-    Body,
-}
-
-/// The sidebar's width limits under the theme's dock column width `column`: the width it starts
-/// at, the least and the most.
-fn widths(column: f32) -> (f32, f32, f32) {
-    (column, column / 2.0, column * 2.0)
-}
-
-/// The sidebar beside `body`, at the width the user gave it in `settings`. A drag of the divider
-/// or its arrow keys save the new width there; a double click on it sets the default back. The
-/// body keeps at least a dock column's width.
-pub fn beside<S>(
-    ui: &mut Ui,
-    settings: &SharedSettings<Prefs>,
-    state: &mut S,
-    mut sidebar: impl FnMut(&mut Ui, &mut S),
-    mut body: impl FnMut(&mut Ui, &mut S),
-) {
-    let env = Env::of(ui);
-    let words = env.words::<LibraryWords>().clone();
-    let (start, least, most) = widths(env.tokens.size.dock.column);
-    let width = settings.lock().get().sidebar.width.unwrap_or(start).clamp(least, most);
-    let limits = move |side: &Side| match side {
-        Side::Sidebar => SizeLimits::new(vec2(least, 0.0), vec2(most, SizeLimits::BOUND)),
-        Side::Body => SizeLimits::at_least(vec2(start, 0.0)),
-    };
-    let stripless = |_: &Side| true;
-    let rules = FrameRules::new(&limits).stripless(&stripless);
-    let area = SplitArea::pair(
-        words.library.clone(),
-        Axis::X,
-        (Side::Sidebar, Side::Body),
-        SplitSize::FixedFirst(width),
-        rules,
-        u128::from(start.to_bits()),
-    )
-    .divider_label(words.resize_sidebar.clone())
-    .show(ui, |ui, cx| {
-        for (side, rect) in cx.group_frames::<Side>() {
-            match side {
-                // The sidebar's pane looks as an edge slot of the shell does, with the divider as its rule.
-                Side::Sidebar => {
-                    let pane = ShellPane::new("library").edge(PaneEdge::Start).extent(rect.width()).at(rect);
-                    ShellRegion::pane(pane).surface(SurfaceKind::Chrome).label(words.sidebar.clone()).show(ui, |ui, _| sidebar(ui, state));
-                }
-                Side::Body => {
-                    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| body(ui, state));
-                }
-            }
-        }
-    });
-    let mut saved = None;
-    for event in area.output.pair_size() {
-        if let Some(SplitSize::FixedFirst(width)) = event.value() {
-            saved = Some(Some(width.clamp(least, most)));
-        }
-    }
-    if area.output.reset.is_some() {
-        saved = Some(None);
-    }
-    if let Some(width) = saved {
-        settings.lock().update(|prefs| prefs.sidebar.width = width);
-    }
 }
 
 /// Fills the sidebar: the tree, then Add Folder under it.

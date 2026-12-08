@@ -7,24 +7,19 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource};
-use craft::egui::{Id, Rect, Ui};
+use craft::egui::{Rect, Ui};
 use craft::font_manager::Tab;
 use craft::i18n::Format;
 use craft::theme::variant::Tone;
-use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::{Button, Link};
-use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, CollectionEvent, Entry, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
-use craft::ui::form::{SliderField, SliderFieldLayout};
+use craft::ui::buttons::Link;
+use craft::ui::contract::{Bind, CollectionEvent, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::layout_components::Row;
 use craft::ui::list::ThumbAspect;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
-use craft::ui::pickers::{ComboBox, Select};
 use craft::ui::popover::DropVeil;
 use craft::ui::primitives::{ContentPainterCx, TextRun};
-use craft::ui::runtime::env::{Env, Label, UnitKind};
+use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{DataColor, TypeRole};
-use craft::ui::text::TextField;
 use craft::ui::tile_grid::{
     BadgeKind, BadgeLook, BadgeSlot, CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileBadge, TileGrid, TilePartEvent, TileZoom,
 };
@@ -38,10 +33,9 @@ use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_sample, paint_short_sample, sample_face};
 use super::marks_ui::{self, FamilyMarks, Request};
-use super::smart_ui::Ask;
 use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, samples, sidebar};
 use crate::fonts::FontsView;
-use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE, SortBy};
+use crate::prefs::{Layout, LibraryView, SAMPLE_SIZE};
 use crate::words::LibraryWords;
 
 /// Fills the body with the library's notices and the place the sidebar picked.
@@ -75,14 +69,10 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
     });
 }
 
-/// The notices over the view: reading progress, folders that can't be reached, user data that
-/// did not load cleanly, and the last problem.
+/// The notices over the view: folders that can't be reached, user data that did not load
+/// cleanly, and the last problem.
 pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let env = Env::of(ui);
-    if let Some(progress) = library.status().progress {
-        let (done, total) = (env.format().integer(progress.done as u64), env.format().integer(progress.total as u64));
-        Notice::new(Tone::Info, words.reading.fill(&[("done", &done), ("total", &total)])).layout(NoticeLayout::Bar).show(ui);
-    }
     let unavailable = &library.status().unavailable;
     if !unavailable.is_empty() {
         let count = unavailable.len() as u64;
@@ -122,7 +112,7 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
 }
 
 /// The sample sizes the size slider offers, in points.
-const SIZES: RangeInclusive<f64> = 12.0..=120.0;
+pub(super) const SIZES: RangeInclusive<f64> = 12.0..=120.0;
 /// How far a zoom key changes the sample size, in points.
 const SIZE_STEP: f64 = 4.0;
 /// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
@@ -138,11 +128,6 @@ const LIST_TAGS: usize = 3;
 const TILE_TAGS: usize = 1;
 /// The most sidebar entries a search names over the families.
 const MOST_MATCHES: usize = 6;
-
-/// The id of the library's search field, which Find focuses.
-pub(super) fn search_id() -> Id {
-    Id::unique("library-search")
-}
 
 /// The families the body shows, in order, and where each key is.
 #[derive(Clone)]
@@ -203,59 +188,12 @@ impl DisplayOrder<FamilyKey> for Families {
 
 impl ItemSource<FamilyKey> for Families {}
 
-/// The toolbar over the families: search, order, sample text, size and layout.
-fn toolbar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    let sorts = [
-        Entry::new(SortBy::Name, words.sort_name.clone()),
-        Entry::new(SortBy::RecentlyAdded, words.sort_recent.clone()),
-        Entry::new(SortBy::Styles, words.sort_styles.clone()),
-    ];
-    let presets = [
-        Entry::new(samples::PANGRAM.to_owned(), words.sentence.clone()),
-        Entry::new(samples::ALPHABET.to_owned(), words.alphabet.clone()),
-        Entry::new(samples::NUMERALS.to_owned(), words.numerals.clone()),
-    ];
-    let layouts = [
-        Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
-        Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
-    ];
-    let read_only = library.marks().read_only().is_some();
-    let mut ask = None;
-    let (view, search) = (&mut library.view, &mut library.search);
-    Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        TextField::search(words.search.clone(), Bind::bound(search)).placeholder(words.search_hint.clone()).id(search_id()).show(ui);
-        Select::new(words.sort.clone(), Bind::bound(&mut view.sort), &sorts).show(ui);
-        ComboBox::new(words.sample.clone(), Bind::bound(&mut view.sample), &presets).placeholder(words.sample_own.clone()).show(ui);
-        let mut size = f64::from(view.size);
-        SliderField::new(words.size.clone(), Bind::bound(&mut size), SIZES).unit_kind(UnitKind::Points).layout(SliderFieldLayout::Inline).show(ui);
-        if size != f64::from(view.size) {
-            view.size = size as f32;
-        }
-        Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
-        let reason = if read_only {
-            Some(words.smart_read_only.clone())
-        } else if search.trim().is_empty() {
-            Some(words.smart_search_needed.clone())
-        } else {
-            None
-        };
-        let save = Button::new(words.smart_save_search.clone()).enabled(reason.is_none());
-        let save = if let Some(reason) = reason { save.tooltip(reason) } else { save };
-        if save.show(ui).clicked() {
-            ask = Some(Action::Smart(Ask::FromSearch(search.clone())));
-        }
-    });
-    if let Some(action) = ask {
-        library.ask(action);
-    }
-}
-
 /// The toolbar over the families of the picked view, as a list or as tiles.
 pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if super::styles::show(ui, library, words) {
         return;
     }
-    toolbar(ui, library, words);
+    super::toolbar::show(ui, library, words);
     sidebar_matches(ui, library, words);
     let size = library.view.size;
     library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
@@ -297,7 +235,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     });
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {
-        // The status bar read the old counts before this pass changed them.
+        // The sample bar read the old counts before this pass changed them.
         library.shown = counts;
         ui.ctx().request_repaint();
     }

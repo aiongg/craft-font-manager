@@ -50,7 +50,7 @@ Activating a font makes it available to every program on the computer, from the 
 is. Nothing in your folders is copied, moved or deleted. Activate or deactivate a family, a
 selection, a collection, a tag or a folder from a tile's button, a context menu or Cmd or Ctrl+Shift+A. Active
 fonts stay active when the app quits, unless you turn on "Deactivate all fonts when the app quits"
-in Settings (the Settings button in the status bar, or Cmd or Ctrl+,).
+in Settings (the Settings button on the rail at the window's edge, or Cmd or Ctrl+,).
 
 - **macOS**: fonts are on until you log out. The app turns them back on when it starts.
 - **Windows**: fonts are active for your user and stay on. A file of an active font can't be
