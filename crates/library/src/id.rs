@@ -1,11 +1,12 @@
 //! Font identity: a face's [`FaceId`] by content and a font file's [`FileKey`] by place and stamp.
 
 use std::fmt;
+use std::fs::Metadata;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::UNIX_EPOCH;
 
-use craft::platform::watch::FileStamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use skrifa::raw::{FontData, FontRead, TableDirectory};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
@@ -66,18 +67,63 @@ impl<'de> Deserialize<'de> for FaceId {
 
 /// A font file as a scan saw it: a different stamp at the same path means the file has to be read
 /// again.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FileKey {
     /// Where the file is.
     pub path: PathBuf,
     /// Its length, modification time and identity when it was read.
-    pub stamp: FileStamp,
+    pub stamp: Stamp,
 }
 
 impl FileKey {
     /// The key of the regular file at `path` now; `None` when it is missing or not a file.
     pub fn at(path: &Path) -> Option<FileKey> {
-        FileStamp::at(path).map(|stamp| FileKey { path: path.to_path_buf(), stamp })
+        Stamp::at(path).map(|stamp| FileKey { path: path.to_path_buf(), stamp })
+    }
+}
+
+/// One version of a file, told apart without reading it: the facts `craft::platform::watch::FileStamp`
+/// uses, in a form the library's index cache can store. Besides the length and modification time
+/// it holds what the platform adds (Unix: device, inode and change time; Windows: creation and
+/// last-write times), since the modification time alone is coarse on some drives and a rebuild can
+/// keep the length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stamp {
+    /// The length in bytes.
+    pub len: u64,
+    /// The modification time in nanoseconds since 1970 (negative before); `None` where the file
+    /// system keeps none.
+    pub modified: Option<i128>,
+    /// The platform's identity and change fields.
+    pub platform: [u64; 4],
+}
+
+impl Stamp {
+    /// The stamp of a file from its metadata.
+    pub fn of(meta: &Metadata) -> Stamp {
+        #[cfg(unix)]
+        let platform = {
+            use std::os::unix::fs::MetadataExt;
+            [meta.dev(), meta.ino(), meta.ctime().cast_unsigned(), meta.ctime_nsec().cast_unsigned()]
+        };
+        #[cfg(windows)]
+        let platform = {
+            use std::os::windows::fs::MetadataExt;
+            [meta.creation_time(), meta.last_write_time(), 0, 0]
+        };
+        #[cfg(not(any(unix, windows)))]
+        let platform = [0; 4];
+        let modified = meta.modified().ok().map(|t| match t.duration_since(UNIX_EPOCH) {
+            Ok(after) => i128::try_from(after.as_nanos()).unwrap_or(i128::MAX),
+            Err(before) => i128::try_from(before.duration().as_nanos()).map_or(i128::MIN, |n| -n),
+        });
+        Stamp { len: meta.len(), modified, platform }
+    }
+
+    /// The regular file at `path` now, following links; `None` when it is missing, not a file or
+    /// can't be read.
+    pub fn at(path: &Path) -> Option<Stamp> {
+        std::fs::metadata(path).ok().filter(Metadata::is_file).map(|m| Stamp::of(&m))
     }
 }
 

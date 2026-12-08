@@ -22,6 +22,7 @@ allow_attributes_without_reason = "deny"
 
 # Every craft-libs crate names the same revision.
 [workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 craft = { git = "https://github.com/storytold/craft-libs", rev = "6ef26bb89824f345878da71b42ccb05a56c0f129" }
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "6ef26bb89824f345878da71b42ccb05a56c0f129" }
 craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "6ef26bb89824f345878da71b42ccb05a56c0f129" }
