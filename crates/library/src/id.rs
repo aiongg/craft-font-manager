@@ -70,6 +70,7 @@ impl<'de> Deserialize<'de> for FaceId {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FileKey {
     /// Where the file is.
+    #[serde(with = "path_bytes")]
     pub path: PathBuf,
     /// Its length, modification time and identity when it was read.
     pub stamp: Stamp,
@@ -79,6 +80,89 @@ impl FileKey {
     /// The key of the regular file at `path` now; `None` when it is missing or not a file.
     pub fn at(path: &Path) -> Option<FileKey> {
         Stamp::at(path).map(|stamp| FileKey { path: path.to_path_buf(), stamp })
+    }
+}
+
+/// A path as the system's own bytes, so a name that isn't valid UTF-8 serializes too: Unix bytes,
+/// Windows UTF-16 code units (little-endian).
+pub(crate) mod path_bytes {
+    use std::fmt;
+    use std::path::{Path, PathBuf};
+
+    use serde::de::{self, SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(&to_bytes(path))
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<PathBuf, D::Error> {
+        deserializer.deserialize_byte_buf(BytesVisitor)
+    }
+
+    #[cfg(unix)]
+    fn to_bytes(path: &Path) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    }
+
+    #[cfg(unix)]
+    fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStringExt;
+        Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    }
+
+    #[cfg(windows)]
+    fn to_bytes(path: &Path) -> Vec<u8> {
+        use std::os::windows::ffi::OsStrExt;
+        path.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[cfg(windows)]
+    fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let wide: Vec<u16> = pairs.iter().map(|&p| u16::from_le_bytes(p)).collect();
+        Some(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn to_bytes(path: &Path) -> Vec<u8> {
+        path.to_string_lossy().into_owned().into_bytes()
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+        String::from_utf8(bytes).ok().map(PathBuf::from)
+    }
+
+    struct BytesVisitor;
+
+    impl<'de> Visitor<'de> for BytesVisitor {
+        type Value = PathBuf;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a path as bytes")
+        }
+
+        fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<PathBuf, E> {
+            self.visit_byte_buf(v.to_vec())
+        }
+
+        fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<PathBuf, E> {
+            from_bytes(v).ok_or_else(|| E::custom("not a path of this system"))
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<PathBuf, A::Error> {
+            let mut bytes = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some(b) = seq.next_element::<u8>()? {
+                bytes.push(b);
+            }
+            self.visit_byte_buf(bytes)
+        }
     }
 }
 

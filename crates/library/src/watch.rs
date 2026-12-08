@@ -14,7 +14,9 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 pub enum WatchMode {
     /// The system's change reports, with the poll as a backstop.
     Events,
-    /// The poll alone.
+    /// The poll alone. A font rewritten in place under its own name changes no folder's time, so
+    /// it is found by the check of every file's stamp each tenth poll, or by
+    /// [`crate::LibraryService::rescan`].
     Poll,
 }
 
@@ -48,6 +50,11 @@ impl Hints {
             .ok(),
         };
         Hints { watcher, watched: HashSet::new() }
+    }
+
+    /// Whether the system reports changes; without it only the poll looks.
+    pub(crate) fn watching(&self) -> bool {
+        self.watcher.is_some()
     }
 
     /// Watches exactly `roots`, those of them that are there now; a folder that comes back is
@@ -104,9 +111,10 @@ impl FolderTimes {
         FolderTimes(dirs.iter().map(|d| (d.clone(), modified(d))).collect())
     }
 
-    /// Whether a folder changed, or went, since the times were taken.
-    pub(crate) fn changed(&self) -> bool {
-        self.0.iter().any(|(dir, time)| modified(dir) != *time)
+    /// Whether a folder changed, or went, since the times were taken. Gives up, answering
+    /// false, once `stop` says so.
+    pub(crate) fn changed(&self, stop: &dyn Fn() -> bool) -> bool {
+        self.0.iter().any(|(dir, time)| !stop() && modified(dir) != *time)
     }
 }
 

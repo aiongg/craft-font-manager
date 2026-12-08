@@ -5,6 +5,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, ScannedFace, fold};
 use crate::id::FaceId;
 use crate::scan::FileEntry;
@@ -29,7 +31,7 @@ pub struct Family {
 
 /// A face whose file changed under it: the same path, index and PostScript name now has a new id.
 /// The user's marks on `old` move to `new`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct Replaced {
     /// The id the face had.
     pub old: FaceId,

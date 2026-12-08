@@ -44,14 +44,23 @@ pub struct Found {
 /// unfinished saves are skipped, and a link is followed only when it leads to a place inside its
 /// own root.
 pub fn walk(roots: &[PathBuf]) -> Found {
-    let mut walk = Walk::default();
+    walk_until(roots, &|| false).unwrap_or_default()
+}
+
+/// [`walk`], given up as soon as `stop` says so (between entries): `None` then, since a part of
+/// a walk would read as files gone.
+pub(crate) fn walk_until(roots: &[PathBuf], stop: &dyn Fn() -> bool) -> Option<Found> {
+    let mut walk = Walk { seen: HashSet::new(), found: Found::default(), stop, stopped: false };
     for root in roots {
+        if walk.stopping() {
+            return None;
+        }
         match std::fs::canonicalize(root) {
             Ok(real) if real.is_dir() => walk.dir(root, &real, 0),
             _ => walk.found.unavailable.push(root.clone()),
         }
     }
-    walk.found
+    (!walk.stopping()).then_some(walk.found)
 }
 
 /// Reads every font file in `roots`: [`walk`] then [`read_file`], in the walk's order.
@@ -148,16 +157,25 @@ fn hidden(entry: &DirEntry) -> bool {
     name.starts_with('.') || name.ends_with(".craft_tmp")
 }
 
-#[derive(Default)]
-struct Walk {
+struct Walk<'a> {
     /// The real paths of the folders and files met, so links that lead back are read once.
     seen: HashSet<Arc<Path>>,
     found: Found,
+    stop: &'a dyn Fn() -> bool,
+    stopped: bool,
 }
 
-impl Walk {
+impl Walk<'_> {
+    fn stopping(&mut self) -> bool {
+        self.stopped = self.stopped || (self.stop)();
+        self.stopped
+    }
+
     /// Lists `dir`, inside the root whose real path is `root`.
     fn dir(&mut self, dir: &Path, root: &Path, depth: usize) {
+        if self.stopping() {
+            return;
+        }
         let Ok(real) = std::fs::canonicalize(dir) else { return };
         if !self.seen.insert(real.into()) {
             return;
@@ -171,6 +189,9 @@ impl Walk {
         self.found.dirs.push(dir.to_path_buf());
         let mut items: Vec<(PathBuf, bool)> = Vec::new();
         for entry in entries.flatten() {
+            if self.stopping() {
+                return;
+            }
             if hidden(&entry) {
                 continue;
             }

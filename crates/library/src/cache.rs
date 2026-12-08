@@ -7,19 +7,20 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::id::FaceId;
+use crate::id::{FaceId, path_bytes};
 use crate::scan::FileEntry;
+use crate::snapshot::Replaced;
 
 /// The cache file's name, in the app's cache folder.
 pub const FILE_NAME: &str = "library-index.v1.bin";
 
 const MAGIC: &[u8; 8] = b"CFLIBIDX";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const HEADER: usize = 20;
 
 /// What the cache holds.
@@ -29,6 +30,22 @@ pub struct Index {
     pub files: Vec<FileEntry>,
     /// The day the library first saw each face, in days since 1970-01-01.
     pub first_seen: HashMap<FaceId, u32>,
+    /// The last face seen at each place, kept after its file goes or stops reading as a font, so
+    /// a face that changed while the app was closed, or through a delete and copy, is still
+    /// found replaced.
+    pub placed: Vec<PlacedFace>,
+    /// Replacements the app has not yet confirmed applied to its marks and saved.
+    pub replaced: Vec<Replaced>,
+}
+
+/// The face last seen at one place: a file, a face index in it and a PostScript name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacedFace {
+    #[serde(with = "path_bytes")]
+    pub path: PathBuf,
+    pub index: u32,
+    pub postscript_name: Option<String>,
+    pub id: FaceId,
 }
 
 /// Why a cache file can't be used.
@@ -77,19 +94,22 @@ pub fn read(path: &Path) -> Result<Index, CacheError> {
 
 /// Writes `index` to the cache file at `path`, replacing it whole or not at all.
 pub fn write(path: &Path, index: &Index) -> io::Result<()> {
-    write_parts(path, &index.files.iter().collect::<Vec<_>>(), &index.first_seen)
+    let files: Vec<&FileEntry> = index.files.iter().collect();
+    write_parts(path, &IndexRef { files: &files, first_seen: &index.first_seen, placed: &index.placed, replaced: &index.replaced })
 }
 
 /// [`Index`] as borrowed parts: the same encoding, without copying the entries.
 #[derive(Serialize)]
-struct IndexRef<'a> {
-    files: &'a [&'a FileEntry],
-    first_seen: &'a HashMap<FaceId, u32>,
+pub(crate) struct IndexRef<'a> {
+    pub(crate) files: &'a [&'a FileEntry],
+    pub(crate) first_seen: &'a HashMap<FaceId, u32>,
+    pub(crate) placed: &'a [PlacedFace],
+    pub(crate) replaced: &'a [Replaced],
 }
 
-/// Writes an [`Index`] of `files` and `first_seen`.
-pub(crate) fn write_parts(path: &Path, files: &[&FileEntry], first_seen: &HashMap<FaceId, u32>) -> io::Result<()> {
-    let body = postcard::to_stdvec(&IndexRef { files, first_seen }).map_err(io::Error::other)?;
+/// Writes an [`Index`] given as parts.
+pub(crate) fn write_parts(path: &Path, index: &IndexRef<'_>) -> io::Result<()> {
+    let body = postcard::to_stdvec(index).map_err(io::Error::other)?;
     let mut bytes = Vec::with_capacity(HEADER + body.len());
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&VERSION.to_le_bytes());
