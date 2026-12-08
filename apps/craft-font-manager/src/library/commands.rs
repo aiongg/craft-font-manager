@@ -52,7 +52,7 @@ pub enum LibraryCommand {
     #[command(label = "Show Styles", icon = "list")]
     ShowStyles,
     /// Close the styles list and show the families again.
-    #[command(label = "Back to Families", icon = "back", default = "Escape")]
+    #[command(label = "Back to Families", icon = "chevron_left", default = "Escape")]
     CloseStyles,
     /// Deactivate every font the app activated.
     #[command(label = "Deactivate All Now", icon = "circle")]

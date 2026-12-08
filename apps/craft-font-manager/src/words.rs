@@ -39,6 +39,7 @@ craft::ui::words! {
     pub struct LibraryWords {
         sidebar: "fontLibrary.sidebar" = "Library sidebar";
         resize_sidebar: "fontLibrary.resizeSidebar" = "Resize sidebar";
+        sidebar_actions: "fontLibrary.sidebarActions" = "Library actions";
         places: "fontLibrary.places" = "Places";
         library: "fontLibrary.library" = "Library";
         all_fonts: "fontLibrary.allFonts" = "All Fonts";
@@ -251,6 +252,8 @@ craft::ui::words! {
         active_view: "fontLibrary.activeView" = "Active";
         inactive_view: "fontLibrary.inactiveView" = "Inactive";
         attention_view: "fontLibrary.attentionView" = "Needs Attention";
+        style_activate: "fontLibrary.styleActivate" = "Activate";
+        style_deactivate: "fontLibrary.styleDeactivate" = "Deactivate";
         activate_family: template "fontLibrary.activateFamily" = "Activate {family}";
         deactivate_family: template "fontLibrary.deactivateFamily" = "Deactivate {family}";
         badge_active: "fontLibrary.badgeActive" = "Active";
