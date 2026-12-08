@@ -1,0 +1,412 @@
+//! A family's tile, as a list row or a grid card. The caption line sits in a band at the top of
+//! the picture, over the sample: the tile grid has no caption place above a picture, so the tiles
+//! keep no caption of their own, and their name and detail stay their accessible name and
+//! description. The activation badge takes the band's start corner and the favourite star its
+//! end, where the hover actions show.
+
+use std::ops::RangeInclusive;
+
+use craft::behavior::IconId;
+use craft::egui::{Pos2, Rect, Vec2};
+use craft::i18n::{Direction, Format};
+use craft::theme::variant::Tone;
+use craft::ui::list::ThumbAspect;
+use craft::ui::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth, TextRun};
+use craft::ui::runtime::env::Label;
+use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
+use craft::ui::tile_grid::{BadgeKind, BadgeLook, BadgeSlot, Tile, TileBadge};
+use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Snapshot};
+
+use super::commands::LibraryCommand;
+use super::faces::{FaceLoader, Sample, Shown, paint_line, paint_wrapped_sample, sample_face};
+use super::marks_ui::FamilyMarks;
+use super::samples;
+use super::view::tag_words;
+use crate::prefs::{Layout, LibraryView};
+use crate::words::LibraryWords;
+
+/// A list row's sample band, as a multiple of the sample size.
+const LIST_BAND: f32 = 1.6;
+/// The most automatic tags a list row's caption names.
+const LIST_TAGS: usize = 3;
+/// A card's wish width, as a multiple of the sample size.
+const CARD_EMS: f32 = 5.0;
+/// The widest card, as a multiple of the theme's card thumbnail; the narrowest is one.
+const CARD_MOST: f32 = 3.0;
+/// The sample lines a card has room for at least.
+const CARD_LINES: f32 = 2.0;
+/// A sample line's height as a multiple of its size: room for the line gap of most faces.
+const LINE_HEIGHT: f32 = 1.4;
+
+/// The columns of a grid `room` wide whose cards wish to be `CARD_EMS` times the sample size
+/// `points` wide, within `widths`, with `gap` between them: as many wish widths as fit, and one
+/// at least.
+pub(super) fn grid_columns(room: f32, points: f32, widths: RangeInclusive<f32>, gap: f32) -> usize {
+    let wish = (points * CARD_EMS).clamp(*widths.start(), *widths.end()).max(1.0);
+    let fit = ((room + gap) / (wish + gap)).floor();
+    if fit.is_finite() && fit >= 1.0 { fit as usize } else { 1 }
+}
+
+/// How the families' tiles are shaped for a grid of a given width.
+#[derive(Clone, Copy)]
+pub(super) struct Shape {
+    /// List rows or grid cards.
+    pub layout: Layout,
+    /// The columns: one for list rows.
+    pub columns: usize,
+    /// The picture's width over its height.
+    pub aspect: f32,
+}
+
+impl Shape {
+    /// The tiles of `layout` for a grid `width` wide at the sample size `points`. A row's picture
+    /// is the caption band over a sample band `LIST_BAND` sizes high; a card's holds the caption
+    /// band over at least `CARD_LINES` sample lines.
+    pub(super) fn of(style: &StyleCx<'_>, layout: Layout, width: f32, points: f32) -> Shape {
+        let tokens = style.tokens;
+        let card = layout == Layout::Tiles;
+        let band = Band::of(tokens, card);
+        // The grid's equal columns share the width less their gaps, and a tile adds its inset on
+        // each side of its picture.
+        let (columns, gap) = if card {
+            let least = tokens.size.thumb.card;
+            let gap = tokens.space.gap.section;
+            (grid_columns(width, points, least..=least * CARD_MOST, gap), gap)
+        } else {
+            (1, 0.0)
+        };
+        let cell = (width - (columns - 1) as f32 * gap) / columns as f32;
+        let picture = (cell - 2.0 * band.inset).max(1.0);
+        let sample = if card { CARD_LINES * LINE_HEIGHT * points + 2.0 * tokens.space.gap.tight } else { LIST_BAND * points };
+        Shape { layout, columns, aspect: picture / (band.height + sample) }
+    }
+}
+
+/// The caption band at the top of a tile's picture.
+struct Band {
+    /// The room between the picture's edges and the badges, as the tile places them.
+    inset: f32,
+    /// The height of a badge, the caption line centred on it.
+    badge: f32,
+    /// The band's height, from the picture's top.
+    height: f32,
+}
+
+impl Band {
+    fn of(tokens: &UiTokens, card: bool) -> Band {
+        // A tile insets its badges by its own padding: a card's control padding, a bare tile's
+        // tight gap.
+        let inset = if card { tokens.space.pad.control } else { tokens.space.gap.tight };
+        let caption = tokens.typography.get(TypeRole::Caption).line_height;
+        let label = tokens.typography.get(TypeRole::Label).line_height;
+        let badge = tokens.size.icon.md.max(caption + 2.0 * tokens.space.pad.chip).max(label);
+        Band { inset, badge, height: inset + badge + tokens.space.gap.tight }
+    }
+}
+
+/// What every family's tile reads.
+pub(super) struct Card<'a> {
+    pub snapshot: &'a Snapshot,
+    pub view: &'a LibraryView,
+    pub loader: &'a FaceLoader,
+    pub words: &'a LibraryWords,
+    pub format: &'a Format,
+    pub shape: Shape,
+    /// The marks of the shown families.
+    pub marks: &'a FamilyMarks,
+    /// The shown view is a tag.
+    pub in_tag: bool,
+    /// Each family's activation.
+    pub activation: &'a ActivationIndex,
+    /// The user's tags, in the sidebar's order.
+    pub user_tags: &'a [(MarkId, String)],
+    /// Which faces the user's tags hold.
+    pub index: &'a MarksIndex,
+}
+
+impl<'a> Card<'a> {
+    /// The tile of `family`: a caption line with its activation, name, file format, number of
+    /// styles and tags (a list row's) and its favourite star, over its sample in its own face.
+    pub(super) fn tile(&self, family: &'a Family) -> Tile<'a> {
+        let words = self.words;
+        let card = self.shape.layout == Layout::Tiles;
+        let face = sample_face(self.snapshot, family);
+        let faces = self.snapshot.faces_of(family);
+        let count = u64::from(family.faces.end - family.faces.start);
+        let styles = words.styles.text(count, &self.format.integer(count)).to_string();
+        let file = face.and_then(|face| file_format(self.snapshot, face));
+        // A card's caption is narrow: its name, format and styles.
+        let chips: Vec<String> = if card {
+            Vec::new()
+        } else {
+            let holds = |id: &MarkId| self.index.members(*id).is_some_and(|members| faces.iter().any(|face| members.contains(&face.id)));
+            self.user_tags.iter().filter(|(id, _)| holds(id)).map(|(_, name)| name.clone()).collect()
+        };
+        let auto: Vec<&'a str> = if card { Vec::new() } else { tag_words(family.auto_tags, words).take(LIST_TAGS).map(Label::as_str).collect() };
+        let partly = self.marks.is_partial(&family.key).then(|| if self.in_tag { &words.partly_tag } else { &words.partly_collection }.as_str());
+        let favourite = self.marks.is_favourite(&family.key);
+
+        let mut detail = vec![styles.clone()];
+        detail.extend(file.clone());
+        detail.extend(chips.iter().cloned());
+        detail.extend(auto.iter().map(|word| (*word).to_owned()));
+        detail.extend(partly.map(str::to_owned));
+        if favourite {
+            detail.push(words.favourite_mark.as_str().to_owned());
+        }
+        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
+
+        let name = &[("family", &*family.name)];
+        tile = if favourite {
+            tile.action_named(IconId::new("star_filled"), LibraryCommand::ToggleFavourite, words.unfavourite_family.fill(name))
+        } else {
+            tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
+        };
+        let activity = self.activation.of(self.snapshot, &family.key);
+        let (kind, tone, tip) = activation_badge(&activity, words, self.format);
+        let badge_text = match &kind {
+            BadgeKind::Text(text) => Some(text.as_str().to_owned()),
+            _ => None,
+        };
+        tile = tile.badge(TileBadge::new(BadgeSlot::StartTop, kind, tone, Some(tip)));
+        if activity.activatable() > 0 {
+            let label = if activity.all_wanted() { &words.deactivate_family } else { &words.activate_family };
+            tile = tile.action_named(IconId::new("success"), LibraryCommand::ToggleActive, label.fill(name));
+        }
+
+        let caption = Caption { name: &family.name, file, styles, partly, chips, auto, favourite, badge_text, card };
+        let text = samples::for_family(&self.view.sample, family.scripts);
+        let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
+        let (inverted, align) = (self.view.inverted, self.view.align);
+        tile.badge_look(BadgeLook::Plate).thumb(ThumbAspect::from_ratio(self.shape.aspect), move |cx, rect| {
+            let style = cx.style_cx();
+            let tokens = style.tokens;
+            let band = caption.paint(cx, rect);
+            let area = Rect::from_min_max(
+                Pos2::new(rect.left() + band.inset, rect.top() + band.height),
+                Pos2::new(rect.right() - band.inset, rect.bottom()),
+            );
+            if area.width() <= 0.0 || area.height() <= 0.0 {
+                return;
+            }
+            let (ink, note) = if inverted {
+                let fill = Rect::from_min_max(Pos2::new(rect.left(), area.top()), rect.max);
+                cx.with_draw(|draw| {
+                    draw.fill(&PaintShape::Rect(fill, UiTokens::corner(tokens.shape.radius.sm)), style.color(tokens.color.surface.inverse))
+                });
+                let ink = style.color(tokens.color.text.on_inverse);
+                (ink, ink)
+            } else {
+                (style.color(tokens.color.text.normal), style.color(tokens.color.text.muted))
+            };
+            let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
+            match shown {
+                Shown::Ready(font) => {
+                    let sample = Sample { text, font: &font, points, color: DataColor::new(ink.egui()) };
+                    if card { paint_wrapped_sample(cx, area, sample, align) } else { paint_line(cx, area, sample, align) }
+                }
+                // The sample shows once the face lands; the registry wakes the window.
+                Shown::Loading => {}
+                Shown::TooLarge => stand_in(cx, area, &family.name, &words.too_large, (ink, note)),
+                Shown::Unavailable => stand_in(cx, area, &family.name, &words.unreadable, (ink, note)),
+            }
+        })
+    }
+}
+
+/// A tile's caption line: what it shows, in reading order.
+struct Caption<'a> {
+    name: &'a str,
+    file: Option<String>,
+    styles: String,
+    partly: Option<&'a str>,
+    /// The user's tags, as chips.
+    chips: Vec<String>,
+    /// The automatic tags, in muted words.
+    auto: Vec<&'a str>,
+    favourite: bool,
+    /// The activation badge's words, when it shows words rather than a glyph.
+    badge_text: Option<String>,
+    card: bool,
+}
+
+impl Caption<'_> {
+    /// Paints the line in the band at the top of `rect`, from past the activation badge to before
+    /// the favourite star, cut at its end where it doesn't fit; returns the band.
+    fn paint(&self, cx: &ContentPainterCx<'_>, rect: Rect) -> Band {
+        let style = cx.style_cx();
+        let tokens = style.tokens;
+        let band = Band::of(tokens, self.card);
+        let (gap, tight) = (tokens.space.gap.inline, tokens.space.gap.tight);
+        let badge = match &self.badge_text {
+            Some(text) => style.text_width(TypeRole::Caption, text) + 2.0 * style.control().pad_x,
+            None => tokens.size.icon.md,
+        };
+        // The hover actions sit in the end corner a tight gap further in than the badges.
+        let action = style.button_height().max(tokens.size.icon.md);
+        let start = band.inset + badge + gap;
+        let end = band.inset + tight + action + gap;
+        let rtl = style.direction == Direction::Rtl;
+        let (left, right) = if rtl { (end, start) } else { (start, end) };
+        let mut line = Line {
+            from: rect.left() + left,
+            to: rect.right() - right,
+            used: 0.0,
+            rtl,
+            centre: rect.top() + band.inset + band.badge / 2.0,
+            full: false,
+        };
+        let normal = style.color(tokens.color.text.normal);
+        let muted = style.color(tokens.color.text.muted);
+        cx.with_draw(|draw| {
+            line.text(draw, self.name, TypeRole::Label, normal, gap);
+            for word in self.file.iter().map(String::as_str).chain([self.styles.as_str()]) {
+                line.text(draw, word, TypeRole::Caption, normal, gap);
+            }
+            for chip in &self.chips {
+                line.chip(draw, chip, &style, gap);
+            }
+            for word in self.auto.iter().copied().chain(self.partly) {
+                line.text(draw, word, TypeRole::Caption, muted, gap);
+            }
+            if self.favourite {
+                let side = tokens.size.icon.md;
+                let x = if rtl { rect.left() + band.inset + tight + action / 2.0 } else { rect.right() - band.inset - tight - action / 2.0 };
+                let at = Rect::from_center_size(Pos2::new(x, line.centre), Vec2::splat(side));
+                draw.icon(at, &IconSpec::from(IconId::new("star_filled")));
+            }
+        });
+        band
+    }
+}
+
+/// The caption line as it fills: the room between `from` and `to`, of which `used` is taken from
+/// the reading start, and the line's centre.
+struct Line {
+    from: f32,
+    to: f32,
+    used: f32,
+    rtl: bool,
+    centre: f32,
+    /// A part was cut: the line has no more room.
+    full: bool,
+}
+
+impl Line {
+    /// The room left on the line.
+    fn left(&self) -> f32 {
+        (self.to - self.from - self.used).max(0.0)
+    }
+
+    /// The left edge of a part `width` wide placed next on the line.
+    fn place(&mut self, width: f32, gap: f32) -> f32 {
+        let x = if self.rtl { self.to - self.used - width } else { self.from + self.used };
+        self.used += width + gap;
+        x
+    }
+
+    /// Paints `text` next on the line, cut with an ellipsis where the line ends.
+    fn text(&mut self, draw: &craft::ui::primitives::Draw<'_>, text: &str, role: TypeRole, color: StyleColor, gap: f32) {
+        if self.full || text.is_empty() {
+            return;
+        }
+        let run = TextRun::new(text).role(role).color(color);
+        let mut layout = draw.layout(&run, f32::INFINITY);
+        if layout.size().x > self.left() {
+            self.full = true;
+            layout = draw.layout(&run.elide(), self.left());
+        }
+        let baseline = draw.line_baseline(self.centre, TypeRole::Label);
+        let x = self.place(layout.size().x, gap);
+        draw.galley(Pos2::new(x, baseline - layout.first_baseline), &layout);
+    }
+
+    /// Paints `text` next on the line in an outlined chip; a chip that doesn't fit whole is left
+    /// out and ends the line.
+    fn chip(&mut self, draw: &craft::ui::primitives::Draw<'_>, text: &str, style: &StyleCx<'_>, gap: f32) {
+        if self.full {
+            return;
+        }
+        let tokens = style.tokens;
+        let pad = tokens.space.gap.tight;
+        let run = TextRun::new(text).role(TypeRole::Caption).color(style.color(tokens.color.text.normal));
+        let layout = draw.layout(&run, f32::INFINITY);
+        let width = layout.size().x + 2.0 * pad;
+        if width > self.left() {
+            self.full = true;
+            return;
+        }
+        let height = layout.size().y + 2.0 * tokens.space.pad.chip;
+        let x = self.place(width, gap);
+        let rect = Rect::from_min_size(Pos2::new(x, self.centre - height / 2.0), Vec2::new(width, height));
+        draw.stroke(&PaintShape::Rect(rect, UiTokens::corner(tokens.shape.radius.sm)), StrokeWidth::Thin, style.color(tokens.color.line.outline));
+        let baseline = draw.line_baseline(self.centre, TypeRole::Label);
+        draw.galley(Pos2::new(x + pad, baseline - layout.first_baseline), &layout);
+    }
+}
+
+/// The badge of a family's activation: an empty circle when nothing is active, a filled mark when
+/// every face that can be is active, the count of active faces when some are, a clock while a
+/// change is pending, "Installed" for a family installed on the system. A wanted face that isn't
+/// active turns it to the warning tone, with a glyph and a name that say so.
+fn activation_badge(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> (BadgeKind, Tone, Label) {
+    let (on, total) = (activity.on(), activity.activatable());
+    let counts = [("on", format.integer(on)), ("total", format.integer(total))];
+    let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let partly = words.badge_partly.fill(&counts).to_string();
+    let (kind, tip) = if activity.pending > 0 {
+        (BadgeKind::Glyph(IconId::new("clock")), words.badge_pending.clone())
+    } else if total > 0 && on >= total {
+        (BadgeKind::Glyph(IconId::new("success")), words.badge_active.clone())
+    } else if on > 0 {
+        (BadgeKind::Text(Label::from(words.badge_count.fill(&counts).to_string())), Label::from(partly.clone()))
+    } else if activity.installed > 0 && !activity.needs_attention() {
+        (BadgeKind::Text(words.badge_installed.clone()), words.badge_installed_tip.clone())
+    } else if activity.needs_attention() {
+        (BadgeKind::Glyph(IconId::new("warning")), words.badge_attention.clone())
+    } else {
+        (BadgeKind::Glyph(IconId::new("circle")), words.badge_inactive.clone())
+    };
+    if !activity.needs_attention() {
+        let tone = if matches!(kind, BadgeKind::Glyph(_)) && on > 0 { Tone::Good } else { Tone::Neutral };
+        return (kind, tone, tip);
+    }
+    let kind = if matches!(kind, BadgeKind::Text(_)) { kind } else { BadgeKind::Glyph(IconId::new("warning")) };
+    let tip = if on > 0 {
+        format!("{}{}{}", words.badge_attention.as_str(), words.outcome_join.as_str(), partly)
+    } else {
+        words.badge_attention.as_str().to_owned()
+    };
+    (kind, Tone::Warn, Label::from(tip))
+}
+
+/// The family name in the interface's face over a `note`, for a family whose own face isn't
+/// drawn, in the inks of the name and of the note.
+fn stand_in(cx: &ContentPainterCx<'_>, rect: Rect, name: &str, note: &Label, (ink, muted): (StyleColor, StyleColor)) {
+    let (name_band, note_band) = rect.split_top_bottom_at_fraction(0.5);
+    cx.with_draw(|draw| {
+        draw.text(name_band, &TextRun::new(name).role(TypeRole::BodyStrong).color(ink).elide());
+        draw.text(note_band, &TextRun::new(note.as_str()).role(TypeRole::Caption).color(muted).elide());
+    });
+}
+
+/// The file format of `face`'s preferred copy, from its file name: "TTF", "OTC".
+fn file_format(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
+    let (file, _) = snapshot.preferred(face)?;
+    Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn more_room_gives_more_columns_and_a_larger_size_fewer() {
+        let (widths, gap) = (120.0..=360.0, 16.0);
+        let at = |room: f32, points: f32| grid_columns(room, points, widths.clone(), gap);
+        assert!(at(1600.0, 32.0) > at(800.0, 32.0));
+        assert!(at(1600.0, 64.0) < at(1600.0, 32.0));
+        // A pane narrower than one card still shows one column.
+        assert_eq!(at(50.0, 120.0), 1);
+    }
+}

@@ -3,6 +3,7 @@
 
 pub mod activation;
 pub(crate) mod activation_ui;
+mod cards;
 pub mod commands;
 pub mod details;
 pub mod faces;
