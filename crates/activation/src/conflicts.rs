@@ -49,7 +49,9 @@ impl Places {
         let shipped = match env.os {
             Os::MacOs => vec![env.root.join("System/Library/Fonts"), env.root.join("System/Library/AssetsV2")],
             Os::Windows => env.windir.iter().map(|w| w.join("Fonts")).collect(),
-            Os::Unix | Os::Haiku | Os::None => Vec::new(),
+            // The distribution's folders; `/usr/local/share/fonts` and the user's folders are not shipped.
+            Os::Unix => vec![env.root.join("usr/share/fonts"), env.root.join("usr/X11R6/lib/X11/fonts")],
+            Os::Haiku | Os::None => Vec::new(),
         };
         Places { os: env.os, shipped, store }
     }

@@ -235,4 +235,21 @@ fn origin_follows_the_system_folders() {
     assert_eq!(linux.origin(Path::new("/home/u/.local/share/fonts/Craft/Roboto/Roboto.ttf")), Origin::FontStore);
     assert_eq!(linux.origin(Path::new("/home/u/.local/share/fonts/Hack-Regular.ttf")), Origin::User);
     assert_eq!(linux.origin(Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")), Origin::User);
+
+    let mut env = FontEnv::from_process();
+    env.os = Os::Unix;
+    env.root = "/r".into();
+    let linux = Places::for_env(&env, Some("/home/u/.local/share/fonts/Craft".into()));
+    let cases = [
+        ("/r/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", Origin::OsShipped),
+        ("/r/usr/X11R6/lib/X11/fonts/TTF/a.ttf", Origin::OsShipped),
+        ("/r/usr/local/share/fonts/a.ttf", Origin::User),
+        ("/r/usr/share/fontsextra/a.ttf", Origin::User),
+        ("/home/u/.local/share/fonts/a.ttf", Origin::User),
+        ("/home/u/.fonts/a.ttf", Origin::User),
+        ("/home/u/.local/share/fonts/Craft/Roboto/Roboto.ttf", Origin::FontStore),
+    ];
+    for (path, origin) in cases {
+        assert_eq!(linux.origin(Path::new(path)), origin, "{path}");
+    }
 }
