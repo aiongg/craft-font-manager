@@ -114,6 +114,33 @@ pub trait OsFonts: Send {
     fn check_supported(&self) -> Result<(), String>;
 }
 
+/// A backend shared with the code that made it (a test that inspects a [`crate::Fake`]).
+impl<T: OsFonts + Sync + ?Sized> OsFonts for std::sync::Arc<T> {
+    fn artifact(&self, job: &FileJob) -> Result<Artifact, OsError> {
+        (**self).artifact(job)
+    }
+
+    fn register(&self, jobs: &[FileJob]) -> Vec<Result<Artifact, OsError>> {
+        (**self).register(jobs)
+    }
+
+    fn unregister(&self, artifacts: &[Artifact]) -> Vec<Result<(), OsError>> {
+        (**self).unregister(artifacts)
+    }
+
+    fn is_registered(&self, artifact: &Artifact) -> bool {
+        (**self).is_registered(artifact)
+    }
+
+    fn refresh(&self) {
+        (**self).refresh();
+    }
+
+    fn check_supported(&self) -> Result<(), String> {
+        (**self).check_supported()
+    }
+}
+
 /// The backend for a configuration that must not change the system (memory-only settings): it
 /// registers nothing and says so.
 #[derive(Clone, Copy, Debug, Default)]
