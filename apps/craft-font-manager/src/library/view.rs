@@ -49,6 +49,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
             }
         }
         notices(ui, library, &words);
+        fonts.follow(&library.place);
         match library.place.clone() {
             Place::Catalogue { .. } => {
                 fonts.set_tab(Tab::Catalogue);

@@ -11,6 +11,7 @@ use craft::font_store::{Family as IndexFamily, Index};
 use craft_font_library::traits::script_codes;
 use craft_font_library::{Category, ClassHints, FamilyKey};
 
+use crate::library::Place;
 use crate::library::sources::Collection;
 
 /// How often the catalog looks for fonts another Craft app installed or removed.
@@ -25,6 +26,9 @@ pub struct FontsView {
     hints: Arc<ClassHints>,
     /// Repaints the window when the installed fonts change while it is idle.
     _watch: Watch,
+    /// The source the sidebar opened the catalogue at (`Some(None)` for every source), `None`
+    /// while it shows another place.
+    opened: Option<Option<String>>,
 }
 
 impl FontsView {
@@ -52,7 +56,7 @@ impl FontsView {
         panel.use_default_filters(language);
         let wake = ctx.clone();
         let watch = catalog.watch(CATALOG_WATCH, move |_| wake.request_repaint());
-        FontsView { panel, collections, hints, _watch: watch }
+        FontsView { panel, collections, hints, _watch: watch, opened: None }
     }
 
     /// The collections fonts are downloaded from ("Google Fonts", "Noto"), in the index's order.
@@ -69,6 +73,22 @@ impl FontsView {
     pub fn set_tab(&mut self, tab: Tab) {
         if self.panel.tab() != tab {
             self.panel.set_tab(tab);
+        }
+    }
+
+    /// Follows the sidebar's `place`: opening the catalogue at a collection shows that collection's
+    /// families. A choice the user makes in the panel's Source filter stays until the sidebar opens
+    /// the catalogue again.
+    pub fn follow(&mut self, place: &Place) {
+        let opened = match place {
+            Place::Catalogue { source } => Some(source.clone()),
+            _ => None,
+        };
+        if opened != self.opened {
+            if let Some(source) = &opened {
+                self.panel.set_source(source.as_deref());
+            }
+            self.opened = opened;
         }
     }
 
@@ -126,4 +146,38 @@ fn main_script_of(code: Option<&str>) -> u128 {
         None => return 0,
     };
     script_codes().find(|(have, _)| have.eq_ignore_ascii_case(code)).map_or(0, |(_, bit)| bit)
+}
+
+#[cfg(test)]
+mod tests {
+    use craft::font_manager::FontEnv;
+    use craft::font_manager::craft_font_catalog::Os;
+    use craft_font_library::View;
+
+    use super::*;
+
+    /// The view over no installed fonts and no index.
+    fn view() -> FontsView {
+        let root = std::env::temp_dir().join(format!("craft-font-manager-fonts-view-{}", std::process::id()));
+        let catalog = Arc::new(Catalog::new(FontEnv { os: Os::Unix, root, ..FontEnv::default() }).with_font_service(false));
+        let watch = catalog.watch(CATALOG_WATCH, |_| {});
+        let panel = FontsPanel::new(Options::new(catalog, Arc::new(NoStore), Err("no index".to_owned())));
+        FontsView { panel, collections: Arc::from(Vec::new()), hints: Arc::new(ClassHints::new()), _watch: watch, opened: None }
+    }
+
+    #[test]
+    fn the_sidebar_opens_the_catalogue_at_its_collection_and_keeps_the_user_s_source_choice() {
+        let google = Place::Catalogue { source: Some("google/fonts".to_owned()) };
+        let mut fonts = view();
+        fonts.follow(&google);
+        assert_eq!(fonts.panel.source(), Some("google/fonts"));
+        fonts.panel.set_source(Some("notofonts"));
+        fonts.follow(&google);
+        assert_eq!(fonts.panel.source(), Some("notofonts"), "the panel keeps the user's own choice while the place stays");
+        fonts.follow(&Place::Library(View::All));
+        fonts.follow(&google);
+        assert_eq!(fonts.panel.source(), Some("google/fonts"), "opening the collection again shows it");
+        fonts.follow(&Place::Catalogue { source: None });
+        assert_eq!(fonts.panel.source(), None, "the catalogue row shows every source");
+    }
 }
