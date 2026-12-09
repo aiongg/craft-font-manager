@@ -389,12 +389,8 @@ pub(super) fn family_menu_over(
         if MenuItem::command(LibraryCommand::ShowDetails).show(ui).ran {
             library.menu_target = Some(Target::Families(vec![lead.clone()]));
         }
-        let compare = if keys.len() >= 2 { Some(LibraryCommand::Compare) } else { None };
-        let add = (!library.compare.members().is_empty()).then_some(LibraryCommand::AddToComparison);
-        for command in compare.into_iter().chain(add) {
-            if MenuItem::command(command).show(ui).ran {
-                library.menu_target = Some(Target::Families(keys.clone()));
-            }
+        if MenuItem::command(LibraryCommand::CompareFamilies).show(ui).ran {
+            library.menu_target = Some(Target::Families(keys.clone()));
         }
         Divider::horizontal().show(ui);
         let sections =

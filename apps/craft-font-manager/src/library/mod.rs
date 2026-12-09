@@ -312,9 +312,11 @@ impl Library {
         }
     }
 
-    /// Which side panes show beside the families.
+    /// Which side panes show beside the families; while comparing, the details pane shows the
+    /// comparison.
     pub fn panes_shown(&self) -> layout::Shown {
-        layout::Shown { sidebar: self.sidebar_shown(), details: self.details_family().is_some() }
+        let comparing = self.comparing();
+        layout::Shown { sidebar: self.sidebar_shown(), details: comparing || self.details_family().is_some(), comparing }
     }
 
     /// Whether the sidebar shows beside the families.

@@ -13,13 +13,14 @@ use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Link;
 use craft::ui::contract::{
-    Bind, CollectionEvent, Gap, ListDrag, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, announce,
+    Bind, CollectionEvent, Gap, ListDrag, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction, announce,
 };
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
 use craft::ui::popover::DropVeil;
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::style::StyleCx;
 use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridEvent, GridZoom, Tile, TileGrid, TileGroup, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
@@ -223,6 +224,8 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         empty(ui, &shown, !library.search.trim().is_empty(), words);
         return;
     }
+    let comparing = library.comparing();
+    let compared: Vec<FamilyKey> = if comparing { library.compare.members().iter().map(|m| m.family.clone()).collect() } else { Vec::new() };
     let dragged = Arc::clone(&snapshot);
     let shape = Shape::of(&StyleCx::of_env(ui.ctx(), &env), view.layout, ui.available_width(), view.size);
     let grid = TileGrid::new(words.families.clone())
@@ -234,6 +237,8 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         .column_rule(ColumnRule::Exactly(shape.columns))
         .caption(CaptionPlace::None)
         .aspect(shape.aspect);
+    // While comparing, Space adds the lead to the comparison or takes it out.
+    let grid = if comparing { grid.space(SpaceAction::Preview) } else { grid };
     let grid = match view.layout {
         Layout::Tiles => grid.card().card_text(CardText::Library),
         Layout::List => grid,
@@ -258,6 +263,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         user_tags: &user_tags,
         index,
         sources: &library.sources,
+        compared: &compared,
     };
     // By key: with group headers the item's position counts the header rows too.
     let out = grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| families.family(at)) {
@@ -287,11 +293,16 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     // The grid activates on a double click's second press, before egui counts the double click on
     // its release, so the click count comes from the grid: 0 for Enter.
     let double_click = out.response.activation_clicks >= 2;
+    super::compare::follow_families(ui.ctx(), library, &out.response.events);
     for event in &out.response.events {
-        // A double click toggles the family's activation; Enter takes the keys to its details.
+        // A double click toggles the family's activation, and leaves the comparison as it was
+        // before; Enter takes the keys to its details, or to the comparison while comparing.
         if let CollectionEvent::Activate(key) = event {
             if double_click {
+                library.undo_click(key);
                 library.change_activation(&Target::Families(vec![key.clone()]), Change::Toggle);
+            } else if comparing {
+                focus::request(ui.ctx(), FocusTarget::Id(super::compare::members_id()));
             } else {
                 fire(ui.ctx(), LibraryCommand::ShowDetails, FireSource::Key);
             }

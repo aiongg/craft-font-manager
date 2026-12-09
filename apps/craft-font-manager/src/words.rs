@@ -565,6 +565,12 @@ craft::ui::words! {
         fact_main_script: "fontLibrary.factMainScript" = "Main script";
         smart_f_category: "fontLibrary.smartFCategory" = "Category";
         smart_f_main_script: "fontLibrary.smartFMainScript" = "Main script";
+        // Compare mode: the comparison in the details pane, filled by clicks on the families.
+        compare_mode_on: "fontLibrary.compareModeOn" = "Compare mode on: click a family to add it or take it out";
+        compare_mode_off: "fontLibrary.compareModeOff" = "Compare mode off";
+        compare_empty: "fontLibrary.compareEmpty" = "Click families in the list to compare them.";
+        /// A family's place among the compared ones, in its tile's description; `{at}` and `{total}` numbers.
+        compare_place: template "fontLibrary.comparePlace" = "In the comparison, {at} of {total}";
     }
 }
 

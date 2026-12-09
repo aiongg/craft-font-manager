@@ -13,7 +13,6 @@ use craft::ui::runtime::focus::{self, FocusTarget};
 use super::activation::{Change, Target};
 use craft_font_activation::Request as ActivationRequest;
 
-use super::compare::MOST;
 use super::glyphs::{self, CopyWhat};
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
@@ -100,12 +99,13 @@ pub enum LibraryCommand {
     #[command(label = "About Craft Font Manager", icon = "info")]
     About,
     // The comparison.
-    /// Compare the selected families, or the families a family menu was opened on.
+    /// Turn compare mode on, adding the selected families to the comparison, or off.
     #[command(label = "Compare", icon = "font_similar")]
     Compare,
-    /// Add the selected families, or the families a family menu was opened on, to the comparison.
-    #[command(label = "Add to Comparison", icon = "plus")]
-    AddToComparison,
+    /// Turn compare mode on and add the families a family menu was opened on, or the selected
+    /// families, to the comparison.
+    #[command(label = "Compare", icon = "font_similar")]
+    CompareFamilies,
     /// Show the comparison.
     #[command(label = "Show Comparison", icon = "font_similar")]
     ShowComparison,
@@ -121,7 +121,8 @@ pub enum LibraryCommand {
     /// Empty the comparison; its place leaves the sidebar.
     #[command(label = "Clear Comparison", icon = "close")]
     ClearComparison,
-    /// Go back from the comparison to the place shown before it.
+    /// Leave compare mode, or go back from the comparison to the place shown before it. Its key in
+    /// the details pane while comparing takes the keys back to the families.
     #[command(label = "Close Comparison", icon = "chevron_left", default = "Escape")]
     CloseComparison,
     /// Put the character of the Glyphs tab's cell on the clipboard: the cell last activated or
@@ -172,6 +173,8 @@ struct CompareKey {
     selected: usize,
     members: usize,
     shown: bool,
+    /// Compare mode is on.
+    comparing: bool,
     picked: bool,
     earlier: bool,
     later: bool,
@@ -215,6 +218,7 @@ impl Commands {
                     selected: library.selection.items.len(),
                     members: compare.members().len(),
                     shown: library.place == Place::Compare,
+                    comparing: library.comparing(),
                     picked: !compare.selection.items.is_empty(),
                     earlier: at.is_some_and(|at| at > 0),
                     later: at.is_some_and(|at| at + 1 < compare.members().len()),
@@ -238,7 +242,8 @@ impl Commands {
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
-            states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown));
+            // While comparing, the details pane shows the comparison and Escape leaves compare mode.
+            states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
             states.set(LibraryCommand::ClearFilters, CommandState::new().enabled(key.in_library && key.filtered));
             states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
@@ -262,19 +267,16 @@ impl Commands {
             }
             states.set(LibraryCommand::DeactivateAll, activation);
             let compare = &key.compare;
-            let fits = compare.selected <= MOST;
-            let start = CommandState::new().enabled(key.in_library && compare.selected >= 2 && fits);
-            states.set(
-                LibraryCommand::Compare,
-                if fits { start } else { start.hint(words.compare_full.fill(&[("most", &MOST.to_string())]).to_string()) },
-            );
-            states.set(LibraryCommand::AddToComparison, CommandState::new().enabled(key.in_library && key.selected && compare.members > 0));
+            let sheet = compare.shown || compare.comparing;
+            states.set(LibraryCommand::Compare, CommandState::new().enabled(key.in_library).checked(compare.comparing));
+            states.set(LibraryCommand::CompareFamilies, CommandState::new().enabled(key.in_library && key.selected));
             states.set(LibraryCommand::ShowComparison, CommandState::new().enabled(compare.members > 0 && !compare.shown));
-            states.set(LibraryCommand::RemoveFromComparison, CommandState::new().enabled(compare.shown && compare.picked));
-            states.set(LibraryCommand::MoveEarlierInComparison, CommandState::new().enabled(compare.shown && compare.earlier));
-            states.set(LibraryCommand::MoveLaterInComparison, CommandState::new().enabled(compare.shown && compare.later));
+            // A member's tile action names its member, so it needs no selection.
+            states.set(LibraryCommand::RemoveFromComparison, CommandState::new().enabled(sheet && compare.members > 0));
+            states.set(LibraryCommand::MoveEarlierInComparison, CommandState::new().enabled(sheet && compare.earlier));
+            states.set(LibraryCommand::MoveLaterInComparison, CommandState::new().enabled(sheet && compare.later));
             states.set(LibraryCommand::ClearComparison, CommandState::new().enabled(compare.members > 0));
-            states.set(LibraryCommand::CloseComparison, CommandState::new().enabled(compare.shown));
+            states.set(LibraryCommand::CloseComparison, CommandState::new().enabled(sheet));
             let copy = match key.glyph {
                 Some(true) => CommandState::new(),
                 Some(false) => CommandState::new().enabled(false).hint(words.glyphs_no_character.as_str()),
@@ -352,13 +354,10 @@ impl Library {
                 self.save_view();
             }
             LibraryCommand::About => self.ask(Action::About),
-            LibraryCommand::Compare => {
+            LibraryCommand::Compare if self.comparing() => self.leave_comparing(ctx),
+            LibraryCommand::Compare | LibraryCommand::CompareFamilies => {
                 let keys = self.compare_target(source);
-                self.start_comparison(keys);
-            }
-            LibraryCommand::AddToComparison => {
-                let keys = self.compare_target(source);
-                self.add_to_comparison(keys);
+                self.start_comparing(keys);
             }
             LibraryCommand::ShowComparison => self.show_comparison(),
             LibraryCommand::RemoveFromComparison => {
@@ -373,6 +372,12 @@ impl Library {
                 self.step_lead_member(command == LibraryCommand::MoveLaterInComparison);
             }
             LibraryCommand::ClearComparison => self.clear_comparison(),
+            LibraryCommand::CloseComparison if self.comparing() => {
+                let in_pane = source == FireSource::Key && focus::focus_in_scope(ctx, super::layout::details_pane_id()) == Some(true);
+                if !(in_pane && focus::request(ctx, FocusTarget::Id(super::view::families_id()))) {
+                    self.leave_comparing(ctx);
+                }
+            }
             LibraryCommand::CloseComparison => self.close_comparison(),
             LibraryCommand::CopyGlyphCharacter | LibraryCommand::CopyGlyphCodePoint => {
                 let what = if command == LibraryCommand::CopyGlyphCharacter { CopyWhat::Character } else { CopyWhat::CodePoint };

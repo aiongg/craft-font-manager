@@ -1,5 +1,5 @@
-//! The toolbar over the families: the layout, the sample colours and alignment, the sample size
-//! and its reset. With two or more families selected, the selection bar sits under it.
+//! The toolbar over the families: the layout, compare mode, the sample colours and alignment, the
+//! sample size and its reset. With two or more families selected, the selection bar sits under it.
 
 use craft::behavior::IconId;
 use craft::egui::Ui;
@@ -33,6 +33,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
         ];
         Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
+        ToggleButton::command(LibraryCommand::Compare).icon(IconId::new("font_similar")).show(ui);
         sample_controls(ui, words, view, Some((&scripts, &categories)));
     });
     selection_bar(ui, library, words);
@@ -129,7 +130,6 @@ fn selection_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         StatusMessage::new(text.clone()).show(ui);
         Button::command(LibraryCommand::Activate).show(ui);
         Button::command(LibraryCommand::Deactivate).show(ui);
-        Button::command(LibraryCommand::Compare).show(ui);
         let menus =
             [(&words.add_to_collection, &collections, true, &words.new_collection_dots), (&words.add_to_tag, &tags, false, &words.new_tag_dots)];
         for (label, marks, collection, new) in menus {
