@@ -4,6 +4,10 @@
 //! description. The activation mark starts the line in its own colour, drawn rather than a tile
 //! badge, whose plate would dim it; the favourite star, or while comparing the family's number in
 //! the comparison, takes the line's end, where the hover actions show.
+//!
+//! A row's line reads: the name, the styles and category in muted words, the user's tags as
+//! chips, and the source at the end, in the same place on every row. A card's reads: the name,
+//! the source and the styles.
 
 use std::ops::RangeInclusive;
 
@@ -12,11 +16,12 @@ use craft::egui::{Pos2, Rect, Vec2};
 use craft::i18n::{Direction, Format};
 use craft::theme::variant::Tone;
 use craft::ui::list::ThumbAspect;
-use craft::ui::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth, TextRun};
+use craft::ui::primitives::{ContentPainterCx, Draw, IconSpec, PaintShape, StrokeWidth, TextRun};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{BadgeKind, Tile};
-use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, FamilyKey, MarkId, MarksIndex, Snapshot};
+use craft_font_library::traits::TAG_VARIABLE;
+use craft_font_library::{ActivationIndex, Category, FaceRecord, Family, FamilyActivity, FamilyKey, MarkId, MarksIndex, Snapshot};
 
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_line, paint_wrapped_sample, sample_face};
@@ -29,8 +34,9 @@ use crate::words::LibraryWords;
 
 /// A list row's sample band, as a multiple of the sample size.
 const LIST_BAND: f32 = 1.6;
-/// The most automatic tags a list row's caption names.
-const LIST_TAGS: usize = 3;
+/// The most of a row's caption line its source takes, and the least it gives way to.
+const SOURCE_MOST: f32 = 0.4;
+const SOURCE_LEAST: f32 = 0.25;
 /// A card's wish width, as a multiple of the sample size.
 const CARD_EMS: f32 = 7.0;
 /// The widest card, as a multiple of the theme's card thumbnail; the narrowest is one.
@@ -131,8 +137,9 @@ pub(super) struct Card<'a> {
 }
 
 impl<'a> Card<'a> {
-    /// The tile of `family`: a caption line with its activation, name, file format, number of
-    /// styles and tags (a list row's) and its favourite star, over its sample in its own face.
+    /// The tile of `family`: a caption line with its activation, name, number of styles,
+    /// category, source and (a list row's) tags and its favourite star, over its sample in its
+    /// own face. Its description names all of these and the file format and automatic tags too.
     pub(super) fn tile(&self, family: &'a Family) -> Tile<'a> {
         let words = self.words;
         let card = self.shape.layout == Layout::Tiles;
@@ -141,16 +148,21 @@ impl<'a> Card<'a> {
         let count = u64::from(family.faces.end - family.faces.start);
         let styles = words.styles.text(count, &self.format.integer(count)).to_string();
         let file = face.and_then(|face| file_format(self.snapshot, face));
-        // A card's caption is narrow: its name, format and styles.
-        let chips: Vec<String> = if card {
-            Vec::new()
-        } else {
-            let holds = |id: &MarkId| self.index.members(*id).is_some_and(|members| faces.iter().any(|face| members.contains(&face.id)));
-            self.user_tags.iter().filter(|(id, _)| holds(id)).map(|(_, name)| name.clone()).collect()
-        };
-        let auto: Vec<&'a str> = if card { Vec::new() } else { tag_words(family.auto_tags, words).take(LIST_TAGS).map(Label::as_str).collect() };
+        let holds = |id: &MarkId| self.index.members(*id).is_some_and(|members| faces.iter().any(|face| members.contains(&face.id)));
+        let chips: Vec<String> = self.user_tags.iter().filter(|(id, _)| holds(id)).map(|(_, name)| name.clone()).collect();
+        let auto: Vec<&str> = tag_words(family.auto_tags, words).map(Label::as_str).collect();
         let partly = self.marks.is_partial(&family.key).then(|| if self.in_tag { &words.partly_tag } else { &words.partly_collection }.as_str());
         let favourite = self.marks.is_favourite(&family.key);
+        // A row's muted run: styles, category, and whether the family is variable. A card's line
+        // is short: its styles alone.
+        let join = words.detail_join.as_str();
+        let run = if card {
+            styles.clone()
+        } else {
+            let category = (family.category != Category::Other).then(|| words.category_name(family.category).as_str());
+            let variable = (family.auto_tags & TAG_VARIABLE != 0).then(|| words.tag_variable.as_str());
+            [Some(styles.as_str()), category, variable].into_iter().flatten().collect::<Vec<_>>().join(join)
+        };
 
         // The activation mark is painted at the caption's start, so its words end the description.
         let installed = family.installed_origin();
@@ -160,9 +172,9 @@ impl<'a> Card<'a> {
             activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format)
         };
         let source = self.sources.family(&family.key);
-        let mut detail = vec![styles.clone()];
-        detail.extend(file.clone());
-        detail.extend(self.sources.family_path(&family.key).or(source).map(str::to_owned));
+        let mut detail = vec![styles];
+        detail.extend(file);
+        detail.extend(source.map(str::to_owned));
         detail.extend(chips.iter().cloned());
         detail.extend(auto.iter().map(|word| (*word).to_owned()));
         detail.extend(partly.map(str::to_owned));
@@ -175,7 +187,7 @@ impl<'a> Card<'a> {
             detail.push(words.compare_place.fill(&[("at", at), ("total", &total)]).to_string());
         }
         detail.push(tip.as_str().to_owned());
-        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
+        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(join));
 
         let name = &[("family", &*family.name)];
         tile = if favourite {
@@ -184,7 +196,8 @@ impl<'a> Card<'a> {
             tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
         };
 
-        let caption = Caption { mark: (kind, tone), quiet, name: &family.name, file, styles, source, partly, chips, auto, favourite, compared, card };
+        let chips = if card { Vec::new() } else { chips };
+        let caption = Caption { mark: (kind, tone), quiet, name: &family.name, run, source, partly, chips, favourite, compared, card };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
@@ -232,15 +245,14 @@ struct Caption<'a> {
     /// activated.
     quiet: bool,
     name: &'a str,
-    file: Option<String>,
-    styles: String,
-    /// Where the family comes from, in muted words.
+    /// The styles, and a row's category, in muted words.
+    run: String,
+    /// Where the family comes from, in muted words: a row's line ends with it, a card's follows
+    /// the name with it.
     source: Option<&'a str>,
     partly: Option<&'a str>,
     /// The user's tags, as chips.
     chips: Vec<String>,
-    /// The automatic tags, in muted words.
-    auto: Vec<&'a str>,
     favourite: bool,
     /// The family's place in the comparison while comparing, as its numbered mark shows it.
     compared: Option<String>,
@@ -286,21 +298,26 @@ impl Caption<'_> {
                 BadgeKind::Text(text) => line.text(draw, text.as_str(), TypeRole::Caption, ink, gap),
                 _ => {}
             }
-            line.text(draw, self.name, TypeRole::Label, normal, gap);
-            // A card's line is short: its source comes right after the name, before what the line
-            // may cut. A row has room for it among the other muted words.
-            let (early, late) = if self.card { (self.source, None) } else { (None, self.source) };
-            if let Some(word) = early {
-                line.text(draw, word, TypeRole::Caption, muted, gap);
-            }
-            for word in self.file.iter().map(String::as_str).chain([self.styles.as_str()]) {
-                line.text(draw, word, TypeRole::Caption, normal, gap);
-            }
-            for chip in &self.chips {
-                line.chip(draw, chip, &style, gap);
-            }
-            for word in late.iter().chain(&self.auto).copied().chain(self.partly) {
-                line.text(draw, word, TypeRole::Caption, muted, gap);
+            if self.card {
+                line.text(draw, self.name, TypeRole::Label, normal, gap);
+                for word in self.source.into_iter().chain([self.run.as_str()]) {
+                    line.text(draw, word, TypeRole::Caption, muted, gap);
+                }
+            } else {
+                if let Some(source) = self.source {
+                    let room = self.source_room(draw, &style, source, line.left(), gap);
+                    if room >= tokens.size.icon.md {
+                        line.end(draw, source, muted, room, gap);
+                    }
+                }
+                line.text(draw, self.name, TypeRole::Label, normal, gap);
+                line.text(draw, &self.run, TypeRole::Caption, muted, gap);
+                for chip in &self.chips {
+                    line.chip(draw, chip, &style, gap);
+                }
+                if let Some(word) = self.partly {
+                    line.text(draw, word, TypeRole::Caption, muted, gap);
+                }
             }
             // A compared family's number takes the star's place while comparing.
             let side = tokens.size.icon.md;
@@ -318,6 +335,23 @@ impl Caption<'_> {
             }
         });
         band
+    }
+
+    /// The width a row's `source` takes at the end of a line with `room` left: what it needs, up
+    /// to `SOURCE_MOST` of the room; when the other parts need more, it gives way to them down to
+    /// `SOURCE_LEAST` of the room, and always to the name.
+    fn source_room(&self, draw: &Draw<'_>, style: &StyleCx<'_>, source: &str, room: f32, gap: f32) -> f32 {
+        let width = |text: &str, role: TypeRole| draw.layout(&TextRun::new(text).role(role), f32::INFINITY).size().x;
+        let pad = 2.0 * style.tokens.space.gap.tight;
+        let name = width(self.name, TypeRole::Label) + gap;
+        let others = name
+            + width(&self.run, TypeRole::Caption)
+            + gap
+            + self.chips.iter().map(|chip| width(chip, TypeRole::Caption) + pad + gap).sum::<f32>()
+            + self.partly.map_or(0.0, |word| width(word, TypeRole::Caption) + gap);
+        let need = width(source, TypeRole::Caption);
+        let (most, least) = (need.min(room * SOURCE_MOST), need.min(room * SOURCE_LEAST));
+        (room - others - gap).clamp(least, most).min(room - name - gap).max(0.0)
     }
 }
 
@@ -347,14 +381,14 @@ impl Line {
     }
 
     /// Paints `icon` `side` square next on the line in `color`.
-    fn icon(&mut self, draw: &craft::ui::primitives::Draw<'_>, icon: &IconId, color: StyleColor, side: f32, gap: f32) {
+    fn icon(&mut self, draw: &Draw<'_>, icon: &IconId, color: StyleColor, side: f32, gap: f32) {
         let x = self.place(side, gap);
         let at = Rect::from_center_size(Pos2::new(x + side / 2.0, self.centre), Vec2::splat(side));
         draw.icon(at, &IconSpec::from(icon.clone()).color(color));
     }
 
     /// Paints `text` next on the line, cut with an ellipsis where the line ends.
-    fn text(&mut self, draw: &craft::ui::primitives::Draw<'_>, text: &str, role: TypeRole, color: StyleColor, gap: f32) {
+    fn text(&mut self, draw: &Draw<'_>, text: &str, role: TypeRole, color: StyleColor, gap: f32) {
         if self.full || text.is_empty() {
             return;
         }
@@ -369,9 +403,29 @@ impl Line {
         draw.galley(Pos2::new(x, baseline - layout.first_baseline), &layout);
     }
 
+    /// Paints `text` at the line's end in `color`, cut with an ellipsis to `room`, and keeps the
+    /// rest of the line before it.
+    fn end(&mut self, draw: &Draw<'_>, text: &str, color: StyleColor, room: f32, gap: f32) {
+        let run = TextRun::new(text).role(TypeRole::Caption).color(color);
+        let mut layout = draw.layout(&run, f32::INFINITY);
+        if layout.size().x > room {
+            layout = draw.layout(&run.elide(), room);
+        }
+        let width = layout.size().x;
+        let x = if self.rtl {
+            self.from += width + gap;
+            self.from - width - gap
+        } else {
+            self.to -= width + gap;
+            self.to + gap
+        };
+        let baseline = draw.line_baseline(self.centre, TypeRole::Label);
+        draw.galley(Pos2::new(x, baseline - layout.first_baseline), &layout);
+    }
+
     /// Paints `text` next on the line in an outlined chip; a chip that doesn't fit whole is left
     /// out and ends the line.
-    fn chip(&mut self, draw: &craft::ui::primitives::Draw<'_>, text: &str, style: &StyleCx<'_>, gap: f32) {
+    fn chip(&mut self, draw: &Draw<'_>, text: &str, style: &StyleCx<'_>, gap: f32) {
         if self.full {
             return;
         }

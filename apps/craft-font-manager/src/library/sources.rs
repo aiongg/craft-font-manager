@@ -1,8 +1,9 @@
 //! Where each family and face comes from, by the name a caption shows: the library folder that
 //! holds it, the collection a web download came from, or the system. The names are worked out
-//! once per snapshot, so a frame only looks them up.
+//! once per snapshot, so a frame only looks them up. A library folder's name is the one the user
+//! gave it, else its own name with the parent folders that tell it apart.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Component, MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::sync::Arc;
@@ -43,6 +44,8 @@ pub struct Sources {
     /// The font store's record of the families it installed, read for the installed list of the
     /// snapshot it was read with: the store changes only when that list does.
     store: Option<(Arc<Installed>, StoreRecord)>,
+    /// The names the user gave library folders, by path.
+    folder_names: Arc<BTreeMap<PathBuf, String>>,
     built: Option<Built>,
 }
 
@@ -58,9 +61,10 @@ struct StoreRecord {
 struct Built {
     snapshot: Arc<Snapshot>,
     collections: Arc<[Collection]>,
+    folder_names: Arc<BTreeMap<PathBuf, String>>,
     /// The words the names were made with, so a change of language makes them again.
     system: String,
-    /// Each name, and the full path of a folder whose name was made longer to tell it apart.
+    /// Each name, and a library folder's full path.
     names: Vec<(String, Option<String>)>,
     families: HashMap<FamilyKey, u32>,
     faces: HashMap<FaceId, u32>,
@@ -72,7 +76,20 @@ impl Sources {
     /// The sources of the font store in `store_dir`, with no collections until
     /// [`Sources::set_collections`] names them.
     pub fn new(store_dir: Option<PathBuf>) -> Sources {
-        Sources { collections: Arc::from(Vec::new()), store_dir, store: None, built: None }
+        Sources { collections: Arc::from(Vec::new()), store_dir, store: None, folder_names: Arc::default(), built: None }
+    }
+
+    /// The names the user gave library folders, by path; the next refresh shows them.
+    pub fn set_folder_names(&mut self, names: &BTreeMap<PathBuf, String>) {
+        if *self.folder_names != *names {
+            self.folder_names = Arc::new(names.clone());
+        }
+    }
+
+    /// The labels of the library folders `roots`, in their order, as captions and the sidebar
+    /// show them.
+    pub fn folder_labels(&self, roots: &[PathBuf], words: &LibraryWords) -> Vec<String> {
+        folder_labels(roots, &self.folder_names).into_iter().map(|label| label.text(words)).collect()
     }
 
     /// The index's collections, in its order.
@@ -90,6 +107,7 @@ impl Sources {
         if let Some(built) = &self.built
             && Arc::ptr_eq(&built.snapshot, snapshot)
             && Arc::ptr_eq(&built.collections, &self.collections)
+            && Arc::ptr_eq(&built.folder_names, &self.folder_names)
             && built.system == words.source_system.as_str()
         {
             return;
@@ -98,7 +116,7 @@ impl Sources {
             self.store = Some((Arc::clone(&snapshot.installed), self.read_store(snapshot)));
         }
         let store = self.store.as_ref().map(|(_, record)| record);
-        self.built = Some(build(snapshot, &self.collections, store, words));
+        self.built = Some(build(snapshot, &self.collections, &self.folder_names, store, words));
     }
 
     /// The font store's record, when the snapshot has web downloads to name.
@@ -115,8 +133,7 @@ impl Sources {
         self.named(self.built.as_ref()?.families.get(key)).map(|(name, _)| name)
     }
 
-    /// The full path of `family`'s folder, when its source name was made longer to tell it apart
-    /// from another folder of the same name.
+    /// The full path of `family`'s library folder, when it comes from one.
     pub fn family_path(&self, key: &FamilyKey) -> Option<&str> {
         self.named(self.built.as_ref()?.families.get(key)).and_then(|(_, path)| path)
     }
@@ -157,16 +174,19 @@ impl StoreRecord {
 }
 
 /// The names of `snapshot`'s families and faces.
-fn build(snapshot: &Arc<Snapshot>, collections: &Arc<[Collection]>, store: Option<&StoreRecord>, words: &LibraryWords) -> Built {
+fn build(
+    snapshot: &Arc<Snapshot>,
+    collections: &Arc<[Collection]>,
+    folder_names: &Arc<BTreeMap<PathBuf, String>>,
+    store: Option<&StoreRecord>,
+    words: &LibraryWords,
+) -> Built {
     let at: HashMap<&str, usize> = collections.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
-    let folders = folder_labels(&snapshot.roots);
+    let folders = folder_labels(&snapshot.roots, folder_names);
     let mut names: Vec<(String, Option<String>)> =
         vec![(words.source_system.as_str().to_owned(), None), (words.source_download.as_str().to_owned(), None)];
     names.extend(collections.iter().map(|c| (c.name.clone(), None)));
-    names.extend(snapshot.roots.iter().zip(folders).map(|(root, label)| match label.parent {
-        Some(parent) => (words.folder_in.fill(&[("folder", &label.name), ("parent", &parent)]).to_string(), Some(root.display().to_string())),
-        None => (label.name, None),
-    }));
+    names.extend(snapshot.roots.iter().zip(folders).map(|(root, label)| (label.text(words), Some(root.display().to_string()))));
     let index = |source: Source| -> u32 {
         let i = match source {
             Source::System => 0,
@@ -212,6 +232,7 @@ fn build(snapshot: &Arc<Snapshot>, collections: &Arc<[Collection]>, store: Optio
     Built {
         snapshot: Arc::clone(snapshot),
         collections: Arc::clone(collections),
+        folder_names: Arc::clone(folder_names),
         system: words.source_system.as_str().to_owned(),
         names,
         families,
@@ -245,28 +266,45 @@ fn face_source(snapshot: &Snapshot, face: &FaceRecord, family: &str, collection:
     }
 }
 
-/// A library folder's name, and the parent folders that tell it apart from others of that name.
+/// A library folder's label: the name the user gave it, else its own name and the parent folders
+/// that tell it apart from others of that name.
 #[derive(Debug, PartialEq, Eq)]
 struct FolderLabel {
     name: String,
-    /// The nearest parent folders that no other folder of the same name shares, after "…" when
-    /// they don't reach the top: `…/Clients`, or the whole parent path.
+    /// The nearest parent folders, as many as no other folder of the same name shares, after "…"
+    /// when they don't reach the top: `…/Clients`, or the whole parent path. None for a folder the
+    /// user named, or the top of the file system.
     parent: Option<String>,
 }
 
-/// The labels of `roots`: each folder's name, and for folders that share a name, the fewest
-/// nearest parent folders that tell each apart from the others.
-fn folder_labels(roots: &[PathBuf]) -> Vec<FolderLabel> {
+impl FolderLabel {
+    /// The label as it shows: "Fonts (…/Clients)".
+    fn text(&self, words: &LibraryWords) -> String {
+        match &self.parent {
+            Some(parent) => words.folder_in.fill(&[("folder", &self.name), ("parent", parent)]).to_string(),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// The labels of `roots`: the name the user gave a folder in `given`, else the folder's name and
+/// its nearest parent folder; for folders that share a name, the fewest nearest parent folders
+/// that tell each apart from the others.
+fn folder_labels(roots: &[PathBuf], given: &BTreeMap<PathBuf, String>) -> Vec<FolderLabel> {
     let names: Vec<String> = roots.iter().map(|root| folder_name(root)).collect();
     let parents: Vec<Vec<&OsStr>> = roots.iter().map(|root| parent_names(root)).collect();
+    let named = |root: &PathBuf| given.get(root).map(|name| name.trim()).filter(|name| !name.is_empty());
     roots
         .iter()
         .enumerate()
         .map(|(i, root)| {
-            let others: Vec<usize> = (0..roots.len()).filter(|&j| j != i && names[j] == names[i]).collect();
-            if others.is_empty() {
+            if let Some(name) = named(root) {
+                return FolderLabel { name: name.to_owned(), parent: None };
+            }
+            if root.parent().is_none() {
                 return FolderLabel { name: names[i].clone(), parent: None };
             }
+            let others: Vec<usize> = (0..roots.len()).filter(|&j| j != i && names[j] == names[i] && named(&roots[j]).is_none()).collect();
             let own = &parents[i];
             let k = (1..=own.len()).find(|&k| others.iter().all(|&j| tail(&parents[j], k) != tail(own, k))).unwrap_or(own.len());
             let parent = if k >= own.len() {
@@ -328,18 +366,26 @@ mod tests {
     }
 
     #[test]
-    fn folders_that_share_a_name_are_told_apart_by_their_parents_and_others_stay_plain() {
+    fn every_folder_label_names_a_parent_folders_that_share_a_name_differ_and_a_given_name_wins() {
         let roots: Vec<PathBuf> =
-            ["/work/Clients/Fonts", "/work/Personal/Fonts", "/archive/Personal/Fonts", "/work/Display"].iter().map(PathBuf::from).collect();
-        let labels = folder_labels(&roots);
-        let shown: Vec<String> = labels.iter().map(|l| format!("{} {}", l.name, l.parent.as_deref().unwrap_or(""))).collect();
-        for (i, label) in shown.iter().enumerate() {
-            assert!(shown.iter().enumerate().all(|(j, other)| i == j || other != label), "every label is its own: {shown:?}");
+            ["/work/Clients/fonts", "/work/Personal/fonts", "/archive/Personal/fonts", "/work/Display"].iter().map(PathBuf::from).collect();
+        let words = LibraryWords::default();
+        let texts =
+            |given: &BTreeMap<PathBuf, String>| -> Vec<String> { folder_labels(&roots, given).iter().map(|label| label.text(&words)).collect() };
+        let plain = texts(&BTreeMap::new());
+        for (i, label) in plain.iter().enumerate() {
+            assert!(plain.iter().enumerate().all(|(j, other)| i == j || other != label), "every label is its own: {plain:?}");
         }
-        assert!(labels.iter().take(3).all(|l| l.name == "Fonts" && l.parent.is_some()), "{labels:?}");
+        // A folder alone with its name still shows its parent.
+        assert!(plain[3].starts_with("Display") && plain[3].contains("work"), "{plain:?}");
         // The nearest parent alone tells the first apart; the other two need one more.
-        let lengths: Vec<usize> = labels.iter().take(3).map(|l| l.parent.as_deref().map_or(0, str::len)).collect();
-        assert!(lengths[0] < lengths[1] && lengths[0] < lengths[2], "{labels:?}");
-        assert_eq!(labels[3], FolderLabel { name: "Display".to_owned(), parent: None });
+        assert!(plain[0].contains("Clients") && plain[0].len() < plain[1].len() && plain[0].len() < plain[2].len(), "{plain:?}");
+
+        // A name the user gave shows instead, and the folders still sharing a name stay apart.
+        let given = BTreeMap::from([(roots[1].clone(), "Personal work".to_owned()), (roots[3].clone(), "  ".to_owned())]);
+        let named = texts(&given);
+        assert_eq!(named[1], "Personal work");
+        assert_ne!(named[0], named[2], "{named:?}");
+        assert_eq!(named[3], plain[3], "an empty name keeps the folder's own label");
     }
 }

@@ -1003,3 +1003,56 @@ fn all_fonts_hides_symbol_fonts_and_counts_them_until_they_are_asked_for() {
     assert!(library.families().keys().any(|key| *key == icons), "the icon font shows when asked for");
     assert_eq!(library.hidden, 0);
 }
+
+/// The menu item named `name` of the menu open in `fx`.
+fn menu_item(fx: &Fixture, name: &str) -> craft::ui::testing::Target {
+    let tree = fx.tree();
+    let node = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some(name) && tree.role_of(key) == Some(Role::MENU_ITEM));
+    node.and_then(|node| fx.target(node)).unwrap_or_else(|| panic!("the menu has {name}: {:?}", seen(fx)))
+}
+
+/// The sidebar row whose name starts with `start`, and its name.
+fn sidebar_row(fx: &Fixture, start: &str) -> Option<(craft::ui::testing::Target, String)> {
+    let list = fx.by_label("Places")?;
+    let tree = fx.tree();
+    let key = tree.keys().into_iter().find(|&key| {
+        tree.name_of(key).is_some_and(|name| name.starts_with(start)) && fx.target(key).is_some_and(|row| list.rect.contains_rect(row.rect))
+    })?;
+    Some((fx.target(key)?, tree.name_of(key)?.to_owned()))
+}
+
+/// Renames the sidebar row `row` through its menu's Rename to `name`.
+fn rename_row(fx: &mut Fixture, row: &craft::ui::testing::Target, name: &str) {
+    let at = row.center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let item = menu_item(fx, "Rename");
+    fx.click(&item).settle();
+    if name.is_empty() {
+        fx.key(Key::Backspace, Modifiers::NONE);
+    } else {
+        fx.type_text(name);
+    }
+    fx.key(Key::Enter, Modifiers::NONE).settle();
+}
+
+#[test]
+fn a_library_folder_shows_with_its_parent_and_renaming_it_shows_its_new_name_until_the_name_is_cleared() {
+    let (fonts, ledger) = (temp_folder("rename-folder"), temp_folder("rename-folder-ledger"));
+    let prefs = settings();
+    let (mut fx, _shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    let folder = sidebar::folder_name(&fonts.0);
+    let (row, own) = sidebar_row(&fx, &folder).unwrap_or_else(|| panic!("the folder is in the sidebar: {:?}", seen(&fx)));
+    assert!(own.len() > folder.len(), "the folder's label names its parent: {own}");
+
+    rename_row(&mut fx, &row, "Client work");
+    assert_eq!(prefs.lock().get().folders.names.get(&fonts.0).map(String::as_str), Some("Client work"), "the name is in the settings");
+    let (row, _) = sidebar_row(&fx, "Client work").unwrap_or_else(|| panic!("the sidebar shows the new name: {:?}", seen(&fx)));
+    assert!(sidebar_row(&fx, &folder).is_none(), "the folder's own label is gone");
+
+    rename_row(&mut fx, &row, "");
+    assert!(prefs.lock().get().folders.names.is_empty(), "an empty name is forgotten");
+    let back = sidebar_row(&fx, &folder).map(|(_, name)| name);
+    assert_eq!(back.as_deref(), Some(own.as_str()), "the folder shows its own label again");
+}
