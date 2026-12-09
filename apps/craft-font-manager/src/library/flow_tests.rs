@@ -1343,3 +1343,35 @@ fn ctrl_tab_in_the_details_pane_shows_the_next_tab_and_ctrl_shift_tab_the_previo
     run_fired(&mut fx, &shared);
     assert_eq!(tab(&shared), DetailsTab::Info, "before the first tab comes the last");
 }
+
+#[test]
+fn picking_an_instance_in_the_variable_tab_sets_every_axis_and_moving_a_slider_shows_custom() {
+    let (fonts, ledger) = (temp_folder("variable"), temp_folder("variable-ledger"));
+    std::fs::write(fonts.0.join("SliderTest-Variable.ttf"), include_bytes!("testdata/SliderTest-Variable.ttf")).expect("a font is written");
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Slider Test"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Variable);
+    }
+    let started = Instant::now();
+    while fx.by_label("Style").is_none() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Variable tab shows the instance picker: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let coords = || shared.borrow().as_ref().expect("open").details.preview.coords.clone();
+    let select = fx.by_label("Style").expect("the instance picker");
+    fx.click(&select).settle();
+    let option = fx.by_label("Condensed Black").unwrap_or_else(|| panic!("the instances are listed: {:?}", seen(&fx)));
+    fx.click(&option).settle();
+    assert_eq!(coords().get(b"wght"), Some(&900.0), "the instance sets the weight");
+    assert_eq!(coords().get(b"wdth"), Some(&75.0), "the instance sets the width");
+    let field = fx.by_label("Weight").expect("the weight field");
+    fx.click(&field).settle();
+    fx.key(Key::A, Modifiers::COMMAND).type_text("650").key(Key::Enter, Modifiers::NONE).settle();
+    assert_eq!(coords().get(b"wght"), Some(&650.0), "the typed weight is in the preview");
+    assert!(on_screen(&fx, "Custom"), "a slider value that matches no instance shows Custom: {:?}", seen(&fx));
+}
