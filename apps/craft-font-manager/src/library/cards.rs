@@ -5,38 +5,48 @@
 //! badge, whose plate would dim it; the favourite star, or while comparing the family's number in
 //! the comparison, takes the line's end, where the hover actions show.
 //!
-//! A row's line reads: the name, the styles and category in muted words, the user's tags as
-//! chips, and the source at the end, in the same place on every row. A card's reads: the name,
-//! the source and the styles.
+//! A row's line reads: the name, the number of styles and the source in muted words, the user's
+//! tags as chips, and the automatic looks in muted words; where the line runs out of room the
+//! looks go first, then the tags, the source and the styles. A card's top line reads the name; its
+//! styles and source take a line under the sample.
+//!
+//! A click on the mark toggles the family's activation and leaves the selection alone. Tiles have
+//! no clickable badge, so the painter records where each mark lies ([`MarkSpots`]) and
+//! [`follow_mark_press`] reads the grid's press against those places.
 
+use std::cell::RefCell;
 use std::ops::RangeInclusive;
 
-use craft::behavior::IconId;
-use craft::egui::{Pos2, Rect, Vec2};
+use craft::behavior::{IconId, Selection};
+use craft::egui::{Context, Id, Pos2, Rect, Vec2};
 use craft::i18n::{Direction, Format};
 use craft::theme::variant::Tone;
+use craft::ui::contract::CollectionResponse;
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::{ContentPainterCx, Draw, IconSpec, PaintShape, StrokeWidth, TextRun};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
-use craft::ui::tile_grid::{BadgeKind, Tile};
-use craft_font_library::traits::TAG_VARIABLE;
-use craft_font_library::{ActivationIndex, Category, FaceRecord, Family, FamilyActivity, FamilyKey, MarkId, MarksIndex, Snapshot};
+use craft::ui::tile_grid::{BadgeKind, Tile, TilePartEvent};
+use craft_font_library::traits::{TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB};
+use craft_font_library::{ActivationIndex, Category, Family, FamilyActivity, FamilyKey, MarkId, MarksIndex, Snapshot};
 
+use super::Library;
+use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_line, paint_wrapped_sample, sample_face};
 use super::marks_ui::FamilyMarks;
 use super::samples;
 use super::sources::Sources;
-use super::view::tag_words;
+use super::view::{families_id, tag_words};
 use crate::prefs::{Layout, LibraryView};
 use crate::words::LibraryWords;
 
 /// A list row's sample band, as a multiple of the sample size.
 const LIST_BAND: f32 = 1.6;
-/// The most of a row's caption line its source takes, and the least it gives way to.
+/// The most of a row's caption line its source takes.
 const SOURCE_MOST: f32 = 0.4;
-const SOURCE_LEAST: f32 = 0.25;
+/// The automatic tags that name a family's class: a row's category word stands for them.
+const CLASS_TAGS: u32 = TAG_SERIF | TAG_SLAB | TAG_SANS | TAG_SCRIPT | TAG_MONO | TAG_HANDWRITTEN | TAG_BLACKLETTER | TAG_DECORATIVE;
 /// A card's wish width, as a multiple of the sample size.
 const CARD_EMS: f32 = 7.0;
 /// The widest card, as a multiple of the theme's card thumbnail; the narrowest is one.
@@ -69,7 +79,7 @@ pub(super) struct Shape {
 impl Shape {
     /// The tiles of `layout` for a grid `width` wide at the sample size `points`. A row's picture
     /// is the caption band over a sample band `LIST_BAND` sizes high; a card's holds the caption
-    /// band over at least `CARD_LINES` sample lines.
+    /// band over at least `CARD_LINES` sample lines over its foot line.
     pub(super) fn of(style: &StyleCx<'_>, layout: Layout, width: f32, points: f32) -> Shape {
         let tokens = style.tokens;
         let card = layout == Layout::Tiles;
@@ -86,7 +96,7 @@ impl Shape {
         let cell = (width - (columns - 1) as f32 * gap) / columns as f32;
         let picture = (cell - 2.0 * band.inset).max(1.0);
         let sample = if card { CARD_LINES * LINE_HEIGHT * points + 2.0 * tokens.space.gap.tight } else { LIST_BAND * points };
-        Shape { layout, columns, aspect: picture / (band.height + sample) }
+        Shape { layout, columns, aspect: picture / (band.height + sample + band.foot) }
     }
 }
 
@@ -98,6 +108,8 @@ struct Band {
     badge: f32,
     /// The band's height, from the picture's top.
     height: f32,
+    /// A card's foot line under the sample, to the picture's bottom; none on a row.
+    foot: f32,
 }
 
 impl Band {
@@ -108,7 +120,8 @@ impl Band {
         let caption = tokens.typography.get(TypeRole::Caption).line_height;
         let label = tokens.typography.get(TypeRole::Label).line_height;
         let badge = tokens.size.icon.md.max(caption + 2.0 * tokens.space.pad.chip).max(label);
-        Band { inset, badge, height: inset + badge + tokens.space.gap.tight }
+        let foot = if card { tokens.space.gap.tight + caption + inset } else { 0.0 };
+        Band { inset, badge, height: inset + badge + tokens.space.gap.tight, foot }
     }
 }
 
@@ -134,12 +147,15 @@ pub(super) struct Card<'a> {
     pub sources: &'a Sources,
     /// The compared families, in order, while comparing; else none.
     pub compared: &'a [FamilyKey],
+    /// Where the painters put the activation marks a click toggles.
+    pub spots: &'a MarkSpots,
 }
 
 impl<'a> Card<'a> {
-    /// The tile of `family`: a caption line with its activation, name, number of styles,
-    /// category, source and (a list row's) tags and its favourite star, over its sample in its
-    /// own face. Its description names all of these and the file format and automatic tags too.
+    /// The tile of `family`: a caption line with its activation, name, number of styles, source,
+    /// a row's tags and looks, and its favourite star, over its sample in its own face; a card
+    /// takes its styles and source under the sample. Its description names all of these and the
+    /// automatic tags too.
     pub(super) fn tile(&self, family: &'a Family) -> Tile<'a> {
         let words = self.words;
         let card = self.shape.layout == Layout::Tiles;
@@ -147,21 +163,18 @@ impl<'a> Card<'a> {
         let faces = self.snapshot.faces_of(family);
         let count = u64::from(family.faces.end - family.faces.start);
         let styles = words.styles.text(count, &self.format.integer(count)).to_string();
-        let file = face.and_then(|face| file_format(self.snapshot, face));
         let holds = |id: &MarkId| self.index.members(*id).is_some_and(|members| faces.iter().any(|face| members.contains(&face.id)));
         let chips: Vec<String> = self.user_tags.iter().filter(|(id, _)| holds(id)).map(|(_, name)| name.clone()).collect();
         let auto: Vec<&str> = tag_words(family.auto_tags, words).map(Label::as_str).collect();
         let partly = self.marks.is_partial(&family.key).then(|| if self.in_tag { &words.partly_tag } else { &words.partly_collection }.as_str());
         let favourite = self.marks.is_favourite(&family.key);
-        // A row's muted run: styles, category, and whether the family is variable. A card's line
-        // is short: its styles alone.
         let join = words.detail_join.as_str();
-        let run = if card {
-            styles.clone()
+        // A row's looks: the category, and the automatic tags that don't name a class.
+        let looks: Vec<&str> = if card {
+            Vec::new()
         } else {
             let category = (family.category != Category::Other).then(|| words.category_name(family.category).as_str());
-            let variable = (family.auto_tags & TAG_VARIABLE != 0).then(|| words.tag_variable.as_str());
-            [Some(styles.as_str()), category, variable].into_iter().flatten().collect::<Vec<_>>().join(join)
+            category.into_iter().chain(tag_words(family.auto_tags & !CLASS_TAGS, words).map(Label::as_str)).collect()
         };
 
         // The activation mark is painted at the caption's start, so its words end the description.
@@ -172,8 +185,7 @@ impl<'a> Card<'a> {
             activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format)
         };
         let source = self.sources.family(&family.key);
-        let mut detail = vec![styles];
-        detail.extend(file);
+        let mut detail = vec![styles.clone()];
         detail.extend(source.map(str::to_owned));
         detail.extend(chips.iter().cloned());
         detail.extend(auto.iter().map(|word| (*word).to_owned()));
@@ -197,7 +209,10 @@ impl<'a> Card<'a> {
         };
 
         let chips = if card { Vec::new() } else { chips };
-        let caption = Caption { mark: (kind, tone), quiet, name: &family.name, run, source, partly, chips, favourite, compared, card };
+        // The quiet mark of a family activation can't change takes no click.
+        let toggles = (!quiet).then(|| (family.key.clone(), self.spots));
+        let caption =
+            Caption { mark: (kind, tone), quiet, toggles, name: &family.name, styles, source, join, chips, partly, looks, favourite, compared, card };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
@@ -207,13 +222,13 @@ impl<'a> Card<'a> {
             let band = caption.paint(cx, rect);
             let area = Rect::from_min_max(
                 Pos2::new(rect.left() + band.inset, rect.top() + band.height),
-                Pos2::new(rect.right() - band.inset, rect.bottom()),
+                Pos2::new(rect.right() - band.inset, rect.bottom() - band.foot),
             );
             if area.width() <= 0.0 || area.height() <= 0.0 {
                 return;
             }
             let (ink, note) = if inverted {
-                let fill = Rect::from_min_max(Pos2::new(rect.left(), area.top()), rect.max);
+                let fill = Rect::from_min_max(Pos2::new(rect.left(), area.top()), Pos2::new(rect.right(), area.bottom()));
                 cx.with_draw(|draw| {
                     draw.fill(&PaintShape::Rect(fill, UiTokens::corner(tokens.shape.radius.sm)), style.color(tokens.color.surface.inverse))
                 });
@@ -237,6 +252,81 @@ impl<'a> Card<'a> {
     }
 }
 
+/// Where the shown tiles' activation marks lie this pass, in screen space, as their painters
+/// place them: the marks a click toggles.
+#[derive(Default)]
+pub(super) struct MarkSpots(RefCell<Vec<(FamilyKey, Rect)>>);
+
+/// A primary press that started on a tile's activation mark: its family, and the selection
+/// before the press, which the press leaves as it was.
+#[derive(Clone)]
+struct MarkPress {
+    key: FamilyKey,
+    before: Selection<FamilyKey>,
+}
+
+fn mark_press_id() -> Id {
+    families_id().with("mark press")
+}
+
+/// The selection to keep should this pass's press land on an activation mark: read before the
+/// grid picks the pressed family.
+pub(super) fn before_press(ctx: &Context, selection: &Selection<FamilyKey>) -> Option<Selection<FamilyKey>> {
+    ctx.input(|input| input.pointer.primary_pressed()).then(|| selection.clone())
+}
+
+/// Follows a press on a tile's activation mark, after the grid showed: from the press to its
+/// release the selection stays as it was `before` the press and the grid's events are dropped, so
+/// the press neither picks, opens the details nor changes the comparison; a click toggles the
+/// family's activation, as a double click on the tile does.
+pub(super) fn follow_mark_press(
+    ctx: &Context,
+    library: &mut Library,
+    spots: MarkSpots,
+    response: &mut CollectionResponse<FamilyKey, TilePartEvent>,
+    before: Option<Selection<FamilyKey>>,
+) {
+    let spots = spots.0.into_inner();
+    let spot = |key: &FamilyKey| spots.iter().find(|(at, _)| at == key).map(|(_, rect)| *rect);
+    let (origin, pos, released, down, click) = ctx.input(|input| {
+        let pointer = &input.pointer;
+        let origin = if pointer.primary_pressed() { pointer.press_origin() } else { None };
+        (origin, pointer.interact_pos(), pointer.primary_released(), pointer.primary_down(), pointer.could_any_button_be_click())
+    });
+    let mut press = ctx.data(|data| data.get_temp::<MarkPress>(mark_press_id()));
+    // The grid's hovered row says the press reached the tile, not a part of the window over it.
+    if let (Some(origin), Some(before)) = (origin, before)
+        && let Some(key) = response.hovered.clone().filter(|key| spot(key).is_some_and(|rect| rect.contains(origin)))
+    {
+        press = Some(MarkPress { key, before });
+    }
+    #[cfg(test)]
+    ctx.data_mut(|data| data.insert_temp(mark_press_id().with("spots"), std::sync::Arc::new(spots.clone())));
+    let Some(press) = press else { return };
+    response.events.clear();
+    if library.selection != press.before {
+        library.selection = press.before.clone();
+        ctx.request_repaint();
+    }
+    if released {
+        if click && pos.is_some_and(|pos| spot(&press.key).is_some_and(|rect| rect.contains(pos))) {
+            library.change_activation(&Target::Families(vec![press.key.clone()]), Change::Toggle);
+        }
+        ctx.data_mut(|data| data.remove::<MarkPress>(mark_press_id()));
+    } else if down {
+        ctx.data_mut(|data| data.insert_temp(mark_press_id(), press));
+    } else {
+        ctx.data_mut(|data| data.remove::<MarkPress>(mark_press_id()));
+    }
+}
+
+/// Where `key`'s activation mark lay in the last pass, when it takes a click.
+#[cfg(test)]
+pub(super) fn mark_spot(ctx: &Context, key: &FamilyKey) -> Option<Rect> {
+    let spots = ctx.data(|data| data.get_temp::<std::sync::Arc<Vec<(FamilyKey, Rect)>>>(mark_press_id().with("spots")))?;
+    spots.iter().find(|(at, _)| at == key).map(|(_, rect)| *rect)
+}
+
 /// A tile's caption line: what it shows, in reading order.
 struct Caption<'a> {
     /// The activation mark, a glyph or words, and its tone.
@@ -244,24 +334,53 @@ struct Caption<'a> {
     /// The mark takes the quiet ink of a mark that can't be changed: nothing in the family can be
     /// activated.
     quiet: bool,
+    /// The family a click on the mark toggles, and where the mark's place goes; none for a mark
+    /// activation can't change.
+    toggles: Option<(FamilyKey, &'a MarkSpots)>,
     name: &'a str,
-    /// The styles, and a row's category, in muted words.
-    run: String,
-    /// Where the family comes from, in muted words: a row's line ends with it, a card's follows
-    /// the name with it.
+    /// The number of styles, in muted words.
+    styles: String,
+    /// Where the family comes from, in muted words after the styles.
     source: Option<&'a str>,
-    partly: Option<&'a str>,
-    /// The user's tags, as chips.
+    /// What joins muted words.
+    join: &'a str,
+    /// A row's user tags, as chips.
     chips: Vec<String>,
+    partly: Option<&'a str>,
+    /// A row's automatic looks, in muted words.
+    looks: Vec<&'a str>,
     favourite: bool,
     /// The family's place in the comparison while comparing, as its numbered mark shows it.
     compared: Option<String>,
     card: bool,
 }
 
+/// A part of a row's caption line after the name, which gives way when the line is short.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Styles,
+    Source,
+    Chip(usize),
+    Partly,
+    Look(usize),
+}
+
+impl Part {
+    /// The part's turn to give way: the lowest goes first.
+    fn turn(self) -> u8 {
+        match self {
+            Part::Look(_) => 0,
+            Part::Partly => 1,
+            Part::Chip(_) => 2,
+            Part::Source => 3,
+            Part::Styles => 4,
+        }
+    }
+}
+
 impl Caption<'_> {
     /// Paints the line in the band at the top of `rect`, from the activation mark to before
-    /// the favourite star, cut at its end where it doesn't fit; returns the band.
+    /// the favourite star, and a card's foot line at its bottom; returns the band.
     fn paint(&self, cx: &ContentPainterCx<'_>, rect: Rect) -> Band {
         let style = cx.style_cx();
         let tokens = style.tokens;
@@ -293,31 +412,20 @@ impl Caption<'_> {
             _ => style.tone(*tone),
         };
         cx.with_draw(|draw| {
-            match mark {
-                BadgeKind::Glyph(icon) => line.icon(draw, icon, ink, tokens.size.icon.md, gap),
-                BadgeKind::Text(text) => line.text(draw, text.as_str(), TypeRole::Caption, ink, gap),
-                _ => {}
+            let spot = match mark {
+                BadgeKind::Glyph(icon) => Some(line.icon(draw, icon, ink, tokens.size.icon.md, gap)),
+                BadgeKind::Text(text) => line.text(draw, text.as_str(), TypeRole::Caption, ink, gap, f32::INFINITY),
+                _ => None,
+            };
+            if let (Some(spot), Some((key, spots))) = (spot, &self.toggles) {
+                let size = Vec2::new(spot.width().max(band.badge), band.badge);
+                spots.0.borrow_mut().push((key.clone(), Rect::from_center_size(Pos2::new(spot.center().x, line.centre), size)));
             }
             if self.card {
-                line.text(draw, self.name, TypeRole::Label, normal, gap);
-                for word in self.source.into_iter().chain([self.run.as_str()]) {
-                    line.text(draw, word, TypeRole::Caption, muted, gap);
-                }
+                line.text(draw, self.name, TypeRole::Label, normal, gap, f32::INFINITY);
+                self.foot(draw, rect, &band, muted, (gap, rtl));
             } else {
-                if let Some(source) = self.source {
-                    let room = self.source_room(draw, &style, source, line.left(), gap);
-                    if room >= tokens.size.icon.md {
-                        line.end(draw, source, muted, room, gap);
-                    }
-                }
-                line.text(draw, self.name, TypeRole::Label, normal, gap);
-                line.text(draw, &self.run, TypeRole::Caption, muted, gap);
-                for chip in &self.chips {
-                    line.chip(draw, chip, &style, gap);
-                }
-                if let Some(word) = self.partly {
-                    line.text(draw, word, TypeRole::Caption, muted, gap);
-                }
+                self.row(draw, &style, &mut line, (normal, muted), gap);
             }
             // A compared family's number takes the star's place while comparing.
             let side = tokens.size.icon.md;
@@ -337,21 +445,82 @@ impl Caption<'_> {
         band
     }
 
-    /// The width a row's `source` takes at the end of a line with `room` left: what it needs, up
-    /// to `SOURCE_MOST` of the room; when the other parts need more, it gives way to them down to
-    /// `SOURCE_LEAST` of the room, and always to the name.
-    fn source_room(&self, draw: &Draw<'_>, style: &StyleCx<'_>, source: &str, room: f32, gap: f32) -> f32 {
+    /// A row's line after the mark: the name, then the styles and source, the tags, the partly
+    /// word and the looks, as many as the line has room for. The looks give way first, the last
+    /// of them first, then the partly word, the tags, the source and the styles; the name is cut
+    /// short last.
+    fn row(&self, draw: &Draw<'_>, style: &StyleCx<'_>, line: &mut Line, (normal, muted): (StyleColor, StyleColor), gap: f32) {
         let width = |text: &str, role: TypeRole| draw.layout(&TextRun::new(text).role(role), f32::INFINITY).size().x;
         let pad = 2.0 * style.tokens.space.gap.tight;
+        let room = line.left();
+        // The source follows the styles in one muted run, so its width needs no gap of its own;
+        // it takes at most its share of the line, cut short.
+        let source = self.source.map(|source| format!("{}{source}", self.join));
+        let styles_width = width(&self.styles, TypeRole::Caption);
+        let source_width = source.as_deref().map_or(0.0, |source| width(source, TypeRole::Caption).min(room * SOURCE_MOST));
+        // Each look after the first joins the one before it, as the source joins the styles.
+        let look = |at: usize, word: &str| {
+            if at == 0 { width(word, TypeRole::Caption) + gap } else { width(&format!("{}{word}", self.join), TypeRole::Caption) }
+        };
+        let mut parts: Vec<(Part, f32)> = vec![(Part::Styles, styles_width + gap)];
+        if source.is_some() {
+            parts.push((Part::Source, source_width));
+        }
+        parts.extend(self.chips.iter().enumerate().map(|(at, chip)| (Part::Chip(at), width(chip, TypeRole::Caption) + pad + gap)));
+        if let Some(word) = self.partly {
+            parts.push((Part::Partly, width(word, TypeRole::Caption) + gap));
+        }
+        parts.extend(self.looks.iter().enumerate().map(|(at, word)| (Part::Look(at), look(at, word))));
         let name = width(self.name, TypeRole::Label) + gap;
-        let others = name
-            + width(&self.run, TypeRole::Caption)
-            + gap
-            + self.chips.iter().map(|chip| width(chip, TypeRole::Caption) + pad + gap).sum::<f32>()
-            + self.partly.map_or(0.0, |word| width(word, TypeRole::Caption) + gap);
-        let need = width(source, TypeRole::Caption);
-        let (most, least) = (need.min(room * SOURCE_MOST), need.min(room * SOURCE_LEAST));
-        (room - others - gap).clamp(least, most).min(room - name - gap).max(0.0)
+        while name + parts.iter().map(|(_, width)| width).sum::<f32>() - gap > room {
+            let Some(at) = (0..parts.len()).rev().min_by_key(|&at| parts[at].0.turn()) else { break };
+            parts.remove(at);
+        }
+        let kept = |part: Part| parts.iter().any(|(have, _)| *have == part);
+
+        line.text(draw, self.name, TypeRole::Label, normal, gap, f32::INFINITY);
+        if kept(Part::Styles) {
+            match source.as_deref().filter(|_| kept(Part::Source)) {
+                Some(source) => {
+                    let run = format!("{}{source}", self.styles);
+                    line.text(draw, &run, TypeRole::Caption, muted, gap, styles_width + source_width);
+                }
+                None => {
+                    line.text(draw, &self.styles, TypeRole::Caption, muted, gap, f32::INFINITY);
+                }
+            }
+        }
+        for (at, chip) in self.chips.iter().enumerate() {
+            if kept(Part::Chip(at)) {
+                line.chip(draw, chip, style, gap);
+            }
+        }
+        if let Some(word) = self.partly.filter(|_| kept(Part::Partly)) {
+            line.text(draw, word, TypeRole::Caption, muted, gap, f32::INFINITY);
+        }
+        let looks: Vec<&str> = self.looks.iter().enumerate().filter(|(at, _)| kept(Part::Look(*at))).map(|(_, word)| *word).collect();
+        if !looks.is_empty() {
+            line.text(draw, &looks.join(self.join), TypeRole::Caption, muted, gap, f32::INFINITY);
+        }
+    }
+
+    /// A card's foot line under the sample: the styles and the source in muted words, the source
+    /// cut short at the line's end; left out when less than a badge's width of it would show, and
+    /// then the styles cut short.
+    fn foot(&self, draw: &Draw<'_>, rect: Rect, band: &Band, muted: StyleColor, (gap, rtl): (f32, bool)) {
+        let caption = band.foot - band.inset;
+        let mut line = Line {
+            from: rect.left() + band.inset,
+            to: rect.right() - band.inset,
+            used: 0.0,
+            rtl,
+            centre: rect.bottom() - band.inset - caption / 2.0,
+            full: false,
+        };
+        let lead = format!("{}{}", self.styles, self.join);
+        let room = line.left() - draw.layout(&TextRun::new(lead.as_str()).role(TypeRole::Caption), f32::INFINITY).size().x;
+        let both = self.source.filter(|_| room >= band.badge).map(|source| format!("{lead}{source}"));
+        line.text(draw, both.as_deref().unwrap_or(&self.styles), TypeRole::Caption, muted, gap, f32::INFINITY);
     }
 }
 
@@ -380,47 +549,32 @@ impl Line {
         x
     }
 
-    /// Paints `icon` `side` square next on the line in `color`.
-    fn icon(&mut self, draw: &Draw<'_>, icon: &IconId, color: StyleColor, side: f32, gap: f32) {
+    /// Paints `icon` `side` square next on the line in `color`; returns where it lies.
+    fn icon(&mut self, draw: &Draw<'_>, icon: &IconId, color: StyleColor, side: f32, gap: f32) -> Rect {
         let x = self.place(side, gap);
         let at = Rect::from_center_size(Pos2::new(x + side / 2.0, self.centre), Vec2::splat(side));
         draw.icon(at, &IconSpec::from(icon.clone()).color(color));
+        at
     }
 
-    /// Paints `text` next on the line, cut with an ellipsis where the line ends.
-    fn text(&mut self, draw: &Draw<'_>, text: &str, role: TypeRole, color: StyleColor, gap: f32) {
+    /// Paints `text` next on the line, at most `most` wide, cut with an ellipsis where it ends;
+    /// returns where it lies.
+    fn text(&mut self, draw: &Draw<'_>, text: &str, role: TypeRole, color: StyleColor, gap: f32, most: f32) -> Option<Rect> {
         if self.full || text.is_empty() {
-            return;
+            return None;
         }
         let run = TextRun::new(text).role(role).color(color);
+        let room = self.left().min(most);
         let mut layout = draw.layout(&run, f32::INFINITY);
-        if layout.size().x > self.left() {
-            self.full = true;
-            layout = draw.layout(&run.elide(), self.left());
+        if layout.size().x > room {
+            // Cut by the line's end rather than by `most`: nothing more fits after it.
+            self.full = most >= self.left();
+            layout = draw.layout(&run.elide(), room);
         }
         let baseline = draw.line_baseline(self.centre, TypeRole::Label);
         let x = self.place(layout.size().x, gap);
         draw.galley(Pos2::new(x, baseline - layout.first_baseline), &layout);
-    }
-
-    /// Paints `text` at the line's end in `color`, cut with an ellipsis to `room`, and keeps the
-    /// rest of the line before it.
-    fn end(&mut self, draw: &Draw<'_>, text: &str, color: StyleColor, room: f32, gap: f32) {
-        let run = TextRun::new(text).role(TypeRole::Caption).color(color);
-        let mut layout = draw.layout(&run, f32::INFINITY);
-        if layout.size().x > room {
-            layout = draw.layout(&run.elide(), room);
-        }
-        let width = layout.size().x;
-        let x = if self.rtl {
-            self.from += width + gap;
-            self.from - width - gap
-        } else {
-            self.to -= width + gap;
-            self.to + gap
-        };
-        let baseline = draw.line_baseline(self.centre, TypeRole::Label);
-        draw.galley(Pos2::new(x, baseline - layout.first_baseline), &layout);
+        Some(Rect::from_center_size(Pos2::new(x + layout.size().x / 2.0, self.centre), layout.size()))
     }
 
     /// Paints `text` next on the line in an outlined chip; a chip that doesn't fit whole is left
@@ -509,12 +663,6 @@ fn stand_in(cx: &ContentPainterCx<'_>, rect: Rect, name: &str, note: &Label, (in
         draw.text(name_band, &TextRun::new(name).role(TypeRole::BodyStrong).color(ink).elide());
         draw.text(note_band, &TextRun::new(note.as_str()).role(TypeRole::Caption).color(muted).elide());
     });
-}
-
-/// The file format of `face`'s preferred copy, from its file name: "TTF", "OTC".
-fn file_format(snapshot: &Snapshot, face: &FaceRecord) -> Option<String> {
-    let (file, _) = snapshot.preferred(face)?;
-    Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
 }
 
 #[cfg(test)]

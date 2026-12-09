@@ -1146,3 +1146,30 @@ fn ticking_two_categories_shows_the_families_of_both_and_counts_follow_and_clear
     assert!(!library.view.filtered(), "Clear unticks every choice");
     assert_eq!(names(library).len(), 2, "every family shows again");
 }
+
+#[test]
+fn a_click_on_a_family_s_activation_mark_toggles_it_and_leaves_the_selection_alone() {
+    let (fonts, ledger) = (temp_folder("mark-click"), temp_folder("mark-click-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let (hack, ubuntu) = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let (hack, ubuntu) = (family(library, "Hack"), family(library, "Ubuntu"));
+        library.selection = Selection::single(ubuntu.clone());
+        (hack, ubuntu)
+    };
+    fx.settle();
+    let mark = super::cards::mark_spot(fx.ctx(), &hack).expect("Hack's row shows its activation mark");
+    fx.click_at(mark.center()).settle();
+    {
+        let held = shared.borrow();
+        assert!(held.as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+    assert!(!fake.registered().is_empty(), "the click on the mark activated Hack");
+    let held = shared.borrow();
+    let library = held.as_ref().expect("open");
+    assert_eq!(library.selection.items, [ubuntu], "the selection stays on Ubuntu");
+    assert!(!library.selection.contains(&hack));
+}
