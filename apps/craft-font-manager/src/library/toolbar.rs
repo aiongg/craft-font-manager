@@ -1,5 +1,5 @@
-//! The preview toolbar over the families, in two lines: the sample text, its presets, the sample
-//! size and the counts (or how far the library has read its folders); then the filter column's
+//! The preview toolbar over the families, in two lines: the sample text, its presets and the
+//! sample size; then the filter column's
 //! switch, the layout, compare mode, and the samples' alignment and colours. While a filter is
 //! set, a chip for each of its choices and Clear All sit under it; with two or more families
 //! selected, the selection bar sits under those. The two lines and the chips are compact bars,
@@ -89,45 +89,46 @@ fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
 }
 
-/// The preview line: the sample text every family shows, the Samples menu of preset texts, the
-/// sample size and its reset, and at the end how many families show, hide and are selected, or
-/// how far the library has read its folders. On a bar too short for them the size's slider
-/// leaves first, whole; the size's field and Reset stay, and the bar keeps one line.
+/// The preview line: the sample text every family shows, the Samples menu of preset texts, and
+/// the sample size and its reset. On a bar too short for them the size's slider leaves first,
+/// whole; the size's field and Reset stay, and the bar keeps one line.
 pub(super) fn preview(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    let progress = library.status().progress;
-    let env = Env::of(ui);
-    let format = env.format();
-    let reading = progress.map(|p| {
-        let (done, total) = (format.integer(p.done as u64), format.integer(p.total as u64));
-        let fraction = if p.total > 0 { Some(p.done as f32 / p.total as f32) } else { None };
-        (words.reading.fill(&[("done", &done), ("total", &total)]).to_string(), fraction)
-    });
-    let counts = progress.is_none().then(|| counts(library, words, format));
     let mut picked = None;
     let view = &mut library.view;
-    Bar::new(words.preview_bar.clone(), BarKind::Tool)
-        .compact()
-        .tab_stops()
-        .gap(Gap::Item)
-        .trailing(|ui, _| {
-            if let Some(text) = &counts {
-                StatusMessage::new(text.clone()).show(ui);
-            }
-            if let Some((text, fraction)) = &reading {
-                StatusProgress::new(text.clone(), *fraction).show(ui);
-            }
-        })
-        .show(ui, |ui, _| {
-            TextField::new(words.sample.clone(), Bind::bound(&mut view.sample))
-                .placeholder(words.type_to_preview.clone())
-                .sizing(Sizing::FillWidth)
-                .show(ui);
-            picked = samples_menu(ui, words);
-            size_controls(ui, words, view);
-        });
+    Bar::new(words.preview_bar.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+        TextField::new(words.sample.clone(), Bind::bound(&mut view.sample))
+            .placeholder(words.type_to_preview.clone())
+            .sizing(Sizing::FillWidth)
+            .show(ui);
+        picked = samples_menu(ui, words);
+        size_controls(ui, words, view);
+    });
     if let Some(text) = picked {
         library.view.sample = text;
     }
+}
+
+/// The status bar along the bottom of the window: how many families show, hide and are selected,
+/// or how far the library has read its folders. Only the library's own places have counts.
+pub fn status_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    let progress = library.status().progress;
+    let env = Env::of(ui);
+    let format = env.format();
+    let text = match progress {
+        Some(p) => {
+            let (done, total) = (format.integer(p.done as u64), format.integer(p.total as u64));
+            words.reading.fill(&[("done", &done), ("total", &total)]).to_string()
+        }
+        None => counts(library, words, format),
+    };
+    let fraction = progress.and_then(|p| (p.total > 0).then(|| p.done as f32 / p.total as f32));
+    Bar::new(words.status_bar.clone(), BarKind::Status).show(ui, |ui, _| {
+        if progress.is_some() {
+            StatusProgress::new(text.clone(), fraction).show(ui);
+        } else {
+            StatusMessage::new(text.clone()).show(ui);
+        }
+    });
 }
 
 /// How many families show of the place's, how many the view hides and how many are selected:

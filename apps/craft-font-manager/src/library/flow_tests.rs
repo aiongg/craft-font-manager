@@ -19,7 +19,7 @@ use craft::ui::runtime::egui::access::NodeKey;
 use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::runtime::frame;
 use craft::ui::runtime::words::CommonWords;
-use craft::ui::shell::{AppShell, WindowDialogs};
+use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
 use craft::ui::testing::{Fixture, Room, pointer};
 use craft_font_activation::Fake;
 use craft_font_library::{FamilyKey, MarksStore, View};
@@ -60,8 +60,14 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
         let words = env.words::<LibraryWords>().clone();
         let cancel = env.words::<CommonWords>().cancel.clone();
         let body_words = words.clone();
+        let status_words = words.clone();
         let settings = &settings;
         AppShell::new(WindowKey::main())
+            .bottom(
+                Slot::new("status").size(SlotSize::StatusBar),
+                |_| None,
+                |ui, _, library: &mut Library| super::toolbar::status_bar(ui, library, &status_words),
+            )
             .body(move |ui, _, library: &mut Library| {
                 library.release_held_details(ui.ctx());
                 let shown = library.fit_panes(ui);
@@ -1086,7 +1092,7 @@ fn text_typed_in_the_preview_toolbar_is_every_family_s_sample_and_the_counts_say
     let samples = fx.texts().iter().filter(|painted| painted.text == "Wq").count();
     assert!(samples >= 2, "both families show the typed text: {:?}", seen(&fx));
 
-    assert!(on_screen(&fx, "2 families"), "the toolbar counts the families: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "2 families"), "the status bar counts the families: {:?}", seen(&fx));
     shared.borrow_mut().as_mut().expect("open").search = "Hack".to_owned();
     fx.settle();
     assert!(on_screen(&fx, "1 of 2 families"), "the count says how many of the place's families show: {:?}", seen(&fx));
@@ -1496,4 +1502,16 @@ fn a_glyph_s_menu_copies_its_html_entity() {
         copied.extend(fx.copied().iter().cloned());
     }
     assert_eq!(copied, ["&#x21;"], "the menu puts the character reference on the clipboard");
+}
+
+#[test]
+fn the_status_bar_counts_the_families_and_the_selected_ones() {
+    let (fonts, ledger) = (temp_folder("status"), temp_folder("status-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    assert!(fx.by_label("Status bar").is_some(), "the window has a status bar");
+    assert!(on_screen(&fx, "2 families"), "the status bar counts the families: {:?}", seen(&fx));
+    let family = shared.borrow_mut().as_mut().expect("open").families().keys().next().cloned().expect("a family");
+    shared.borrow_mut().as_mut().expect("open").selection = Selection::single(family);
+    fx.settle();
+    assert!(on_screen(&fx, "2 families · 1 selected"), "the status bar counts the selection: {:?}", seen(&fx));
 }
