@@ -495,6 +495,18 @@ craft::ui::words! {
         compare_removed: count "fontLibrary.compareRemoved" = "{n} family removed from the comparison" | "{n} families removed from the comparison";
         compare_moved: template "fontLibrary.compareMoved" = "{family} moved to place {at} of {total}";
         compare_cleared: "fontLibrary.compareCleared" = "Comparison cleared";
+        // The Glyphs tab.
+        glyphs_search: "fontLibrary.glyphsSearch" = "Find a glyph";
+        glyphs_search_hint: "fontLibrary.glyphsSearchHint" = "Character, U+0026 or glyph name";
+        glyphs_unencoded: "fontLibrary.glyphsUnencoded" = "Unencoded glyphs";
+        /// `{query}` the search field's text.
+        glyphs_matches: template "fontLibrary.glyphsMatches" = "Matches for “{query}”";
+        glyphs_empty: "fontLibrary.glyphsEmpty" = "No glyphs in this category";
+        glyphs_unavailable: "fontLibrary.glyphsUnavailable" = "This font's glyphs can't be shown: its file can't be read or is too large.";
+        glyphs_no_character: "fontLibrary.glyphsNoCharacter" = "No character maps to this glyph, so it can't be copied as text.";
+        /// `{text}` what was put on the clipboard.
+        glyphs_copied: template "fontLibrary.glyphsCopied" = "Copied “{text}”";
+        glyphs_menu: "fontLibrary.glyphsMenu" = "Glyph";
     }
 }
 

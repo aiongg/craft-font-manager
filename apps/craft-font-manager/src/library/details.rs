@@ -14,7 +14,7 @@ use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::Switch;
 use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
 use craft::ui::display::{Picture, PictureSize, Shade, Text};
-use craft::ui::layout_components::{Grid, Row};
+use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
 use craft::ui::primitives::{IconSpec, TextRun};
@@ -153,19 +153,19 @@ fn has_variable_face(snapshot: &Snapshot, family: &Family) -> bool {
     snapshot.faces_of(family).iter().any(|face| face.flags.contains(FaceFlags::VARIABLE))
 }
 
-/// The least height a bounded tab body gets, in points; the pane scrolls when the header leaves less.
-const BOUNDED_MIN: f32 = 240.0;
+/// The least share of the pane's visible height a bounded tab body fills under the header; with
+/// less room it takes the whole visible height and the pane scrolls the header away.
+const BOUNDED_SHARE: f32 = 0.5;
 
 /// Fills the rest of the pane's visible height under the tab strip. The pane's body scrolls and
-/// so offers unbounded height; a grid or an editor needs a fixed one, which is the viewport's
-/// bottom edge less where the body starts.
-fn bounded(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(BOUNDED_MIN);
-    let size = craft::egui::vec2(ui.available_width(), height);
-    ui.allocate_ui(size, |ui| {
-        ui.set_min_size(size);
-        body(ui);
-    });
+/// so offers unbounded height; a grid or an editor needs a fixed room, which also keeps it from
+/// handing its scrolling to the pane. The height comes from where the body starts in the pane's
+/// content, so it stays the same while the pane scrolls.
+fn bounded(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
+    let visible = ui.clip_rect().height();
+    let room = visible - (ui.cursor().top() - ui.min_rect().top());
+    let height = if room >= visible * BOUNDED_SHARE { room } else { visible };
+    Stack::new().fill_width().room_height(height).show(ui, |ui, _| body(ui));
 }
 
 /// The family's name in its own face at the page title's size, the close button, and under them

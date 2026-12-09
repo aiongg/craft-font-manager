@@ -4,6 +4,7 @@
 
 use craft::egui::Context;
 use craft::font_manager::FontsCommand;
+use craft::font_manager::glyphs::GlyphCell;
 use craft::ui::contract::{CommandSet, Tracked};
 use craft::ui::runtime::commands::{CommandState, CommandStates, FireSource, fire};
 use craft::ui::runtime::env::Label;
@@ -13,6 +14,7 @@ use super::activation::{Change, Target};
 use craft_font_activation::Request as ActivationRequest;
 
 use super::compare::MOST;
+use super::glyphs::{self, CopyWhat};
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
 use super::view::{SIZE_STEP, SIZES};
@@ -119,6 +121,13 @@ pub enum LibraryCommand {
     /// Go back from the comparison to the place shown before it.
     #[command(label = "Close Comparison", icon = "chevron_left", default = "Escape")]
     CloseComparison,
+    /// Put the character of the Glyphs tab's cell on the clipboard: the cell last activated or
+    /// whose menu was opened.
+    #[command(label = "Copy Character", icon = "copy")]
+    CopyGlyphCharacter,
+    /// Put the code point of the Glyphs tab's cell on the clipboard, as "U+0026".
+    #[command(label = "Copy Code Point", icon = "copy")]
+    CopyGlyphCodePoint,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -157,6 +166,8 @@ struct CompareKey {
     picked: bool,
     earlier: bool,
     later: bool,
+    /// The Glyphs tab's copy commands have a cell, and it has a character.
+    glyph: Option<bool>,
 }
 
 /// The command states the window hands the runtime each frame.
@@ -200,6 +211,7 @@ impl Commands {
                     later: at.is_some_and(|at| at + 1 < compare.members().len()),
                 }
             },
+            glyph: library.glyphs.target.map(|cell| matches!(cell, GlyphCell::Char(_))),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -247,6 +259,14 @@ impl Commands {
             states.set(LibraryCommand::MoveLaterInComparison, CommandState::new().enabled(compare.shown && compare.later));
             states.set(LibraryCommand::ClearComparison, CommandState::new().enabled(compare.members > 0));
             states.set(LibraryCommand::CloseComparison, CommandState::new().enabled(compare.shown));
+            let copy = match key.glyph {
+                Some(true) => CommandState::new(),
+                Some(false) => CommandState::new().enabled(false).hint(words.glyphs_no_character.as_str()),
+                None => CommandState::new().enabled(false),
+            };
+            for command in [LibraryCommand::CopyGlyphCharacter, LibraryCommand::CopyGlyphCodePoint] {
+                states.set(command, copy.clone());
+            }
         });
     }
 }
@@ -334,6 +354,12 @@ impl Library {
             }
             LibraryCommand::ClearComparison => self.clear_comparison(),
             LibraryCommand::CloseComparison => self.close_comparison(),
+            LibraryCommand::CopyGlyphCharacter | LibraryCommand::CopyGlyphCodePoint => {
+                let what = if command == LibraryCommand::CopyGlyphCharacter { CopyWhat::Character } else { CopyWhat::CodePoint };
+                if let Some(text) = self.glyphs.target.and_then(|cell| glyphs::copy_text(cell, what)) {
+                    self.ask(Action::CopyGlyph(text));
+                }
+            }
         }
     }
 }
