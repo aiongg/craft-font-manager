@@ -77,6 +77,7 @@ impl FontManager {
         let fonts = FontsView::new(ctx, &language);
         let mut library = Library::new(ctx, &language, settings.clone());
         library.set_collections(fonts.collections());
+        library.set_class_hints(fonts.class_hints());
         FontManager {
             ctx: ctx.clone(),
             host: Arc::new(host),

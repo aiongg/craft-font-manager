@@ -22,7 +22,7 @@ use craft_font_library::marks::{Field, Op, Rule, SmartFilter};
 use craft_font_library::traits::{
     TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names,
 };
-use craft_font_library::{ACTIVATION, MarkId, Problem, View, Warning};
+use craft_font_library::{ACTIVATION, Category, MarkId, Problem, View, Warning};
 
 use super::view::tag_word;
 use super::{Library, Place, describe};
@@ -44,15 +44,17 @@ pub enum Ask {
 }
 
 /// The fields a rule can look at, in the order the editor offers them.
-const FIELDS: [Field; 15] = [
+const FIELDS: [Field; 17] = [
     Field::Name,
     Field::Designer,
     Field::Foundry,
+    Field::Category,
     Field::Class,
     Field::AutoTag,
     Field::Tag,
     Field::Collection,
     Field::Folder,
+    Field::PrimaryScript,
     Field::Script,
     Field::Format,
     Field::Variable,
@@ -229,8 +231,10 @@ impl SmartFilterDialog {
         match field {
             Field::Class => CLASS_TAGS.iter().filter_map(|&bit| auto_tag(bit, words)).collect(),
             Field::AutoTag => tag_names().iter().filter_map(|&(bit, _)| auto_tag(bit, words)).collect(),
-            Field::Script => {
-                let mut scripts: Vec<(Label, &str)> = script_codes().map(|(code, _)| (words.script_name(code), code)).collect();
+            Field::Category => Category::ALL.iter().map(|&c| Entry::new(c.id().to_owned(), words.category_name(c).clone())).collect(),
+            Field::Script | Field::PrimaryScript => {
+                let name = |code| if *field == Field::Script { words.script_name(code) } else { words.main_script_name(code) };
+                let mut scripts: Vec<(Label, &str)> = script_codes().map(|(code, _)| (name(code), code)).collect();
                 scripts.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
                 scripts.into_iter().map(|(name, code)| Entry::new(code.to_owned(), name)).collect()
             }
@@ -463,12 +467,14 @@ fn field_word<'a>(field: &Field, words: &'a LibraryWords) -> &'a Label {
         Field::Name | Field::Other(_) => &words.smart_f_name,
         Field::Designer => &words.smart_f_designer,
         Field::Foundry => &words.smart_f_foundry,
-        Field::Class | Field::Category => &words.smart_f_class,
+        Field::Class => &words.smart_f_class,
+        Field::Category => &words.smart_f_category,
         Field::AutoTag => &words.smart_f_auto_tag,
         Field::Tag => &words.smart_f_tag,
         Field::Collection => &words.smart_f_collection,
         Field::Folder => &words.smart_f_folder,
-        Field::Script | Field::PrimaryScript => &words.smart_f_script,
+        Field::Script => &words.smart_f_script,
+        Field::PrimaryScript => &words.smart_f_main_script,
         Field::Format => &words.smart_f_format,
         Field::Variable => &words.smart_f_variable,
         Field::Favourite => &words.smart_f_favourite,

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use craft::settings::paths::{self, Portable, Probe, Rule};
 use craft::settings::{Location, Settings, SettingsStore, SharedSettings};
-use craft_font_library::Sort;
+use craft_font_library::{Category, Grouping, Sort};
 use serde::{Deserialize, Serialize};
 
 /// The settings folder's name, and the app's id in the Host.
@@ -157,9 +157,30 @@ pub struct LibraryView {
     pub align: SampleAlign,
     /// Families that cover a right-to-left script show that script's sentence, set from the right.
     pub rtl: bool,
-    /// An ISO 15924 script code: only families that cover it show, each in that script's
-    /// sentence. Empty shows every family.
+    /// An ISO 15924 script code: only families mainly for it show (or every family that covers
+    /// it, with `script_covers`), each in that script's sentence. Empty shows every family.
     pub script: String,
+    /// The script filter keeps every family that covers the script, not only those mainly for it.
+    pub script_covers: bool,
+    /// A category id ([`Category::id`]): only families of that category show. Empty shows every
+    /// category.
+    pub category: String,
+    /// Symbol, maths and emoji families show in All Fonts, the installed fonts and Recently Added.
+    pub show_non_text: bool,
+    /// How the families are grouped under headers.
+    pub group: GroupBy,
+}
+
+impl LibraryView {
+    /// The category filter, when its id names one.
+    pub fn category(&self) -> Option<Category> {
+        Category::from_id(&self.category)
+    }
+
+    /// Whether the script or the category filter narrows the families.
+    pub fn filtered(&self) -> bool {
+        !self.script.trim().is_empty() || self.category().is_some()
+    }
 }
 
 impl Default for LibraryView {
@@ -173,6 +194,10 @@ impl Default for LibraryView {
             align: SampleAlign::default(),
             rtl: false,
             script: String::new(),
+            script_covers: false,
+            category: String::new(),
+            show_non_text: false,
+            group: GroupBy::default(),
         }
     }
 }
@@ -212,6 +237,29 @@ pub enum SortBy {
     RecentlyAdded,
     /// The most styles first.
     Styles,
+}
+
+/// How the library's families are grouped, as `config.toml` spells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GroupBy {
+    /// One list, no headers.
+    None,
+    /// Under a header per category.
+    #[default]
+    Category,
+    /// Under a header per main script.
+    Script,
+}
+
+impl From<GroupBy> for Grouping {
+    fn from(group: GroupBy) -> Grouping {
+        match group {
+            GroupBy::None => Grouping::None,
+            GroupBy::Category => Grouping::Category,
+            GroupBy::Script => Grouping::Script,
+        }
+    }
 }
 
 impl From<SortBy> for Sort {

@@ -5,6 +5,7 @@
 use craft::font_manager::CATALOGS;
 use craft::i18n::I18n;
 use craft::ui::runtime::env::Label;
+use craft_font_library::Category;
 
 include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
@@ -438,8 +439,6 @@ craft::ui::words! {
         script_filter: "fontLibrary.scriptFilter" = "Script";
         all_scripts: "fontLibrary.allScripts" = "All scripts";
         script_option: template "fontLibrary.scriptOption" = "{name} ({count})";
-        script_notice: template "fontLibrary.scriptNotice" = "Showing only families that cover {script}.";
-        clear_script: "fontLibrary.clearScript" = "Show All Scripts";
         by_script: "fontLibrary.byScript" = "By Script";
         // OpenType features popover.
         features: "fontLibrary.features" = "Features";
@@ -533,10 +532,72 @@ craft::ui::words! {
         collection_count: template "fontLibrary.collectionCount" = "{installed}/{total}";
         /// The accessible name of `collection_count`.
         collection_count_name: template "fontLibrary.collectionCountName" = "{installed} of {total} families installed";
+        // Categories and main scripts: the toolbar's category select, the filter popover's
+        // grouping and hiding, the filter notice, group headers, details facts and smart filters.
+        category_filter: "fontLibrary.categoryFilter" = "Category";
+        all_categories: "fontLibrary.allCategories" = "All categories";
+        category_sans: "fontLibrary.categorySans" = "Sans serif";
+        category_serif: "fontLibrary.categorySerif" = "Serif";
+        category_slab: "fontLibrary.categorySlab" = "Slab";
+        category_mono: "fontLibrary.categoryMono" = "Mono";
+        category_script: "fontLibrary.categoryScript" = "Script & handwriting";
+        category_display: "fontLibrary.categoryDisplay" = "Display";
+        category_symbols: "fontLibrary.categorySymbols" = "Symbols & icons";
+        category_maths: "fontLibrary.categoryMaths" = "Maths";
+        category_emoji: "fontLibrary.categoryEmoji" = "Emoji";
+        category_other: "fontLibrary.categoryOther" = "Other";
+        main_japanese: "fontLibrary.mainJapanese" = "Japanese";
+        main_chinese: "fontLibrary.mainChinese" = "Chinese";
+        main_korean: "fontLibrary.mainKorean" = "Korean";
+        no_main_script: "fontLibrary.noMainScript" = "No main script";
+        group_by: "fontLibrary.groupBy" = "Group by";
+        group_none: "fontLibrary.groupNone" = "None";
+        group_category: "fontLibrary.groupCategory" = "Category";
+        group_script: "fontLibrary.groupScript" = "Main script";
+        show_non_text: "fontLibrary.showNonText" = "Show symbol, maths and emoji fonts";
+        script_covers: "fontLibrary.scriptCovers" = "Also fonts that support the script";
+        /// `{filters}` the script and category shown, such as "Greek · Serif".
+        filter_notice: template "fontLibrary.filterNotice" = "Showing {filters} fonts";
+        clear_filters: "fontLibrary.clearFilters" = "Clear Filters";
+        hidden_families: count "fontLibrary.hiddenFamilies" = "{n} symbol, maths or emoji font hidden" | "{n} symbol, maths and emoji fonts hidden";
+        shown_now: count "fontLibrary.shownNow" = "{n} family shown" | "{n} families shown";
+        fact_category: "fontLibrary.factCategory" = "Category";
+        fact_main_script: "fontLibrary.factMainScript" = "Main script";
+        smart_f_category: "fontLibrary.smartFCategory" = "Category";
+        smart_f_main_script: "fontLibrary.smartFMainScript" = "Main script";
     }
 }
 
 impl LibraryWords {
+    /// The display name of `category`.
+    pub fn category_name(&self, category: Category) -> &Label {
+        match category {
+            Category::Sans => &self.category_sans,
+            Category::Serif => &self.category_serif,
+            Category::Slab => &self.category_slab,
+            Category::Mono => &self.category_mono,
+            Category::ScriptHandwriting => &self.category_script,
+            Category::Display => &self.category_display,
+            Category::Symbols => &self.category_symbols,
+            Category::Maths => &self.category_maths,
+            Category::Emoji => &self.category_emoji,
+            Category::Other => &self.category_other,
+        }
+    }
+
+    /// The display name of the ISO 15924 script `code` as a family's main script: the CJK scripts
+    /// a main script is told by name their language (Hiragana Japanese, Han Chinese, Hangul
+    /// Korean); an empty code is no main script.
+    pub fn main_script_name(&self, code: &str) -> Label {
+        match code {
+            "" => self.no_main_script.clone(),
+            "Hira" => self.main_japanese.clone(),
+            "Hani" => self.main_chinese.clone(),
+            "Hang" => self.main_korean.clone(),
+            _ => self.script_name(code),
+        }
+    }
+
     /// The display name of the ISO 15924 script `code`; a code without a name shows as itself.
     pub fn script_name(&self, code: &str) -> Label {
         let name = match code {

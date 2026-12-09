@@ -2,28 +2,31 @@
 //! families or the Fonts panel, all under a veil that takes folders dropped on the window.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, ItemSource};
 use craft::egui::{Id, Ui};
 use craft::font_manager::Tab;
+use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Link;
-use craft::ui::contract::{Bind, CollectionEvent, Gap, ListDrag, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{
+    Bind, CollectionEvent, Gap, ListDrag, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, announce,
+};
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
 use craft::ui::popover::DropVeil;
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::StyleCx;
-use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent, TileZoom};
+use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridEvent, GridZoom, Tile, TileGrid, TileGroup, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_COLOUR, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC,
     TAG_LIGHT, TAG_MONO, TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
 };
-use craft_font_library::{FaceId, Family, FamilyKey, MarkId, Results, SidebarItem, Snapshot, View};
+use craft_font_library::{FaceId, Family, FamilyKey, Group, GroupKey, MarkId, Results, SidebarItem, Snapshot, View};
 
 use super::activation::{Change, Target};
 use super::cards::{Card, Shape};
@@ -150,6 +153,11 @@ impl Families {
         self.results.keys(&self.snapshot)
     }
 
+    /// The runs of families under one header, when the families are grouped.
+    pub(super) fn groups(&self) -> &[Group] {
+        self.results.groups()
+    }
+
     pub(super) fn family(&self, at: usize) -> Option<&Family> {
         self.results.indices().get(at).and_then(|&i| self.snapshot.families.get(i as usize))
     }
@@ -187,8 +195,14 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     sidebar_matches(ui, library, words);
     let size = library.view.size;
     library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
-    script_notice(ui, library, words);
+    filter_notice(ui, library, words);
     let families = library.families();
+    let hidden = library.facet_counts().hidden as usize;
+    if library.hidden != hidden {
+        library.hidden = hidden;
+        ui.ctx().request_repaint();
+    }
+    announce_count(ui, library, words, families.len());
     library.refresh_sources(words);
     let snapshot = Arc::clone(&families.snapshot);
     let view = library.view.clone();
@@ -224,6 +238,8 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         Layout::Tiles => grid.card().card_text(CardText::Library),
         Layout::List => grid,
     };
+    let groups = tile_groups(&families, &library.closed_groups, words, format);
+    let grid = if groups.is_empty() { grid } else { grid.groups(&groups).collapsible() };
     let in_tag = matches!(shown, View::Tag(_));
     let marks = FamilyMarks::cached(&mut library.marks_cache, &mut library.marks, &shown, &families);
     let activation = Arc::clone(library.activation.index());
@@ -243,10 +259,22 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         index,
         sources: &library.sources,
     };
-    let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
+    // By key: with group headers the item's position counts the header rows too.
+    let out = grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| families.family(at)) {
         Some(family) => card.tile(family),
         None => Tile::new(Label::Empty),
     });
+    for event in &out.events {
+        if let GridEvent::GroupOpen { group, open } = event
+            && let Some(run) = families.groups().get(*group)
+        {
+            if *open {
+                library.closed_groups.remove(&run.key);
+            } else {
+                library.closed_groups.insert(run.key);
+            }
+        }
+    }
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {
         // The sample bar read the old counts before this pass changed them.
@@ -281,19 +309,57 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     marks_ui::family_menu(ui, library, &snapshot, out.response.menu.as_ref(), &out.response.response, words);
 }
 
-/// The notice that says the script filter is on, with a way to clear it.
-fn script_notice(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    if library.view.script.trim().is_empty() {
+/// The headers over the runs of grouped families: each names its category or main script and
+/// how many families it holds, and is keyed by a family key no family has.
+fn tile_groups(families: &Families, closed: &HashSet<GroupKey>, words: &LibraryWords, format: &Format) -> Vec<TileGroup<FamilyKey>> {
+    families
+        .groups()
+        .iter()
+        .map(|run| {
+            let (id, title) = match run.key {
+                GroupKey::Category(category) => (category.id(), words.category_name(category).clone()),
+                GroupKey::Script(code) => (code, words.main_script_name(code)),
+            };
+            let kind = if matches!(run.key, GroupKey::Category(_)) { "category" } else { "script" };
+            let key = FamilyKey(Arc::from(format!("\u{1}group:{kind}:{id}")));
+            let n = run.count as u64;
+            TileGroup::new(key, run.start, run.count, title.as_str())
+                .detail(words.shown_families.text(n, &format.integer(n)).to_string())
+                .open(!closed.contains(&run.key))
+        })
+        .collect()
+}
+
+/// Says how many families show when the script, category, covering or hiding filters change.
+fn announce_count(ui: &Ui, library: &mut Library, words: &LibraryWords, shown: usize) {
+    let view = &library.view;
+    let filters = (view.script.clone(), view.category.clone(), view.script_covers, view.show_non_text);
+    if library.announced.as_ref() == Some(&filters) {
         return;
     }
-    let name = words.script_name(&library.view.script);
-    let out = Notice::new(Tone::Info, words.script_notice.fill(&[("script", name.as_str())]))
-        .layout(NoticeLayout::Bar)
-        .action(NoticeAction::new(words.clear_script.clone()))
-        .show(ui);
-    if out.action == Some(0) {
-        library.view.script.clear();
+    if library.announced.is_some() {
+        let n = shown as u64;
+        announce(ui.ctx(), words.shown_now.text(n, &Env::of(ui).format().integer(n)).to_string(), Politeness::Polite);
     }
+    library.announced = Some(filters);
+}
+
+/// The notice that says the script or category filter is on, with a way to clear them.
+fn filter_notice(ui: &mut Ui, library: &Library, words: &LibraryWords) {
+    if !library.view.filtered() {
+        return;
+    }
+    let view = &library.view;
+    let script = Some(view.script.trim()).filter(|code| !code.is_empty()).map(|code| {
+        let canonical = craft_font_library::traits::script_codes().map(|(name, _)| name).find(|name| name.eq_ignore_ascii_case(code)).unwrap_or(code);
+        if view.script_covers { words.script_name(canonical) } else { words.main_script_name(canonical) }
+    });
+    let category = view.category().map(|category| words.category_name(category).clone());
+    let names: Vec<&str> = script.iter().chain(category.iter()).map(Label::as_str).collect();
+    Notice::new(Tone::Info, words.filter_notice.fill(&[("filters", &names.join(words.detail_join.as_str()))]))
+        .layout(NoticeLayout::Bar)
+        .action(NoticeAction::command(LibraryCommand::ClearFilters))
+        .show(ui);
 }
 
 /// Whether `view` lists only families with a face in the library's folders, so it stays empty

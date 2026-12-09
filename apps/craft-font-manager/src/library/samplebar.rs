@@ -1,5 +1,5 @@
 //! The sample bar under the library: the sample text every family shows, how many families the
-//! view shows and how many are selected (or how far the library has read its folders), and the
+//! view shows, hides and has selected (or how far the library has read its folders), and the
 //! Samples menu.
 
 use craft::egui::Ui;
@@ -19,7 +19,7 @@ use crate::words::LibraryWords;
 pub fn version(library: &Library) -> u64 {
     let (shown, selected) = library.shown;
     let progress = library.status().progress.map_or(0, |p| (p.done as u64) << 32 | p.total as u64);
-    ((shown as u64) << 32 | selected as u64) ^ progress.rotate_left(16)
+    ((shown as u64) << 32 | selected as u64) ^ progress.rotate_left(16) ^ (library.hidden as u64).rotate_left(48)
 }
 
 /// Shows the sample bar.
@@ -31,6 +31,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let counts = progress.is_none().then(|| {
         let (shown, selected) = (library.shown.0 as u64, library.shown.1 as u64);
         let mut text = words.shown_families.text(shown, &format.integer(shown)).to_string();
+        let hidden = library.hidden as u64;
+        if hidden > 0 {
+            text.push_str(words.detail_join.as_str());
+            text.push_str(&words.hidden_families.text(hidden, &format.integer(hidden)));
+        }
         if selected > 0 {
             text.push_str(words.detail_join.as_str());
             text.push_str(&words.selected_families.text(selected, &format.integer(selected)));

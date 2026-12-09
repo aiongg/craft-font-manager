@@ -13,7 +13,7 @@ use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::text::NumberField;
 use craft::ui::value_drag::Slider;
-use craft_font_library::Snapshot;
+use craft_font_library::Category;
 use craft_font_library::traits::script_codes;
 
 use super::commands::LibraryCommand;
@@ -25,7 +25,7 @@ use crate::words::LibraryWords;
 
 /// Shows the toolbar over the families, and the selection bar under it.
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    let scripts = script_entries(&library.snapshot, &library.view.script, words);
+    let (scripts, categories) = filter_entries(library, words);
     let view = &mut library.view;
     Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         let layouts = [
@@ -33,16 +33,19 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
         ];
         Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
-        sample_controls(ui, words, view, Some(&scripts));
+        sample_controls(ui, words, view, Some((&scripts, &categories)));
     });
     selection_bar(ui, library, words);
 }
 
+/// The entries of the script and category selects.
+pub(super) type Filters<'a> = (&'a [Entry<String>], &'a [Entry<String>]);
+
 /// The controls of the samples' colours, alignment, direction and size, which the comparison
-/// shares, and the script filter for a library view when `scripts` are given. On a bar too short
-/// for them the size's slider leaves first, whole, then the script filter; the size's field and
-/// Reset stay, and the bar keeps one line.
-pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, scripts: Option<&[Entry<String>]>) {
+/// shares, and the script and category filters for a library view when their entries are given in
+/// `filters`. On a bar too short for them the size's slider leaves first, whole, then the filters;
+/// the size's field and Reset stay, and the bar keeps one line.
+pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, filters: Option<Filters<'_>>) {
     // The closed select shows the alignment's icon alone; the list and the accessible value name it.
     let aligns = [
         Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")).closed_label(Label::Empty),
@@ -52,9 +55,10 @@ pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut Libr
     ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
     Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
     ToggleButton::new(words.rtl.clone(), Bind::bound(&mut view.rtl)).show(ui);
-    if let Some(scripts) = scripts {
+    if let Some((scripts, categories)) = filters {
         Row::new().fit_rank(1).show(ui, |ui, _| {
             Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), scripts).look(SelectLook::Fitted).show(ui);
+            Select::new(words.category_filter.clone(), Bind::bound(&mut view.category), categories).look(SelectLook::Fitted).show(ui);
         });
     }
     let mut size = f64::from(view.size);
@@ -72,19 +76,36 @@ pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut Libr
     IconButton::command(IconId::new("reset"), LibraryCommand::ResetPreview).show(ui);
 }
 
-/// The script select's entries: all scripts, then each script some family covers, by name with the
-/// number of families, and the chosen script even when no family covers it.
-fn script_entries(snapshot: &Snapshot, chosen: &str, words: &LibraryWords) -> Vec<Entry<String>> {
-    let mut entries = vec![Entry::new(String::new(), words.all_scripts.clone())];
-    for (code, bit) in script_codes() {
-        let count = snapshot.families.iter().filter(|family| family.scripts & bit != 0).count() as u64;
-        if count == 0 && !code.eq_ignore_ascii_case(chosen) {
+/// The entries of the script and category selects: all scripts or categories, then each one by
+/// name with the number of families choosing it would show, and the chosen one even when it
+/// would show none. Scripts are main scripts unless the filter keeps every family that covers one.
+fn filter_entries(library: &mut Library, words: &LibraryWords) -> (Vec<Entry<String>>, Vec<Entry<String>>) {
+    if library.view.category().is_none() {
+        library.view.category.clear();
+    }
+    let (script, category, covers) = (library.view.script.clone(), library.view.category(), library.view.script_covers);
+    let counts = library.facet_counts();
+    let option = |value: &str, name: &Label, count: u32| {
+        Entry::new(value.to_owned(), words.script_option.fill(&[("name", name.as_str()), ("count", &count.to_string())]))
+    };
+    let mut scripts = vec![option("", &words.all_scripts, counts.any_script)];
+    for (code, _) in script_codes() {
+        let count = counts.script(code);
+        if count == 0 && !code.eq_ignore_ascii_case(&script) {
             continue;
         }
-        let label = words.script_option.fill(&[("name", words.script_name(code).as_str()), ("count", &count.to_string())]);
-        entries.push(Entry::new(code.to_owned(), label));
+        let name = if covers { words.script_name(code) } else { words.main_script_name(code) };
+        scripts.push(option(code, &name, count));
     }
-    entries
+    let mut categories = vec![option("", &words.all_categories, counts.any_category)];
+    for each in Category::ALL {
+        let count = counts.category(each);
+        if count == 0 && category != Some(each) {
+            continue;
+        }
+        categories.push(option(each.id(), words.category_name(each), count));
+    }
+    (scripts, categories)
 }
 
 /// The bar of what the selection can do, shown while two or more families are selected.
