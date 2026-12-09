@@ -3,11 +3,13 @@
 //! Styles and Info tabs.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft::behavior::{ColumnWidth, IconId, Mixed, Selection, SelectionChange, keyed};
 use craft::egui::{Context, Ui};
+use craft::font_store::{Caller, FontStore, InstalledFamily};
 use craft::i18n::{DateStyle, DateTime, TimeZone};
 use craft::theme::variant::{Emphasis, Tone, Variant};
 use craft::ui::buttons::{Button, IconButton};
@@ -26,7 +28,7 @@ use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use craft::ui::text::SelectableText;
 use craft_font_library::traits::script_codes;
-use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, Snapshot, View};
+use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, Origin, Snapshot, View};
 
 use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
@@ -106,8 +108,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let mut picked_tab = None;
     let mut preview = std::mem::take(&mut library.details.preview);
     preview.of(&key);
+    let collection = library.collections.of(&snapshot, family);
     Panel::new(words.details.clone()).show(ui, |ui, _| {
-        header(ui, library, &snapshot, family, &words);
+        header(ui, library, &snapshot, family, collection.as_deref(), &words);
         Section::new(words.details_about.clone()).initially_open(true).show(ui, |ui, _| about(ui, library, &snapshot, family, &words));
         activation_line(ui, library, &snapshot, family, &words);
         marks(ui, library, &snapshot, family, &words);
@@ -189,7 +192,7 @@ fn bounded(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
 
 /// The family's name in its own face at the page title's size, the close button, and under them
 /// how many styles it has and where they are.
-fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, collection: Option<&str>, words: &LibraryWords) {
     let env = Env::of(ui);
     let title = env.tokens.typography.get(TypeRole::PageTitle);
     let band = title.size * NAME_BAND;
@@ -215,10 +218,62 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
     });
     let count = u64::from(family.faces.end - family.faces.start);
     let mut subtitle = words.styles.text(count, &env.format().integer(count)).to_string();
-    if let Some(place) = place_of(library, snapshot, family, words) {
+    if let Some(place) = collection.map(str::to_owned).or_else(|| place_of(library, snapshot, family, words)) {
         subtitle = format!("{subtitle}{}{place}", words.detail_join.as_str());
     }
     Text::new(subtitle).shade(Shade::Muted).show(ui);
+}
+
+/// The collections web downloads came from: the font store's record of the families it
+/// installed, read again for each snapshot, and each collection's display name.
+pub struct Collections {
+    /// The display name of each source ID.
+    pub names: Arc<HashMap<String, String>>,
+    store_dir: Option<PathBuf>,
+    /// The snapshot generation and family of the last answer, and the answer.
+    last: Option<(u64, FamilyKey, Option<String>)>,
+}
+
+impl Collections {
+    /// The collections of the font store in `store_dir`, with no names until
+    /// [`Library::set_collections`] gives them.
+    pub fn new(store_dir: Option<PathBuf>) -> Collections {
+        Collections { names: Arc::default(), store_dir, last: None }
+    }
+
+    /// The display name of the collection a web download `family` came from; `None` for other
+    /// families and while the store or the names don't say.
+    pub fn of(&mut self, snapshot: &Snapshot, family: &Family) -> Option<String> {
+        if family.installed_origin() != Some(Origin::Store) || self.names.is_empty() {
+            return None;
+        }
+        if let Some((generation, key, answer)) = &self.last
+            && *generation == snapshot.generation
+            && *key == family.key
+        {
+            return answer.clone();
+        }
+        let dir = self.store_dir.as_deref()?;
+        let installed = FontStore::new(dir.to_path_buf(), Caller::User).installed();
+        let paths: Vec<&Path> = snapshot
+            .faces_of(family)
+            .iter()
+            .flat_map(|face| snapshot.copies(face))
+            .filter_map(|copy| snapshot.files.get(copy.file as usize))
+            .map(|file| file.key.path.as_path())
+            .collect();
+        let answer = source_of(&installed, dir, &family.name, &paths).and_then(|source| self.names.get(source)).cloned();
+        self.last = Some((snapshot.generation, family.key.clone(), answer.clone()));
+        answer
+    }
+}
+
+/// The source ID of the store family among `installed` that holds one of `paths`, else of the one
+/// named `name` (the store's copy in the system's font folder is outside `dir`).
+fn source_of<'a>(installed: &'a [InstalledFamily], dir: &Path, name: &str, paths: &[&Path]) -> Option<&'a str> {
+    let lower = name.to_lowercase();
+    let by_path = installed.iter().find(|f| paths.iter().any(|path| path.starts_with(dir.join(&f.dir))));
+    by_path.or_else(|| installed.iter().find(|f| f.family.to_lowercase() == lower)).map(|f| f.source.as_str())
 }
 
 /// Where the family's files are: the library folder of its first face's preferred copy,
@@ -482,5 +537,34 @@ fn info(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords)
             (&words.fact_checks, findings),
         ];
         Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| fact_grid(ui, &facts));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(family: &str, source: &str, dir: &str) -> InstalledFamily {
+        InstalledFamily {
+            family: family.to_owned(),
+            source: source.to_owned(),
+            dir: dir.to_owned(),
+            license: "OFL".to_owned(),
+            license_file: None,
+            files: Vec::new(),
+            available_to_all: None,
+        }
+    }
+
+    #[test]
+    fn a_web_download_s_collection_follows_its_folder_in_the_store_before_its_name() {
+        let store = Path::new("/fonts/store");
+        let families = [installed("Inter", "google/fonts", "google-fonts/inter"), installed("Inter", "notofonts", "noto/inter")];
+        let in_noto = store.join("noto/inter/Inter.ttf");
+        assert_eq!(source_of(&families, store, "Inter", &[in_noto.as_path()]), Some("notofonts"));
+        // The store's copy in the system's font folder is found by its name.
+        let copy = Path::new("/home/fonts/Craft-Inter.ttf");
+        assert_eq!(source_of(&families, store, "inter", &[copy]), Some("google/fonts"));
+        assert_eq!(source_of(&families, store, "Other", &[copy]), None);
     }
 }
