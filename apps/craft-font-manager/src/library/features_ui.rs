@@ -17,13 +17,13 @@ use craft::ui::layout::{GridFit, empty_cell};
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::popover::Popover;
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Env, Label};
 use craft::ui::sections::Section;
 use craft::ui::style::{DataColor, TypeRole};
 use craft_font_library::{FaceFacts, FaceId, FamilyKey, Snapshot};
 
 use super::Library;
-use super::faces::{FaceLoader, Sample, Shown, paint_name, sample_face};
+use super::faces::{FaceLoader, Sample, Shown, paint_name, sample_face, text_width};
 use super::facts_cache::Facts;
 use super::preview::{Preview, Tag};
 use crate::words::LibraryWords;
@@ -247,6 +247,15 @@ const TAB_COLUMNS: [ColumnWidth; 3] = [ColumnWidth::Content, ColumnWidth::Conten
 /// The Features tab's body: each group of `list` under its title, a row to a feature, writing the
 /// choices into `features`. The samples are drawn in `faces`.
 pub fn tab_body(ui: &mut Ui, words: &LibraryWords, list: &[Entry], features: &mut BTreeMap<Tag, u32>, faces: &SampleFaces<'_>) {
+    // The samples take what the names and tags leave of the pane's width, estimated from the
+    // longest name; each pair of samples is cut to fit it.
+    let tokens = Env::of(ui).tokens.clone();
+    let label = tokens.typography.get(TypeRole::Label).size;
+    let caption = tokens.typography.get(TypeRole::Caption).size;
+    let names = list.iter().map(|entry| name_of(words, entry).as_str().chars().count()).max().unwrap_or(0);
+    let taken = (names as f32 * label + 4.0 * caption) * AVERAGE_ADVANCE + CHECKBOX_AND_GAPS * tokens.space.gap.tight;
+    let height = tokens.size.thumb.md;
+    let ratio = ((ui.available_width() - taken) / height).max(MIN_ASPECT);
     let mut start = 0;
     while start < list.len() {
         let group = list[start].group;
@@ -260,7 +269,7 @@ pub fn tab_body(ui: &mut Ui, words: &LibraryWords, list: &[Entry], features: &mu
                     }
                     Text::new(String::from_utf8_lossy(&entry.tag).into_owned()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                     match &entry.sample {
-                        Some(sample) => sample_picture(ui, faces, sample, entry.tag, ThumbSize::Medium),
+                        Some(sample) => sample_picture(ui, faces, sample, entry.tag, ratio, ThumbSize::Medium),
                         None => empty_cell(ui),
                     }
                 }
@@ -271,9 +280,9 @@ pub fn tab_body(ui: &mut Ui, words: &LibraryWords, list: &[Entry], features: &mu
 }
 
 /// A feature's sample as a picture of `size`.
-fn sample_picture(ui: &mut Ui, faces: &SampleFaces<'_>, sample: &(String, FaceId), tag: Tag, size: ThumbSize) {
+fn sample_picture(ui: &mut Ui, faces: &SampleFaces<'_>, sample: &(String, FaceId), tag: Tag, ratio: f32, size: ThumbSize) {
     // Decorative: the checkbox or switch beside it carries the name.
-    Picture::painter("", ThumbAspect::from_ratio(SAMPLE_ASPECT), |cx, rect| paint_sample(cx, rect, faces, sample, tag))
+    Picture::painter("", ThumbAspect::from_ratio(ratio), |cx, rect| paint_sample(cx, rect, faces, sample, tag))
         .extent(PictureSize::Thumb(size))
         .show(ui);
 }
@@ -291,8 +300,47 @@ const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::Content];
 const SAMPLE_ASPECT: f32 = 8.0;
 /// The size of a sample's type, as a share of its band's height.
 const SAMPLE_SHARE: f32 = 0.75;
+/// A character's average advance, as a share of its type size.
+const AVERAGE_ADVANCE: f32 = 0.55;
+/// The checkbox, the gaps between columns and the section's inset, in units of the tight gap.
+const CHECKBOX_AND_GAPS: f32 = 9.0;
+/// The narrowest a tab sample's aspect gets, so a narrow pane still shows a few characters.
+const MIN_ASPECT: f32 = 3.0;
+/// The fewest characters a cut sample keeps before its type is set smaller.
+const MIN_CHARS: usize = 3;
+/// The size of a sample set smaller to fit, as a share of the size it is first tried at.
+const SMALL_SHARE: f32 = 0.6;
 /// Between the sample without the feature and the sample with it.
 const ARROW: &str = "→";
+
+/// `text` cut to the longest start that `fits`, whole words dropped from the end first, then
+/// characters, keeping at least `min_chars`; none when even that does not fit.
+fn cut_to_fit(text: &str, min_chars: usize, fits: impl Fn(&str) -> bool) -> Option<String> {
+    let min_chars = min_chars.min(text.chars().count());
+    if fits(text) {
+        return Some(text.to_owned());
+    }
+    let mut kept = text.trim_end();
+    while let Some(at) = kept.rfind(char::is_whitespace) {
+        let shorter = kept[..at].trim_end();
+        if shorter.chars().count() < min_chars {
+            break;
+        }
+        kept = shorter;
+        if fits(kept) {
+            return Some(kept.to_owned());
+        }
+    }
+    let mut chars: Vec<char> = kept.chars().collect();
+    while chars.len() > min_chars {
+        chars.pop();
+        let part: String = chars.iter().collect();
+        if fits(&part) {
+            return Some(part);
+        }
+    }
+    None
+}
 
 /// Draws `text` in `face` across `rect`: on the left without `tag`, on the right with it, an arrow
 /// between, in either reading direction as a diagram of the change. Draws nothing until the face has loaded.
@@ -309,14 +357,28 @@ fn paint_sample(
     let ink = DataColor::new(style.color(style.tokens.color.text.normal).egui());
     let muted = DataColor::new(style.color(style.tokens.color.text.muted).egui());
     let band = rect.height();
-    // The type sits a little inside the band, so tall faces keep their size.
-    let size = band * SAMPLE_SHARE;
     let arrow = band;
     let half = (rect.width() - arrow) / 2.0;
+    let (off, on) = ([(tag, 0)], [(tag, 1)]);
+    // The type sits a little inside the band, so tall faces keep their size. Where the sample does
+    // not fit the room in full it is cut, then set smaller, and cut again.
+    let (font_ref, off_ref, on_ref) = (&font, &off, &on);
+    let fits = |size: f32| {
+        move |part: &str| {
+            let width = |features: &[(Tag, u32)]| text_width(painter, Sample { features, ..Sample::new(part, font_ref, size, ink) });
+            width(off_ref) <= half && width(on_ref) <= half
+        }
+    };
+    let mut size = band * SAMPLE_SHARE;
+    let cut = cut_to_fit(text, MIN_CHARS, fits(size)).or_else(|| {
+        size *= SMALL_SHARE;
+        cut_to_fit(text, MIN_CHARS, fits(size))
+    });
+    let cut = cut.unwrap_or_else(|| text.chars().take(MIN_CHARS).collect());
+    let text = cut.as_str();
     let start = Rect::from_min_size(rect.min, craft::egui::vec2(half, band));
     let middle = Rect::from_min_size(Pos2::new(rect.left() + half, rect.top()), craft::egui::vec2(arrow, band));
     let end = Rect::from_min_size(Pos2::new(rect.left() + half + arrow, rect.top()), craft::egui::vec2(half, band));
-    let (off, on) = ([(tag, 0)], [(tag, 1)]);
     paint_name(painter, start, Sample { features: &off, ..Sample::new(text, &font, size, ink) });
     let interface = FontRef::proportional();
     paint_name(painter, middle, Sample::new(ARROW, &interface, size, muted));
@@ -355,7 +417,7 @@ pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], featur
                             set(features, entry.tag, now);
                         }
                         match &entry.sample {
-                            Some(sample) => sample_picture(ui, faces, sample, entry.tag, ThumbSize::Small),
+                            Some(sample) => sample_picture(ui, faces, sample, entry.tag, SAMPLE_ASPECT, ThumbSize::Small),
                             None => empty_cell(ui),
                         }
                     }
@@ -373,6 +435,16 @@ pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], featur
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sample_is_cut_by_words_then_characters_down_to_a_few_characters() {
+        let width = |limit: usize| move |text: &str| text.chars().count() <= limit;
+        assert_eq!(cut_to_fit("H2O x2", 3, width(9)).as_deref(), Some("H2O x2"));
+        assert_eq!(cut_to_fit("1/2 3/4 5/6", 3, width(8)).as_deref(), Some("1/2 3/4"));
+        assert_eq!(cut_to_fit("0123456", 3, width(5)).as_deref(), Some("01234"));
+        assert_eq!(cut_to_fit("0123456", 3, width(2)), None);
+        assert_eq!(cut_to_fit("ab", 3, width(1)), None);
+    }
 
     #[test]
     fn a_figure_style_turns_off_its_pair() {
