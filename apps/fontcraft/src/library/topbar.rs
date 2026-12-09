@@ -35,22 +35,28 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let in_library = matches!(library.place, Place::Library(_));
     let mut ask = None;
-    Bar::new(words.top_bar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).align(RowAlign::Center).show(ui, |ui, _| {
-        ToggleButton::command(LibraryCommand::ToggleSidebar).icon(IconId::new("panel_left")).icon_only().show(ui);
-        TextField::search(words.search.clone(), Bind::bound(&mut library.search))
-            .placeholder(words.search_hint.clone())
-            .id(search_id())
-            .enabled(in_library)
-            .show(ui);
-        let filter =
-            IconButton::new(IconId::new("sort")).label(words.sort_filter.clone()).selected(changed(&library.view)).enabled(in_library).show(ui);
-        if filter.clicked() {
-            library.topbar.filter_open = !library.topbar.filter_open;
-        }
-        if let Some(action) = filter_popover(ui, library, &words, &filter) {
-            ask = Some(action);
-        }
-    });
+    Bar::new(words.top_bar.clone(), BarKind::Tool)
+        .tab_stops()
+        .gap(Gap::Item)
+        .align(RowAlign::Center)
+        .leading(|ui, _| {
+            ToggleButton::command(LibraryCommand::ToggleSidebar).icon(IconId::new("panel_left")).icon_only().show(ui);
+        })
+        .show(ui, |ui, _| {
+            TextField::search(words.search.clone(), Bind::bound(&mut library.search))
+                .placeholder(words.search_hint.clone())
+                .id(search_id())
+                .enabled(in_library)
+                .show(ui);
+            let filter =
+                IconButton::new(IconId::new("sort")).label(words.sort_filter.clone()).selected(changed(&library.view)).enabled(in_library).show(ui);
+            if filter.clicked() {
+                library.topbar.filter_open = !library.topbar.filter_open;
+            }
+            if let Some(action) = filter_popover(ui, library, &words, &filter) {
+                ask = Some(action);
+            }
+        });
     if let Some(action) = ask {
         library.ask(action);
     }
