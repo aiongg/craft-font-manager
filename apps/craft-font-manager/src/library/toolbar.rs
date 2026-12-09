@@ -5,20 +5,22 @@
 //! selected, the selection bar sits under those. The two lines and the chips are compact bars,
 //! their controls at the small size, so the families get the room.
 
-use craft::behavior::IconId;
+use craft::behavior::{Flow, IconId};
 use craft::egui::Ui;
-use craft::i18n::Format;
+use craft::i18n::{Direction, Format};
+use craft::theme::Variant;
+use craft::theme::variant::{Emphasis, Tone};
 use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
-use craft::ui::buttons::{Button, FILLED, IconButton, Link, ToggleButton};
+use craft::ui::buttons::{Button, IconButton, Link, ToggleButton};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, Trigger, clicked};
-use craft::ui::display::Divider;
+use craft::ui::display::{Badge, Divider};
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
-use craft::ui::text::{NumberField, TextField};
+use craft::ui::text::{ChipWords, NumberField, TextField};
 use craft::ui::value_drag::Slider;
 
 use super::commands::LibraryCommand;
@@ -46,25 +48,29 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     selection_bar(ui, library, words);
 }
 
-/// The chips of the filters set, one per choice, each taking its choice out, then Clear All;
-/// nothing while no filter is set. Focus moves from a chip that goes to the next one, or to Clear
-/// All after the last, and to the families when the row goes.
+/// The chips of the filters set, one per choice, each a soft accent badge whose end holds the
+/// button that takes its choice out, then Clear All; nothing while no filter is set. Focus moves
+/// from a chip's button that goes to the next one, or to Clear All after the last, and to the
+/// families when the row goes.
 fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if !library.view.filtered() {
         return;
     }
     let chosen = super::filters::chosen(library, words);
+    let chip_words = Env::of(ui).words::<ChipWords>().clone();
+    let rtl = Env::of(ui).direction == Direction::Rtl;
     let mut removed = None;
     let mut clear = false;
     Bar::new(words.filter_chips.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         for (at, (choice, name)) in chosen.iter().enumerate() {
-            let chip = Button::new(name.clone())
-                .variant(FILLED)
-                .trailing_icon(IconId::new("close"))
-                .description(words.remove_filter.as_str())
+            let pill = Badge::new(name.clone()).variant(Variant::look(Emphasis::Soft, Tone::Accent)).end_mark().show(ui).rect;
+            // The badge keeps a square as high as itself at its end for the remove button.
+            let (mark, _) = Flow::new(pill, rtl).take_end(pill.height());
+            let remove = IconButton::new(IconId::new("close"))
+                .label(chip_words.remove.fill(&[("name", name.as_str())]))
                 .id_salt(("filter-chip", format!("{choice:?}")));
-            let chip = if removed.is_some_and(|gone| gone + 1 == at) { chip.request_focus(FocusRequest::Take) } else { chip };
-            if chip.show(ui).clicked() {
+            let remove = if removed.is_some_and(|gone| gone + 1 == at) { remove.request_focus(FocusRequest::Take) } else { remove };
+            if remove.show_at(ui, mark).clicked() {
                 removed = Some(at);
             }
         }
