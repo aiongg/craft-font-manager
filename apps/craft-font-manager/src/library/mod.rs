@@ -539,7 +539,8 @@ impl Library {
             Place::Library(view) => view.clone(),
             Place::Catalogue { .. } | Place::Compare => View::All,
         };
-        let request = Request { view, query: self.search.clone(), sort: self.view.sort.into(), script: self.view.script.clone() };
+        let request =
+            Request { view, query: self.search.clone(), sort: self.view.sort.into(), script: self.view.script.clone(), ..Request::default() };
         let results = self.query.results(&self.snapshot, &self.marks, &request);
         match &self.families {
             Some(families) if families.holds(&results) => families.clone(),

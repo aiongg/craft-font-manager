@@ -4,14 +4,14 @@ use std::time::Instant;
 
 use craft::i18n::Folder;
 
-use super::{QueryEngine, Request, Sort, View};
+use super::{GroupKey, Grouping, QueryEngine, Request, Sort, View};
 use crate::activity::{ActivationIndex, FaceActivity};
-use crate::face::{FaceFlags, ScannedFace};
+use crate::face::{FaceFlags, FamilyKey, ScannedFace};
 use crate::id::{FaceId, FileKey, Stamp};
 use crate::marks::{Field, MarkId, MarksStore, Op, Rule};
 use crate::scan::FileEntry;
-use crate::snapshot::Snapshot;
-use crate::traits::{Class, Traits};
+use crate::snapshot::{ClassHints, Snapshot};
+use crate::traits::{Category, Class, Traits};
 
 /// The day the synthetic library is looked at, in days since 1970.
 const TODAY: u32 = 20_000;
@@ -92,6 +92,7 @@ impl Synthetic {
             let designer = rng.pick(&DESIGNERS).to_string();
             let foundry = rng.pick(&FOUNDRIES).to_string();
             let class = *rng.pick(&CLASSES);
+            let category = if rng.chance(10) { *rng.pick(&[Category::Symbols, Category::Maths, Category::Emoji]) } else { *rng.pick(&Category::ALL) };
             let scripts = 1 | (rng.next() as u128 & 0b1110) | if rng.chance(5) { 1 << 26 } else { 0 };
             let variable = rng.chance(10);
             let root = rng.pick(&roots).clone();
@@ -105,6 +106,8 @@ impl Synthetic {
                 let flags = FaceFlags::default().with(FaceFlags::ITALIC, *italic).with(FaceFlags::VARIABLE, variable);
                 let traits = Traits {
                     class: Some(class),
+                    category,
+                    primary_script: if scripts & 1 << 26 != 0 && rng.chance(50) { 1 << 26 } else { 1 },
                     auto_tags: class_bit | extra | if variable { 1 << 8 } else { 0 } | if *italic { 1 << 9 } else { 0 },
                     scripts,
                     contrast: None,
@@ -188,6 +191,8 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Styles,
         Field::Added,
         Field::Activation,
+        Field::Category,
+        Field::PrimaryScript,
         Field::Other("optical-size".to_owned()),
     ];
     let ops = [Op::Is, Op::IsNot, Op::Contains, Op::NotContains, Op::Before, Op::After];
@@ -207,6 +212,8 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Styles => rng.pick(&["1", "4", "x"]).to_string(),
         Field::Added => rng.pick(&["10", "2024-09-01", "soon"]).to_string(),
         Field::Activation => rng.pick(&["active", "Partly-Active", "inactive", "waiting", "installed", "asleep"]).to_string(),
+        Field::Category => rng.pick(&["sans", "Emoji", "maths", "fancy"]).to_string(),
+        Field::PrimaryScript => rng.pick(&["Latn", "hani", "Xxxx"]).to_string(),
         Field::Other(_) => String::new(),
     };
     Rule { field, op: rng.pick(&ops).clone(), value }
@@ -233,6 +240,103 @@ fn a_script_keeps_only_the_families_that_cover_it() {
 }
 
 #[test]
+fn categories_narrow_hide_and_group_the_results() {
+    let library = Synthetic::new(600, 7);
+    let mut marks = MarksStore::in_memory();
+    let snapshot = library.snapshot(1, |_| true);
+    let mut engine = new_engine();
+    let all = Request::default();
+    let everything = engine.results(&snapshot, &marks, &all).len();
+    assert_eq!(everything, snapshot.families.len());
+
+    // A category keeps exactly its families, and its facet count says how many.
+    let counts = engine.facet_counts(&snapshot, &marks, &all).clone();
+    assert_eq!(counts.categories.iter().sum::<u32>() as usize, everything);
+    assert_eq!(counts.hidden, 0);
+    for category in Category::ALL {
+        let request = Request { category: Some(category), ..Request::default() };
+        let found = engine.results(&snapshot, &marks, &request);
+        assert!(found.families(&snapshot).all(|f| f.category == category));
+        assert_eq!(found.len() as u32, counts.category(category), "{category:?}");
+    }
+
+    // Hidden: symbol, maths and emoji families leave All, stay in a collection and come back when
+    // their category is chosen.
+    let non_text: Vec<_> = snapshot.families.iter().filter(|f| !f.category.is_text()).collect();
+    assert!(!non_text.is_empty());
+    let hide = Request { show_non_text: false, ..Request::default() };
+    let shown = engine.results(&snapshot, &marks, &hide);
+    assert!(shown.families(&snapshot).all(|f| f.category.is_text()));
+    assert_eq!(shown.len() + non_text.len(), everything);
+    let hidden_counts = engine.facet_counts(&snapshot, &marks, &hide).clone();
+    assert_eq!(hidden_counts.hidden as usize, non_text.len());
+    assert_eq!(hidden_counts.any_category as usize, shown.len());
+    let collection = marks.create_collection("Pictures", 0).unwrap();
+    let members: Vec<FaceId> = non_text.iter().map(|f| snapshot.faces_of(f)[0].id).collect();
+    marks.add_to_collection(collection, &members).unwrap();
+    let in_collection = Request { view: View::Collection(collection), ..hide.clone() };
+    assert_eq!(engine.results(&snapshot, &marks, &in_collection).len(), non_text.len());
+    let emoji = Request { category: Some(Category::Emoji), ..hide.clone() };
+    assert_eq!(engine.results(&snapshot, &marks, &emoji).len() as u32, counts.category(Category::Emoji));
+
+    // Groups are contiguous runs that hold every result once, each family in its own group, the
+    // request's order kept inside each.
+    for group in [Grouping::Category, Grouping::Script] {
+        let request = Request { group, sort: Sort::Styles, query: "o".into(), ..Request::default() };
+        let found = engine.results(&snapshot, &marks, &request);
+        let runs = found.groups();
+        assert!(runs.len() > 1, "{group:?}");
+        assert_eq!(runs.iter().map(|r| r.count).sum::<usize>(), found.len());
+        let mut keys = Vec::new();
+        for (run, next) in runs.iter().zip(runs.iter().skip(1).map(Some).chain([None])) {
+            assert!(run.count > 0 && next.is_none_or(|n| n.start == run.start + run.count));
+            assert!(!keys.contains(&run.key), "{:?} twice", run.key);
+            keys.push(run.key);
+            let members: Vec<_> = found.indices()[run.start..run.start + run.count].iter().map(|&i| &snapshot.families[i as usize]).collect();
+            for family in &members {
+                let key = match group {
+                    Grouping::Script => crate::traits::script_codes().find(|(_, b)| *b == family.primary_script).map_or("", |(c, _)| c),
+                    _ => "",
+                };
+                match run.key {
+                    GroupKey::Category(c) => assert_eq!(family.category, c),
+                    GroupKey::Script(code) => assert_eq!(key, code),
+                }
+            }
+            let styles: Vec<usize> = members.iter().map(|f| f.faces.len()).collect();
+            assert!(styles.windows(2).all(|w| w[0] >= w[1]), "{:?} not in style order", run.key);
+        }
+        // Typing on narrows the grouped result to what a fresh engine finds.
+        let more = Request { query: "or".into(), ..request.clone() };
+        assert_eq!(engine.results(&snapshot, &marks, &more), new_engine().results(&snapshot, &marks, &more));
+    }
+
+    // By main script, the script counts of one script are what choosing it shows.
+    let latin = Request { script: "Latn".into(), script_covers: false, ..Request::default() };
+    let found = engine.results(&snapshot, &marks, &latin);
+    assert!(found.families(&snapshot).all(|f| f.primary_script == crate::traits::SCRIPT_LATIN));
+    assert_eq!(found.len() as u32, engine.facet_counts(&snapshot, &marks, &latin).script("latn"));
+}
+
+#[test]
+fn a_class_hint_changes_only_the_family_it_names() {
+    let library = Synthetic::new(100, 9);
+    let mut snapshot = library.snapshot(1, |_| true);
+    let before = snapshot.families.clone();
+    let named = &before[3];
+    let other = if named.category == Category::Emoji { Category::Serif } else { Category::Emoji };
+    let hints: ClassHints = [(FamilyKey::of(&named.name), (Some(other), crate::traits::SCRIPT_ARABIC))].into();
+    snapshot.apply_hints(&hints);
+    for (was, now) in before.iter().zip(&snapshot.families) {
+        if was.key == named.key {
+            assert_eq!((now.category, now.primary_script), (other, crate::traits::SCRIPT_ARABIC));
+        } else {
+            assert_eq!((now.category, now.primary_script), (was.category, was.primary_script));
+        }
+    }
+}
+
+#[test]
 fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
     let library = Synthetic::new(600, 11);
     let mut rng = Rng(5);
@@ -255,7 +359,7 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
     for step in 0..500 {
         let data = marks.data().clone();
         let face = |rng: &mut Rng, snapshot: &Snapshot| snapshot.faces[rng.below(snapshot.faces.len())].id;
-        match rng.below(16) {
+        match rng.below(17) {
             0 => {
                 generation += 1;
                 let seed = rng.next();
@@ -301,6 +405,13 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
                 };
             }
             6 => request.sort = *rng.pick(&[Sort::Name, Sort::RecentlyAdded, Sort::Styles]),
+            15 => match rng.below(5) {
+                0 => request.category = if rng.chance(30) { None } else { Some(*rng.pick(&Category::ALL)) },
+                1 => request.show_non_text = !request.show_non_text,
+                2 => request.script_covers = !request.script_covers,
+                3 => request.script = rng.pick(&["", "Latn", "hani", "Grek"]).to_string(),
+                _ => request.group = *rng.pick(&[Grouping::None, Grouping::Category, Grouping::Script]),
+            },
             7 => engine.set_today(TODAY + rng.below(3) as u32),
             13 if rng.chance(30) => {
                 let seed = rng.next();
@@ -329,6 +440,7 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
         assert_eq!(cached, fresh.results(&snapshot, &marks, &request), "step {step}: {request:?}");
         found_some += usize::from(!cached.is_empty() && !request.query.trim().is_empty());
         assert_eq!(engine.counts(&snapshot, &marks), fresh.counts(&snapshot, &marks), "step {step}");
+        assert_eq!(engine.facet_counts(&snapshot, &marks, &request), fresh.facet_counts(&snapshot, &marks, &request), "step {step}");
         assert_eq!(engine.sidebar_matches(&marks, &request.query), fresh.sidebar_matches(&marks, &request.query), "step {step}");
         for filter in &marks.data().smart_filters {
             assert_eq!(engine.warnings(&snapshot, &marks, filter.id), fresh.warnings(&snapshot, &marks, filter.id), "step {step}");

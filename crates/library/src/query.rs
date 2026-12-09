@@ -4,12 +4,13 @@
 //! A [`QueryEngine`] keeps three layers of work and redoes one only when its inputs change:
 //!
 //! - per snapshot generation: each family's folded search text and its facets (automatic tags,
-//!   class, scripts, formats, variable, italic, number of styles, day added);
+//!   class, scripts, category, main script, formats, variable, italic, number of styles, day
+//!   added);
 //! - per generation, marks revision, activation revision and day: the families of every collection and tag, of the
 //!   favourites, of Recent and of each smart filter asked for, and the sidebar counts;
-//! - the last result, by view, query and sort. A query that narrows the last one (each word of
-//!   the last query is inside a word of the new one, as while typing) filters the last result
-//!   instead of starting over.
+//! - the last result, by view, query, filters, sort and grouping. A query that narrows the last
+//!   one (each word of the last query is inside a word of the new one, as while typing) filters
+//!   the last result instead of starting over. The last [`FacetCounts`] are kept the same way.
 //!
 //! Results are family indices into the snapshot they came from, tagged with its generation;
 //! [`Results::keys`] maps them to [`FamilyKey`]s. Keep keys, never indices.
@@ -28,7 +29,9 @@ use crate::face::{FaceFlags, FamilyKey, Origin, Origins};
 use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule, SmartFilter};
 use crate::service::day_of;
 use crate::snapshot::{Family, Snapshot};
-use crate::traits::{TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names};
+use crate::traits::{
+    Category, TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names,
+};
 
 /// How many days [`View::Recent`] looks back unless [`QueryEngine::set_recent_days`] says
 /// otherwise.
@@ -87,6 +90,14 @@ pub enum View {
     Folders,
 }
 
+impl View {
+    /// Whether [`Request::show_non_text`] applies: in every family, the installed ones and Recent.
+    /// The user's own views (collections, tags, smart filters, folders, …) show what they hold.
+    pub fn can_hide_non_text(&self) -> bool {
+        matches!(self, View::All | View::Recent | View::Installed(_))
+    }
+}
+
 /// The order of results. Ties are in name order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Sort {
@@ -99,8 +110,42 @@ pub enum Sort {
     Styles,
 }
 
-/// What to show: a view, narrowed by a search, in an order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// How results are grouped: into runs of one category or one main script, each in the request's
+/// order ([`Results::groups`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Grouping {
+    /// One run, no groups.
+    #[default]
+    None,
+    /// By [`Family::category`], in [`Category::ALL`] order.
+    Category,
+    /// By [`Family::primary_script`], in script-set order; families without one last.
+    Script,
+}
+
+/// What a group of results holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GroupKey {
+    /// Families of a category.
+    Category(Category),
+    /// Families whose main script is this ISO 15924 code; an empty code for those without one.
+    Script(&'static str),
+}
+
+/// A run of results that share a [`GroupKey`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// What the run's families share.
+    pub key: GroupKey,
+    /// Where it starts in [`Results::indices`].
+    pub start: usize,
+    /// How many families it holds; never 0.
+    pub count: usize,
+}
+
+/// What to show: a view, narrowed by a search, a script, a category and hiding the fonts not for
+/// text, in an order, maybe grouped. The default narrows nothing and shows every family.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Request {
     /// Which families to look at.
     pub view: View,
@@ -109,9 +154,112 @@ pub struct Request {
     pub query: String,
     /// The order.
     pub sort: Sort,
-    /// An ISO 15924 script code (any case): only families that cover the script. A code the
-    /// library doesn't know finds nothing. Empty: any script.
+    /// An ISO 15924 script code (any case): only families mainly for the script, or that cover it
+    /// with [`Request::script_covers`]. A code the library doesn't know finds nothing. Empty: any
+    /// script.
     pub script: String,
+    /// [`Request::script`] keeps every family that covers the script, not only those mainly for
+    /// it.
+    pub script_covers: bool,
+    /// Only families of this category.
+    pub category: Option<Category>,
+    /// Symbol, maths and emoji families show in the views that can hide them
+    /// ([`View::can_hide_non_text`]). Asking for one of their categories shows them anyway.
+    pub show_non_text: bool,
+    /// How results are grouped.
+    pub group: Grouping,
+}
+
+impl Default for Request {
+    fn default() -> Request {
+        Request {
+            view: View::default(),
+            query: String::new(),
+            sort: Sort::default(),
+            script: String::new(),
+            script_covers: true,
+            category: None,
+            show_non_text: true,
+            group: Grouping::None,
+        }
+    }
+}
+
+/// The per-family filters of a [`Request`] besides its view and search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Narrowing {
+    /// The script bit asked for (zero for an unknown code); `None`: any script.
+    script: Option<u128>,
+    covers: bool,
+    category: Option<Category>,
+    /// The view hides the families not for text, unless a category is asked for.
+    hide: bool,
+}
+
+impl Narrowing {
+    fn of(request: &Request) -> Narrowing {
+        let script = Some(request.script.trim())
+            .filter(|code| !code.is_empty())
+            .map(|code| script_codes().find(|(name, _)| name.eq_ignore_ascii_case(code)).map_or(0, |(_, bit)| bit));
+        Narrowing {
+            script,
+            covers: request.script_covers,
+            category: request.category,
+            hide: !request.show_non_text && request.view.can_hide_non_text(),
+        }
+    }
+
+    fn script_keeps(&self, facet: &Facets) -> bool {
+        match self.script {
+            None => true,
+            Some(bit) if self.covers => facet.scripts & bit != 0,
+            Some(bit) => bit != 0 && facet.primary_script == bit,
+        }
+    }
+
+    fn hides(&self, facet: &Facets) -> bool {
+        self.hide && self.category.is_none() && !facet.category.is_text()
+    }
+
+    fn category_keeps(&self, facet: &Facets) -> bool {
+        self.category.is_none_or(|c| facet.category == c) && !self.hides(facet)
+    }
+
+    fn keeps(&self, facet: &Facets) -> bool {
+        self.script_keeps(facet) && self.category_keeps(facet)
+    }
+}
+
+/// How many families each choice of a script or category filter would show, for the request
+/// they were counted for ([`QueryEngine::facet_counts`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FacetCounts {
+    /// Families of each category, in [`Category::ALL`] order, in the view, search and script
+    /// filter: what choosing the category shows.
+    pub categories: [u32; Category::ALL.len()],
+    /// Families the request shows with no category chosen.
+    pub any_category: u32,
+    /// Families of each script by ISO 15924 code, in script-set order, scripts without any left
+    /// out, in the view, search and category filter (hidden families left out): by main script,
+    /// or by every script each covers with [`Request::script_covers`]. What choosing the script
+    /// shows.
+    pub scripts: Vec<(&'static str, u32)>,
+    /// Families the request shows with no script chosen.
+    pub any_script: u32,
+    /// Symbol, maths and emoji families the request hides ([`Request::show_non_text`]).
+    pub hidden: u32,
+}
+
+impl FacetCounts {
+    /// The families of `category`.
+    pub fn category(&self, category: Category) -> u32 {
+        self.categories.get(category as usize).copied().unwrap_or(0)
+    }
+
+    /// The families of the script with ISO 15924 code `code` (any case).
+    pub fn script(&self, code: &str) -> u32 {
+        self.scripts.iter().find(|(c, _)| c.eq_ignore_ascii_case(code)).map_or(0, |(_, n)| *n)
+    }
 }
 
 /// The families a [`Request`] found, as indices into [`Snapshot::families`] of the snapshot with
@@ -120,6 +268,7 @@ pub struct Request {
 pub struct Results {
     generation: u64,
     families: Arc<[u32]>,
+    groups: Arc<[Group]>,
 }
 
 impl Results {
@@ -131,6 +280,12 @@ impl Results {
     /// The indices into [`Snapshot::families`], in order; valid only for [`Results::generation`].
     pub fn indices(&self) -> &[u32] {
         &self.families
+    }
+
+    /// The runs of [`Results::indices`] that share a category or a main script, in order, when
+    /// the request grouped them; empty otherwise.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
     }
 
     /// How many families were found.
@@ -238,7 +393,7 @@ pub enum Problem {
     /// The comparison doesn't apply to the field (`before` on a name, `contains` on a number).
     WrongOp,
     /// The value can't be read for the field: not a number, a date, a yes or no, or a known
-    /// class, automatic tag, script or format.
+    /// class, category, automatic tag, script or format.
     BadValue,
     /// No collection, tag or folder has that id or name.
     NoSuchMark,
@@ -249,6 +404,7 @@ pub enum Problem {
 pub struct QueryEngine {
     state: State,
     last: Option<Last>,
+    last_facets: Option<(FacetKey, Vec<String>, FacetCounts)>,
     sidebar: Option<(MarksRevision, Vec<String>, Vec<SidebarItem>)>,
 }
 
@@ -257,18 +413,21 @@ impl QueryEngine {
     /// with today from the system clock.
     pub fn new(folder: Folder) -> QueryEngine {
         let auto_names = tag_names().iter().map(|&(bit, name)| (bit, folder.key(name))).collect();
+        let category_names = Category::ALL.into_iter().filter(|c| !c.search_words().is_empty()).map(|c| (c, folder.key(c.search_words()))).collect();
         QueryEngine {
             state: State {
                 folder,
                 today: day_of(SystemTime::now()).unwrap_or(0),
                 recent_days: RECENT_DAYS,
                 auto_names,
+                category_names,
                 memo: Memo::default(),
                 activation: Arc::new(ActivationIndex::default()),
                 library: None,
                 marked: None,
             },
             last: None,
+            last_facets: None,
             sidebar: None,
         }
     }
@@ -296,29 +455,43 @@ impl QueryEngine {
         let data = marks.data();
         self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         let bits = self.state.view(snapshot, data, view);
-        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into() }
+        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into(), groups: Arc::from([]) }
     }
 
     /// The families `request` finds in `snapshot` with `marks`.
     pub fn results(&mut self, snapshot: &Snapshot, marks: &MarksStore, request: &Request) -> Results {
         let data = marks.data();
         let marked_key = self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
-        let script = Some(request.script.trim())
-            .filter(|code| !code.is_empty())
-            .map(|code| script_codes().find(|(name, _)| name.eq_ignore_ascii_case(code)).map_or(0, |(_, bit)| bit));
-        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort, script };
+        let narrowing = Narrowing::of(request);
+        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort, narrowing, group: request.group };
         let words = words(&self.state.folder, &request.query);
         let last = self.last.take();
         let results = match last {
             Some(last) if last.key == key && last.words == words => last.results,
             Some(last) if last.key == key && narrows(&last.words, &words) => {
                 let found = self.state.narrow(&words, &last.results.families);
-                Results { generation: snapshot.generation, families: found.into() }
+                let groups = self.state.runs(&found, request.group);
+                Results { generation: snapshot.generation, families: found.into(), groups }
             }
-            _ => self.state.evaluate(snapshot, data, &request.view, &words, request.sort, script),
+            _ => self.state.evaluate(snapshot, data, request, &words),
         };
         self.last = Some(Last { key, words, results: results.clone() });
         results
+    }
+
+    /// How many families each category and script choice would show for `request` in `snapshot`
+    /// with `marks`: each counted over the view, the search and the other filter.
+    pub fn facet_counts(&mut self, snapshot: &Snapshot, marks: &MarksStore, request: &Request) -> &FacetCounts {
+        let data = marks.data();
+        let marked = self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
+        let key = FacetKey { marked, view: request.view.clone(), narrowing: Narrowing::of(request) };
+        let words = words(&self.state.folder, &request.query);
+        if self.last_facets.as_ref().is_none_or(|(k, w, _)| *k != key || *w != words) {
+            let counts = self.state.facet_counts(snapshot, data, &request.view, &words, key.narrowing);
+            self.last_facets = Some((key, words, counts));
+        }
+        static EMPTY: std::sync::OnceLock<FacetCounts> = std::sync::OnceLock::new();
+        self.last_facets.as_ref().map(|(_, _, counts)| counts).unwrap_or_else(|| EMPTY.get_or_init(FacetCounts::default))
     }
 
     /// The sidebar counts for `snapshot` with `marks`: every view, collection, tag, smart filter
@@ -376,8 +549,16 @@ struct ResultKey {
     marked: MarkedKey,
     view: View,
     sort: Sort,
-    /// The scripts bit the request wants; zero when the code is unknown.
-    script: Option<u128>,
+    narrowing: Narrowing,
+    group: Grouping,
+}
+
+/// What [`FacetCounts`] were counted for, besides the search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FacetKey {
+    marked: MarkedKey,
+    view: View,
+    narrowing: Narrowing,
 }
 
 struct Last {
@@ -392,6 +573,8 @@ struct State {
     recent_days: u32,
     /// Each automatic tag's bit and folded name.
     auto_names: Vec<(u32, String)>,
+    /// Each category's folded search words.
+    category_names: Vec<(Category, String)>,
     memo: Memo,
     activation: Arc<ActivationIndex>,
     library: Option<Library>,
@@ -420,28 +603,90 @@ impl State {
         key
     }
 
-    /// The families `view` holds, matched by `words`, in `sort` order.
-    fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], sort: Sort, script: Option<u128>) -> Results {
-        let generation = snapshot.generation;
+    /// The families `view` holds that `words` match, in name order.
+    fn searched(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String]) -> Vec<u32> {
         let bits = self.view(snapshot, data, view);
-        let State { library: Some(library), marked: Some(marked), auto_names, .. } = self else {
-            return Results { generation, families: Arc::from([]) };
-        };
-        let matchers = matchers(words, library, marked, auto_names);
-        let mut found: Vec<u32> =
-            bits.iter().filter(|&i| matches(i, &matchers, library) && script.is_none_or(|bit| library.facet(i).scripts & bit != 0)).collect();
+        let State { library: Some(library), marked: Some(marked), auto_names, category_names, .. } = self else { return Vec::new() };
+        let matchers = matchers(words, library, marked, auto_names, category_names);
+        bits.iter().filter(|&i| matches(i, &matchers, library)).collect()
+    }
+
+    /// The families `request`'s view holds, matched by `words` and kept by its narrowing, in its
+    /// order within each of its groups.
+    fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, request: &Request, words: &[String]) -> Results {
+        let (generation, narrowing, sort, group) = (snapshot.generation, Narrowing::of(request), request.sort, request.group);
+        let mut found = self.searched(snapshot, data, &request.view, words);
+        let Some(library) = &self.library else { return Results { generation, families: Arc::from([]), groups: Arc::from([]) } };
+        found.retain(|&i| narrowing.keeps(&library.facet(i)));
         match sort {
             Sort::Name => {}
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
             Sort::Styles => found.sort_by_key(|&i| (Reverse(library.facet(i).styles), i)),
         }
-        Results { generation, families: found.into() }
+        // A stable sort keeps the order within each group.
+        if group != Grouping::None {
+            found.sort_by_key(|&i| group_rank(group_key(group, &library.facet(i))));
+        }
+        let groups = self.runs(&found, group);
+        Results { generation, families: found.into(), groups }
+    }
+
+    /// The groups of `found`, which is in group order.
+    fn runs(&self, found: &[u32], group: Grouping) -> Arc<[Group]> {
+        let Some(library) = self.library.as_ref().filter(|_| group != Grouping::None) else { return Arc::from([]) };
+        let mut runs: Vec<Group> = Vec::new();
+        for (at, &i) in found.iter().enumerate() {
+            let key = group_key(group, &library.facet(i));
+            match runs.last_mut() {
+                Some(run) if run.key == key => run.count += 1,
+                _ => runs.push(Group { key, start: at, count: 1 }),
+            }
+        }
+        runs.into()
+    }
+
+    /// The [`FacetCounts`] of the families `view` holds that `words` match.
+    fn facet_counts(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], narrowing: Narrowing) -> FacetCounts {
+        let found = self.searched(snapshot, data, view, words);
+        let Some(library) = &self.library else { return FacetCounts::default() };
+        let mut counts = FacetCounts::default();
+        let mut scripts = [0u32; 128];
+        // Families the view hides when no category is chosen.
+        let mut hidden = 0;
+        for facet in found.iter().map(|&i| library.facet(i)) {
+            if narrowing.script_keeps(&facet) {
+                if let Some(n) = counts.categories.get_mut(facet.category as usize) {
+                    *n += 1;
+                }
+                if narrowing.hide && !facet.category.is_text() {
+                    hidden += 1;
+                } else {
+                    counts.any_category += 1;
+                }
+            }
+            if narrowing.category_keeps(&facet) {
+                counts.any_script += 1;
+                let mut bits = if narrowing.covers { facet.scripts } else { facet.primary_script };
+                while bits != 0 {
+                    if let Some(n) = scripts.get_mut(bits.trailing_zeros() as usize) {
+                        *n += 1;
+                    }
+                    bits &= bits - 1;
+                }
+            }
+        }
+        if narrowing.category.is_none() {
+            counts.hidden = hidden;
+        }
+        counts.scripts =
+            script_codes().filter_map(|(code, bit)| Some((code, scripts.get(bit.trailing_zeros() as usize).copied().filter(|n| *n > 0)?))).collect();
+        counts
     }
 
     /// Those of `families` that `words` match, in their order.
     fn narrow(&self, words: &[String], families: &[u32]) -> Vec<u32> {
         let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return Vec::new() };
-        let matchers = matchers(words, library, marked, &self.auto_names);
+        let matchers = matchers(words, library, marked, &self.auto_names, &self.category_names);
         families.iter().copied().filter(|&i| matches(i, &matchers, library)).collect()
     }
 
@@ -533,19 +778,48 @@ impl State {
     }
 }
 
+/// The group a family with `facet` falls in.
+fn group_key(group: Grouping, facet: &Facets) -> GroupKey {
+    match group {
+        Grouping::Script => GroupKey::Script(script_codes().find(|(_, bit)| *bit == facet.primary_script).map_or("", |(code, _)| code)),
+        Grouping::Category | Grouping::None => GroupKey::Category(facet.category),
+    }
+}
+
+/// Where a group goes: categories in [`Category::ALL`] order, scripts in script-set order and
+/// families without a main script last.
+fn group_rank(key: GroupKey) -> u32 {
+    match key {
+        GroupKey::Category(category) => category as u32,
+        GroupKey::Script(code) => script_codes().position(|(c, _)| c == code).map_or(u32::MAX, |at| at as u32),
+    }
+}
+
 /// One search word and the families it matches through their tags' names.
 struct Matcher<'a> {
     word: &'a str,
     tagged: Option<Bits>,
 }
 
-fn matchers<'a>(words: &'a [String], library: &Library, marked: &Marked, auto_names: &[(u32, String)]) -> Vec<Matcher<'a>> {
+fn matchers<'a>(
+    words: &'a [String],
+    library: &Library,
+    marked: &Marked,
+    auto_names: &[(u32, String)],
+    category_names: &[(Category, String)],
+) -> Vec<Matcher<'a>> {
     let n = library.len();
     words
         .iter()
         .map(|word| {
             let auto = auto_names.iter().filter(|(_, name)| name.contains(word.as_str())).fold(0, |mask, (bit, _)| mask | bit);
-            let mut tagged = (auto != 0).then(|| Bits::from_fn(n, |i| library.facet(i as u32).auto_tags & auto != 0));
+            let categories: Vec<Category> = category_names.iter().filter(|(_, name)| name.contains(word.as_str())).map(|(c, _)| *c).collect();
+            let mut tagged = (auto != 0 || !categories.is_empty()).then(|| {
+                Bits::from_fn(n, |i| {
+                    let facet = library.facet(i as u32);
+                    facet.auto_tags & auto != 0 || categories.contains(&facet.category)
+                })
+            });
             for (id, _) in marked.tag_names.iter().filter(|(_, name)| name.contains(word.as_str())) {
                 if let Some(members) = marked.groups.get(id) {
                     tagged.get_or_insert_with(|| Bits::new(n)).or(members);
@@ -634,6 +908,8 @@ struct FamilyText {
 struct Facets {
     auto_tags: u32,
     scripts: u128,
+    category: Category,
+    primary_script: u128,
     formats: u8,
     variable: bool,
     italic: bool,
@@ -676,7 +952,14 @@ impl Library {
             };
             let (mut names, mut styles, mut designers, mut foundries) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             push(&mut names, memo.fold(folder, &family.name));
-            let mut facet = Facets { auto_tags: family.auto_tags, scripts: family.scripts, origins: family.origins, ..Facets::default() };
+            let mut facet = Facets {
+                auto_tags: family.auto_tags,
+                scripts: family.scripts,
+                category: family.category,
+                primary_script: family.primary_script,
+                origins: family.origins,
+                ..Facets::default()
+            };
             for face in snapshot.faces_of(family) {
                 facet.styles += 1;
                 facet.added = facet.added.max(face.added_day);
@@ -869,6 +1152,16 @@ impl RuleCx<'_> {
                 let negate = has_op(&rule.op)?;
                 let bit = script_codes().find(|(code, _)| code.eq_ignore_ascii_case(value)).map(|(_, bit)| bit).ok_or(Problem::BadValue)?;
                 Ok(by_facet(&|f| f.scripts & bit != 0).negated(negate))
+            }
+            Field::PrimaryScript => {
+                let negate = has_op(&rule.op)?;
+                let bit = script_codes().find(|(code, _)| code.eq_ignore_ascii_case(value)).map(|(_, bit)| bit).ok_or(Problem::BadValue)?;
+                Ok(by_facet(&|f| f.primary_script == bit).negated(negate))
+            }
+            Field::Category => {
+                let negate = has_op(&rule.op)?;
+                let category = Category::from_id(value).ok_or(Problem::BadValue)?;
+                Ok(by_facet(&|f| f.category == category).negated(negate))
             }
             Field::Format => {
                 let negate = has_op(&rule.op)?;
