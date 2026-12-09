@@ -148,9 +148,9 @@ pub struct Library {
     pub search: String,
     /// The selected families.
     pub(crate) selection: Selection<FamilyKey>,
-    /// How many families the body shows and how many of them are selected, for the preview toolbar.
+    /// How many families the body shows and how many of them are selected, for the status bar.
     pub(crate) shown: (usize, usize),
-    /// How many symbol, maths and emoji families the view hides, for the preview toolbar.
+    /// How many symbol, maths and emoji families the view hides, for the status bar.
     pub(crate) hidden: usize,
     /// The filters last shown, so a change to them says how many families show.
     pub(crate) announced: Option<Filters>,
@@ -421,7 +421,7 @@ impl Library {
             self.tree = (self.snapshot.generation, roots, nodes);
         }
         self.follow_language();
-        // The preview toolbar reads these counts before the families under it count them.
+        // The status bar reads these counts before the families under it count them.
         match self.place {
             Place::Library(_) => {
                 let families = self.families();
