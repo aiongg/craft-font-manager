@@ -51,7 +51,7 @@ craft::ui::words! {
         smart_filters: "fontLibrary.smartFilters" = "Smart Filters";
         tags: "fontLibrary.tags" = "Tags";
         folders: "fontLibrary.folders" = "Folders";
-        sources: "fontLibrary.sources" = "Sources";
+        online: "fontLibrary.online" = "Online";
         catalogue: "fontLibrary.catalogue" = "Google Fonts and Noto";
         add_folder: "fontLibrary.addFolder" = "Add Folder…";
         pick_folder: "fontLibrary.pickFolder" = "Add a Folder of Fonts";
@@ -247,8 +247,6 @@ craft::ui::words! {
         detail_join: "fontLibrary.detailJoin" = " · ";
         shown_families: count "fontLibrary.shownFamilies" = "{n} family" | "{n} families";
         selected_families: count "fontLibrary.selectedFamilies" = "{n} selected" | "{n} selected";
-        active_view: "fontLibrary.activeView" = "Active";
-        inactive_view: "fontLibrary.inactiveView" = "Inactive";
         attention_view: "fontLibrary.attentionView" = "Needs Attention";
         style_activate: "fontLibrary.styleActivate" = "Activate";
         style_deactivate: "fontLibrary.styleDeactivate" = "Deactivate";
@@ -522,7 +520,6 @@ craft::ui::words! {
         // and why activation leaves them alone.
         source_system: "fontLibrary.sourceSystem" = "System";
         source_download: "fontLibrary.sourceDownload" = "Web Download";
-        your_folders: "fontLibrary.yourFolders" = "Your Folders";
         installed_always: "fontLibrary.installedAlways" = "Installed fonts are always available";
         empty_installed_title: "fontLibrary.emptyInstalledTitle" = "No installed fonts here";
         empty_installed_text: "fontLibrary.emptyInstalledText" = "Fonts installed on this computer show here.";

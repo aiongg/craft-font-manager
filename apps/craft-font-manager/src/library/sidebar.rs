@@ -1,6 +1,6 @@
 //! The sidebar: one tree of the library's views, the user's collections, smart filters and tags,
-//! the library folders with the folders below them, and the sources: each collection of the
-//! catalogue the Fonts panel shows, the system's fonts and the library's own.
+//! the library folders with the folders below them, and the online collections of the catalogue
+//! the Fonts panel shows.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::TypeRole;
-use craft_font_library::{Counts, MarkId, Origin, View};
+use craft_font_library::{Counts, MarkId, View};
 
 use super::activation::Target;
 use super::commands::LibraryCommand;
@@ -40,7 +40,7 @@ pub enum Head {
     SmartFilters,
     Tags,
     Folders,
-    Sources,
+    Online,
 }
 
 /// A row of the sidebar, by what it stands for.
@@ -68,7 +68,7 @@ pub struct SidebarState {
 impl SidebarState {
     pub fn new() -> Self {
         let mut open = OpenSet::new();
-        for head in [Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Sources] {
+        for head in [Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Online] {
             open.set(&Row::Head(head), true);
         }
         SidebarState { open }
@@ -103,7 +103,7 @@ impl DisplayOrder<Row> for Shown<'_> {
     }
 
     fn key(&self, at: usize) -> Row {
-        self.0.get(at).map_or(Row::Head(Head::Sources), |e| e.key.clone())
+        self.0.get(at).map_or(Row::Head(Head::Online), |e| e.key.clone())
     }
 
     fn index_of(&self, key: &Row) -> Option<usize> {
@@ -161,14 +161,7 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
         unavailable: false,
     };
 
-    for (view_, label) in [
-        (View::All, &words.all_fonts),
-        (View::Recent, &words.recent),
-        (View::Favourites, &words.favourites),
-        (View::Active, &words.active_view),
-        (View::Inactive, &words.inactive_view),
-        (View::NeedsAttention, &words.attention_view),
-    ] {
+    for (view_, label) in [(View::All, &words.all_fonts), (View::Recent, &words.recent), (View::Favourites, &words.favourites)] {
         rows.push(view(view_, label.clone(), 0));
     }
     // The comparison's place shows while it has members.
@@ -176,6 +169,10 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
     if compared > 0 {
         let count = Some(compared as u32);
         rows.push(Entry { key: Row::Compare, label: words.comparison.clone(), depth: 0, group: false, count, total: None, unavailable: false });
+    }
+    // Needs Attention is a to-do list, so it shows only while a family has a problem.
+    if counts.attention > 0 {
+        rows.push(view(View::NeedsAttention, words.attention_view.clone(), 0));
     }
 
     // An empty section stays open and shows one hint row in place of its items.
@@ -227,7 +224,7 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
         hint(&mut rows, Head::Folders, &words.hint_folders);
     }
 
-    head(&mut rows, Head::Sources, &words.sources, true);
+    head(&mut rows, Head::Online, &words.online, true);
     let sources = &library.sources;
     // A collection counts the families downloaded from it. The Fonts panel's source counts take
     // any installed family of the same name, a system copy too, so they are not used here.
@@ -240,8 +237,6 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
         let key = Row::Catalogue(None);
         rows.push(Entry { key, label: words.catalogue.clone(), depth: 1, group: false, count: None, total: None, unavailable: false });
     }
-    rows.push(view(View::Installed(Some(Origin::System)), words.source_system.clone(), 1));
-    rows.push(view(View::Folders, words.your_folders.clone(), 1));
     rows
 }
 
@@ -510,8 +505,8 @@ mod tests {
     }
 
     #[test]
-    fn sources_list_each_collection_of_the_index_with_its_total_then_the_system_and_the_folders() {
-        let (fonts, ledger) = (temp_folder("sidebar-sources"), temp_folder("sidebar-sources-ledger"));
+    fn online_lists_each_collection_of_the_index_with_its_total_after_the_folders() {
+        let (fonts, ledger) = (temp_folder("sidebar-online"), temp_folder("sidebar-online-ledger"));
         let (_fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("the library is open");
@@ -520,19 +515,28 @@ mod tests {
         let words = LibraryWords::default();
         library.refresh_sources(&words);
         let rows = entries(library, &Counts::default(), &words);
-        let at = rows.iter().position(|e| e.key == Row::Head(Head::Sources)).expect("the sources section");
-        let sources: Vec<&Row> = rows[at + 1..].iter().map(|e| &e.key).collect();
-        assert_eq!(
-            sources,
-            [
-                &Row::Catalogue(Some("google/fonts".to_owned())),
-                &Row::Catalogue(Some("notofonts".to_owned())),
-                &Row::View(View::Installed(Some(Origin::System))),
-                &Row::View(View::Folders),
-            ]
-        );
+        let at = rows.iter().position(|e| e.key == Row::Head(Head::Online)).expect("the online section");
+        let folders = rows.iter().position(|e| e.key == Row::Head(Head::Folders)).expect("the folders section");
+        assert!(folders < at, "Online comes after Folders");
+        let online: Vec<&Row> = rows[at + 1..].iter().map(|e| &e.key).collect();
+        assert_eq!(online, [&Row::Catalogue(Some("google/fonts".to_owned())), &Row::Catalogue(Some("notofonts".to_owned()))]);
         let google = &rows[at + 1];
         assert!(google.total > google.count, "a collection counts its installed families out of its total");
         assert_eq!(place_of(&google.key), Some(Place::Catalogue { source: Some("google/fonts".to_owned()) }));
+    }
+
+    #[test]
+    fn needs_attention_shows_only_when_a_family_has_a_problem_and_active_views_are_gone() {
+        let (fonts, ledger) = (temp_folder("sidebar-attention"), temp_folder("sidebar-attention-ledger"));
+        let (_fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("the library is open");
+        let words = LibraryWords::default();
+        let has = |rows: &[Entry], view: View| rows.iter().any(|e| e.key == Row::View(view.clone()));
+        let rows = entries(library, &Counts::default(), &words);
+        assert!(!has(&rows, View::NeedsAttention));
+        let rows = entries(library, &Counts { attention: 2, ..Counts::default() }, &words);
+        assert!(has(&rows, View::NeedsAttention));
+        assert!(!has(&rows, View::Active) && !has(&rows, View::Inactive));
     }
 }
