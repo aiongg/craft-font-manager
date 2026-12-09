@@ -1,6 +1,8 @@
-//! The filter column beside the families: the category, script and standing filters, each choice
-//! with how many families it would show, and Clear filters while one is on. It sits where the
-//! Fonts panel's filter column sits beside its cards.
+//! The filter column beside the families: its title with Clear, then the Source, Status,
+//! Category, Language and Properties sections, each choice with how many families ticking it
+//! would show. It sits where the Fonts panel's filter column sits beside its cards.
+
+use std::path::PathBuf;
 
 use craft::behavior::ColumnWidth;
 use craft::egui::Ui;
@@ -15,19 +17,26 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::sections::Section;
 use craft::ui::style::TypeRole;
 use craft_font_library::traits::script_codes;
-use craft_font_library::{Category, FacetCounts, Standing};
+use craft_font_library::{Category, FacetCounts, Property, Source, Standing};
 
-use super::{Library, Place};
-use crate::prefs::{LibraryView, ShowFonts};
+use super::Library;
+use crate::prefs::{self, Filters, LibraryView, ShowFonts};
 use crate::words::LibraryWords;
 
-/// The settings that decide which families the filters keep: the script, the category, the
-/// standing, script covering and hiding.
-pub(crate) type Filters = (String, String, ShowFonts, bool, bool);
+/// The Category rows in order, each with the categories ticking it asks for.
+const CATEGORY_ROWS: [&[Category]; 7] = [
+    &[Category::Sans],
+    &[Category::Serif],
+    &[Category::Slab],
+    &[Category::Mono],
+    &[Category::ScriptHandwriting],
+    &[Category::Display],
+    &[Category::Symbols, Category::Maths, Category::Emoji],
+];
 
-/// The filters of `view`.
+/// The filters of `view`, to tell when they change.
 pub(super) fn of(view: &LibraryView) -> Filters {
-    (view.script.clone(), view.category.clone(), view.show, view.script_covers, view.show_non_text)
+    view.filters.clone()
 }
 
 /// The column and the families beside it in a middle `room` wide: the column as wide as the
@@ -43,73 +52,149 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let env = Env::of(ui);
     let format = env.format();
     let counts = library.facet_counts().clone();
-    let scripts = script_entries(&library.view, &counts, words);
-    // Hiding applies to the views that hold every family; the user's own views show what they hold.
-    let can_hide = matches!(&library.place, Place::Library(view) if view.can_hide_non_text());
-    let view = &mut library.view;
-    let mut category = view.category();
+    let sources = sources(library, words);
+    let languages = language_entries(&library.view.filters, &counts, format, words);
+    let filters = &mut library.view.filters;
     let mut clear = false;
     Stack::new().fill().scroll(Scroll::vertical()).label(words.filters.clone()).show(ui, |ui, _| {
-        let mut rows = vec![(None, words.all_categories.clone(), counts.any_category)];
-        rows.extend(Category::ALL.into_iter().map(|each| (Some(each), words.category_name(each).clone(), counts.category(each))));
-        Section::fixed(words.category_filter.clone()).id_salt("category").show(ui, |ui, _| {
-            rows_of(ui, |ui| {
-                radio_column(ui, words.category_filter.clone(), format, &mut category, &rows);
-                Checkbox::new(Bind::bound(&mut view.show_non_text)).label(words.show_non_text.clone()).enabled(can_hide).show(ui);
-            });
+        Row::new().show(ui, |ui, _| {
+            Text::new(words.filters.clone()).role(TypeRole::Heading).show(ui);
+            clear = clicked(&Link::new(words.clear_all_filters.clone()).enabled(filters.narrows()).show(ui));
         });
 
-        Section::fixed(words.script_filter.clone()).id_salt("script").show(ui, |ui, _| {
+        Section::fixed(words.source_filter.clone()).id_salt("source").show(ui, |ui, _| {
             rows_of(ui, |ui| {
-                Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), &scripts).show(ui);
-                Checkbox::new(Bind::bound(&mut view.script_covers)).label(words.script_covers.clone()).show(ui);
+                for (source, name) in &sources {
+                    check_row(ui, format, name, counts.source(source), &mut filters.sources, &[prefs::source_id(source)]);
+                }
             });
         });
 
         let rows = [
-            (ShowFonts::All, words.show_all.clone(), counts.standing(Standing::Any)),
+            (ShowFonts::All, words.status_any.clone(), counts.standing(Standing::Any)),
             (ShowFonts::Active, words.badge_active.clone(), counts.standing(Standing::Active)),
             (ShowFonts::Inactive, words.badge_inactive.clone(), counts.standing(Standing::Inactive)),
-            (ShowFonts::Installed, words.badge_installed.clone(), counts.standing(Standing::Installed)),
         ];
-        Section::fixed(words.show_section.clone()).id_salt("show").show(ui, |ui, _| {
-            radio_column(ui, words.show_section.clone(), format, &mut view.show, &rows);
+        Section::fixed(words.status_filter.clone()).id_salt("status").show(ui, |ui, _| {
+            radio_column(ui, words.status_filter.clone(), format, &mut filters.status, &rows);
         });
 
-        if (view.filtered() || category.is_some()) && clicked(&Link::new(words.clear_filters_link.clone()).show(ui)) {
-            clear = true;
-        }
+        Section::fixed(words.category_filter.clone()).id_salt("category").show(ui, |ui, _| {
+            rows_of(ui, |ui| {
+                for row in CATEGORY_ROWS {
+                    let ids: Vec<String> = row.iter().map(|c| c.id().to_owned()).collect();
+                    let count = row.iter().map(|c| counts.category(*c)).sum();
+                    check_row(ui, format, category_row_name(row, words), count, &mut filters.categories, &ids);
+                }
+            });
+        });
+
+        Section::fixed(words.language_filter.clone()).id_salt("language").show(ui, |ui, _| {
+            Select::new(words.language_filter.clone(), Bind::bound(&mut filters.language), &languages).show(ui);
+        });
+
+        Section::fixed(words.properties_filter.clone()).id_salt("properties").show(ui, |ui, _| {
+            rows_of(ui, |ui| {
+                for property in Property::ALL {
+                    check_row(ui, format, property_name(property, words), counts.property(property), &mut filters.properties, &[property]);
+                }
+            });
+        });
     });
-    if category != view.category() {
-        view.category = category.map_or_else(String::new, |each| each.id().to_owned());
-    }
     if clear {
         library.clear_filters();
     }
 }
 
-/// The script select's entries: all scripts, then each script some family has by name with the
-/// number of families choosing it would show, and the chosen one even when it would show none.
-/// Scripts are main scripts unless the filter keeps every family that covers one.
-fn script_entries(view: &LibraryView, counts: &FacetCounts, words: &LibraryWords) -> Vec<Entry<String>> {
+/// The names of the choices that narrow the families, in the column's order.
+pub(super) fn names(library: &Library, words: &LibraryWords) -> Vec<Label> {
+    let filters = &library.view.filters;
+    let ticked = filters.sources();
+    let mut names: Vec<Label> = sources(library, words).into_iter().filter(|(source, _)| ticked.contains(source)).map(|(_, name)| name).collect();
+    match filters.status {
+        ShowFonts::All => {}
+        ShowFonts::Active => names.push(words.badge_active.clone()),
+        ShowFonts::Inactive => names.push(words.badge_inactive.clone()),
+    }
+    let categories = filters.categories();
+    names.extend(CATEGORY_ROWS.into_iter().filter(|row| row.iter().any(|c| categories.contains(c))).map(|row| category_row_name(row, words).clone()));
+    if let Some(code) = canonical_script(&filters.language) {
+        names.push(words.script_name(code));
+    }
+    names.extend(Property::ALL.into_iter().filter(|p| filters.properties.contains(p)).map(|p| property_name(p, words).clone()));
+    names
+}
+
+/// Every source the Source section lists with its name: the system's fonts, the downloaded
+/// ones, then each library folder by its label.
+fn sources(library: &Library, words: &LibraryWords) -> Vec<(Source, Label)> {
+    let roots: Vec<PathBuf> = library.marks().data().folders.iter().map(|f| f.path.clone()).collect();
+    let labels = library.sources.folder_labels(&roots, words);
+    let mut sources = vec![(Source::System, words.source_system.clone()), (Source::Store, words.source_store.clone())];
+    sources.extend(roots.into_iter().zip(labels).map(|(path, label)| (Source::Folder(path), Label::from(label))));
+    sources
+}
+
+fn category_row_name<'w>(row: &[Category], words: &'w LibraryWords) -> &'w Label {
+    match row {
+        [one] => words.category_name(*one),
+        _ => &words.category_non_text,
+    }
+}
+
+fn property_name(property: Property, words: &LibraryWords) -> &Label {
+    match property {
+        Property::Variable => &words.property_variable,
+        Property::Monospaced => &words.property_monospaced,
+        Property::Italics => &words.property_italics,
+    }
+}
+
+/// The script code the library knows for `code` (any case), when it names one.
+fn canonical_script(code: &str) -> Option<&'static str> {
+    let code = code.trim();
+    script_codes().map(|(name, _)| name).find(|name| !code.is_empty() && name.eq_ignore_ascii_case(code))
+}
+
+/// The Language select's entries: any language, then each writing system some family covers,
+/// by name with the number of families choosing it would show, and the chosen one even when it
+/// would show none. Symbols, maths and emoji are categories, not writing systems.
+fn language_entries(filters: &Filters, counts: &FacetCounts, format: &Format, words: &LibraryWords) -> Vec<Entry<String>> {
     let option = |value: &str, name: &Label, count: u32| {
-        Entry::new(value.to_owned(), words.script_option.fill(&[("name", name.as_str()), ("count", &count.to_string())]))
+        Entry::new(value.to_owned(), words.script_option.fill(&[("name", name.as_str()), ("count", &format.integer(u64::from(count)))]))
     };
-    let mut scripts = vec![option("", &words.all_scripts, counts.any_script)];
-    for (code, _) in script_codes() {
+    let mut entries = vec![option("", &words.any_language, counts.any_script)];
+    for (code, _) in script_codes().filter(|(code, _)| !code.starts_with('Z')) {
         let count = counts.script(code);
-        if count == 0 && !code.eq_ignore_ascii_case(&view.script) {
+        if count == 0 && !code.eq_ignore_ascii_case(filters.language.trim()) {
             continue;
         }
-        let name = if view.script_covers { words.script_name(code) } else { words.main_script_name(code) };
-        scripts.push(option(code, &name, count));
+        entries.push(option(code, &words.script_name(code), count));
     }
-    scripts
+    entries
 }
 
 /// A section's rows, each a control high with no gap between them, as a list's rows stand.
 fn rows_of(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
     Stack::new().gap(Gap::None).show(ui, |ui, _| body(ui));
+}
+
+/// A check box named `name` that is on while `ticked` holds any of `choice`; ticking it puts
+/// them all in, unticking takes them all out. `count` stands beside the name and in the box's
+/// description, and a choice that would show nothing greys out unless it is on.
+fn check_row<T: Clone + PartialEq>(ui: &mut Ui, format: &Format, name: &Label, count: u32, ticked: &mut Vec<T>, choice: &[T]) {
+    let was = choice.iter().any(|each| ticked.contains(each));
+    let mut on = was;
+    let shown = format.integer(u64::from(count));
+    Row::new().show(ui, |ui, _| {
+        Checkbox::new(Bind::bound(&mut on)).label(name.clone()).description(shown.clone()).enabled(was || count > 0).show(ui);
+        Text::new(shown.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    });
+    if on && !was {
+        ticked.extend(choice.iter().cloned());
+    } else if !on && was {
+        ticked.retain(|each| !choice.contains(each));
+    }
 }
 
 /// A radio group named `label` of `rows`, each a value, its name and how many families it would

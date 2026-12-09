@@ -4,7 +4,7 @@
 //! A [`QueryEngine`] keeps three layers of work and redoes one only when its inputs change:
 //!
 //! - per snapshot generation: each family's folded search text and its facets (automatic tags,
-//!   class, scripts, category, main script, formats, variable, italic, number of styles, day
+//!   class, scripts, category, main script, formats, properties, number of styles, day
 //!   added);
 //! - per generation, marks revision, activation revision and day: the families of every collection and tag, of the
 //!   favourites, of Recent and of each smart filter asked for, and the sidebar counts;
@@ -23,6 +23,7 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, NaiveDate};
 use craft::i18n::Folder;
+use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivationIndex, FamilyActivity};
 use crate::face::{FaceFlags, FamilyKey, Origin, Origins};
@@ -121,17 +122,49 @@ pub enum Standing {
     Active,
     /// Families with no active face that are not wholly installed ([`FamilyActivity::is_inactive`]).
     Inactive,
-    /// Families with an installed copy of a face ([`View::Installed`]).
-    Installed,
 }
 
 impl Standing {
     /// Every standing, in the order a filter lists them.
-    pub const ALL: [Standing; 4] = [Standing::Any, Standing::Active, Standing::Inactive, Standing::Installed];
+    pub const ALL: [Standing; 3] = [Standing::Any, Standing::Active, Standing::Inactive];
 }
 
-/// What to show: a view, narrowed by a search, a script, a category, a standing and hiding the
-/// fonts not for text, in an order. The default narrows nothing and shows every family.
+/// Where a family's fonts come from, for [`Request::sources`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// Installed on the system ([`Origins::SYSTEM`]).
+    System,
+    /// Downloaded into a font store ([`Origins::STORE`]).
+    Store,
+    /// A copy in this folder or below it.
+    Folder(PathBuf),
+}
+
+/// What a family can have besides its category and scripts, for [`Request::properties`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Property {
+    /// A variable face.
+    Variable,
+    /// Monospaced: a fixed-pitch face, or the family's class says so.
+    Monospaced,
+    /// An italic face.
+    Italics,
+}
+
+impl Property {
+    /// Every property, in the order a filter lists them.
+    pub const ALL: [Property; 3] = [Property::Variable, Property::Monospaced, Property::Italics];
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// What to show: a view, narrowed by a search and the filters, in an order. Within a filter
+/// that takes a list, a family that matches any entry stays; an empty list keeps every family.
+/// The filters combine: a family stays when every one keeps it. The default narrows nothing and
+/// shows every family.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Request {
     /// Which families to look at.
@@ -141,20 +174,20 @@ pub struct Request {
     pub query: String,
     /// The order.
     pub sort: Sort,
-    /// An ISO 15924 script code (any case): only families mainly for the script, or that cover it
-    /// with [`Request::script_covers`]. A code the library doesn't know finds nothing. Empty: any
-    /// script.
-    pub script: String,
-    /// [`Request::script`] keeps every family that covers the script, not only those mainly for
-    /// it.
-    pub script_covers: bool,
-    /// Only families of this category.
-    pub category: Option<Category>,
-    /// Symbol, maths and emoji families show in the views that can hide them
-    /// ([`View::can_hide_non_text`]). Asking for one of their categories shows them anyway.
-    pub show_non_text: bool,
+    /// Only families from one of these sources.
+    pub sources: Vec<Source>,
     /// Only families of this standing in activation.
     pub standing: Standing,
+    /// Only families of one of these categories.
+    pub categories: Vec<Category>,
+    /// An ISO 15924 script code (any case): only families that cover the script. A code the
+    /// library doesn't know finds nothing. Empty: any script.
+    pub script: String,
+    /// Only families with every one of these properties.
+    pub properties: Vec<Property>,
+    /// Symbol, maths and emoji families show in the views that can hide them
+    /// ([`View::can_hide_non_text`]). Asking for any category shows them anyway.
+    pub show_non_text: bool,
 }
 
 impl Default for Request {
@@ -163,25 +196,43 @@ impl Default for Request {
             view: View::default(),
             query: String::new(),
             sort: Sort::default(),
-            script: String::new(),
-            script_covers: true,
-            category: None,
-            show_non_text: true,
+            sources: Vec::new(),
             standing: Standing::Any,
+            categories: Vec::new(),
+            script: String::new(),
+            properties: Vec::new(),
+            show_non_text: true,
         }
     }
 }
 
+/// The sources a [`Request`] asks for; none asked keeps every family.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Sources {
+    system: bool,
+    store: bool,
+    folders: Vec<PathBuf>,
+}
+
+impl Sources {
+    fn any(&self) -> bool {
+        !self.system && !self.store && self.folders.is_empty()
+    }
+}
+
 /// The per-family filters of a [`Request`] besides its view and search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Narrowing {
+    sources: Sources,
+    standing: Standing,
+    /// A bit per [`Category`] asked for; zero: any category.
+    categories: u16,
     /// The script bit asked for (zero for an unknown code); `None`: any script.
     script: Option<u128>,
-    covers: bool,
-    category: Option<Category>,
+    /// A bit per [`Property`] asked for.
+    properties: u8,
     /// The view hides the families not for text, unless a category is asked for.
     hide: bool,
-    standing: Standing,
 }
 
 impl Narrowing {
@@ -189,60 +240,80 @@ impl Narrowing {
         let script = Some(request.script.trim())
             .filter(|code| !code.is_empty())
             .map(|code| script_codes().find(|(name, _)| name.eq_ignore_ascii_case(code)).map_or(0, |(_, bit)| bit));
+        let mut sources = Sources::default();
+        for source in &request.sources {
+            match source {
+                Source::System => sources.system = true,
+                Source::Store => sources.store = true,
+                Source::Folder(path) if !sources.folders.contains(path) => sources.folders.push(path.clone()),
+                Source::Folder(_) => {}
+            }
+        }
+        sources.folders.sort();
         Narrowing {
-            script,
-            covers: request.script_covers,
-            category: request.category,
-            hide: !request.show_non_text && request.view.can_hide_non_text(),
+            sources,
             standing: request.standing,
+            categories: request.categories.iter().fold(0, |bits, c| bits | category_bit(*c)),
+            script,
+            properties: request.properties.iter().fold(0, |bits, p| bits | p.bit()),
+            hide: !request.show_non_text && request.view.can_hide_non_text(),
         }
-    }
-
-    fn script_keeps(&self, facet: &Facets) -> bool {
-        match self.script {
-            None => true,
-            Some(bit) if self.covers => facet.scripts & bit != 0,
-            Some(bit) => bit != 0 && facet.primary_script == bit,
-        }
-    }
-
-    fn hides(&self, facet: &Facets) -> bool {
-        self.hide && self.category.is_none() && !facet.category.is_text()
     }
 
     fn category_keeps(&self, facet: &Facets) -> bool {
-        self.category.is_none_or(|c| facet.category == c) && !self.hides(facet)
+        if self.categories == 0 { !(self.hide && !facet.category.is_text()) } else { self.categories & category_bit(facet.category) != 0 }
     }
 
-    fn keeps(&self, facet: &Facets) -> bool {
-        self.script_keeps(facet) && self.category_keeps(facet)
+    fn script_keeps(&self, facet: &Facets) -> bool {
+        self.script.is_none_or(|bit| facet.scripts & bit != 0)
+    }
+
+    fn properties_keep(&self, facet: &Facets) -> bool {
+        facet.properties & self.properties == self.properties
     }
 }
 
-/// How many families each choice of a script or category filter would show, for the request
-/// they were counted for ([`QueryEngine::facet_counts`]).
+fn category_bit(category: Category) -> u16 {
+    1 << category as u16
+}
+
+/// How many families each filter choice would show for the request they were counted for
+/// ([`QueryEngine::facet_counts`]): each counted over the view, the search and every other
+/// filter, so a count is what the request shows with that choice added.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FacetCounts {
-    /// Families of each category, in [`Category::ALL`] order, in the view, search and script
-    /// filter: what choosing the category shows.
+    /// Families installed on the system.
+    pub system: u32,
+    /// Families downloaded into a font store.
+    pub store: u32,
+    /// Families under each library folder, in the library's order.
+    pub folders: Vec<(PathBuf, u32)>,
+    /// Families of each standing, in [`Standing::ALL`] order.
+    pub standings: [u32; Standing::ALL.len()],
+    /// Families of each category, in [`Category::ALL`] order. Asking for a category shows the
+    /// hidden families of it.
     pub categories: [u32; Category::ALL.len()],
-    /// Families the request shows with no category chosen.
-    pub any_category: u32,
-    /// Families of each script by ISO 15924 code, in script-set order, scripts without any left
-    /// out, in the view, search and category filter (hidden families left out): by main script,
-    /// or by every script each covers with [`Request::script_covers`]. What choosing the script
-    /// shows.
+    /// Families that cover each script, by ISO 15924 code, in script-set order; scripts without
+    /// any left out.
     pub scripts: Vec<(&'static str, u32)>,
     /// Families the request shows with no script chosen.
     pub any_script: u32,
+    /// Families with each property, in [`Property::ALL`] order.
+    pub properties: [u32; Property::ALL.len()],
     /// Symbol, maths and emoji families the request hides ([`Request::show_non_text`]).
     pub hidden: u32,
-    /// Families of each standing, in [`Standing::ALL`] order, in the view, search, script and
-    /// category filters (hidden families left out): what choosing the standing shows.
-    pub standings: [u32; Standing::ALL.len()],
 }
 
 impl FacetCounts {
+    /// The families of `source`.
+    pub fn source(&self, source: &Source) -> u32 {
+        match source {
+            Source::System => self.system,
+            Source::Store => self.store,
+            Source::Folder(path) => self.folders.iter().find(|(p, _)| p == path).map_or(0, |(_, n)| *n),
+        }
+    }
+
     /// The families of `category`.
     pub fn category(&self, category: Category) -> u32 {
         self.categories.get(category as usize).copied().unwrap_or(0)
@@ -256,6 +327,11 @@ impl FacetCounts {
     /// The families of `standing`.
     pub fn standing(&self, standing: Standing) -> u32 {
         self.standings.get(standing as usize).copied().unwrap_or(0)
+    }
+
+    /// The families with `property`.
+    pub fn property(&self, property: Property) -> u32 {
+        self.properties.get(property as usize).copied().unwrap_or(0)
     }
 }
 
@@ -468,15 +544,15 @@ impl QueryEngine {
         results
     }
 
-    /// How many families each category and script choice would show for `request` in `snapshot`
-    /// with `marks`: each counted over the view, the search and the other filter.
+    /// How many families each filter choice would show for `request` in `snapshot` with `marks`:
+    /// each counted over the view, the search and the other filters.
     pub fn facet_counts(&mut self, snapshot: &Snapshot, marks: &MarksStore, request: &Request) -> &FacetCounts {
         let data = marks.data();
         let marked = self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         let key = FacetKey { marked, view: request.view.clone(), narrowing: Narrowing::of(request) };
         let words = words(&self.state.folder, &request.query);
         if self.last_facets.as_ref().is_none_or(|(k, w, _)| *k != key || *w != words) {
-            let counts = self.state.facet_counts(snapshot, data, &request.view, &words, key.narrowing);
+            let counts = self.state.facet_counts(snapshot, data, &request.view, &words, &key.narrowing);
             self.last_facets = Some((key, words, counts));
         }
         static EMPTY: std::sync::OnceLock<FacetCounts> = std::sync::OnceLock::new();
@@ -604,8 +680,16 @@ impl State {
     fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, request: &Request, words: &[String]) -> Results {
         let (generation, narrowing, sort) = (snapshot.generation, Narrowing::of(request), request.sort);
         let mut found = self.searched(snapshot, data, &request.view, words);
+        let sourced = self.sourced(snapshot, &narrowing.sources);
         let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return Results { generation, families: Arc::from([]) } };
-        found.retain(|&i| narrowing.keeps(&library.facet(i)) && stands(library, marked, narrowing.standing, i));
+        found.retain(|&i| {
+            let facet = library.facet(i);
+            sourced.as_ref().is_none_or(|bits| bits.get(i))
+                && stands(marked, narrowing.standing, i)
+                && narrowing.category_keeps(&facet)
+                && narrowing.script_keeps(&facet)
+                && narrowing.properties_keep(&facet)
+        });
         match sort {
             Sort::Name => {}
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
@@ -614,37 +698,63 @@ impl State {
         Results { generation, families: found.into() }
     }
 
-    /// The [`FacetCounts`] of the families `view` holds that `words` match.
-    fn facet_counts(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], narrowing: Narrowing) -> FacetCounts {
+    /// The families from any of `sources`; `None` when they ask for none, which keeps every family.
+    fn sourced(&mut self, snapshot: &Snapshot, sources: &Sources) -> Option<Bits> {
+        if sources.any() {
+            return None;
+        }
+        let library = self.library.as_mut()?;
+        let mut bits = Bits::new(library.len());
+        if sources.system {
+            bits.or(&library.system);
+        }
+        if sources.store {
+            bits.or(&library.store);
+        }
+        for path in &sources.folders {
+            bits.or(&library.folder(snapshot, path));
+        }
+        Some(bits)
+    }
+
+    /// The [`FacetCounts`] of the families `view` holds that `words` match, kept by `narrowing`
+    /// with each filter left out in turn for its own choices.
+    fn facet_counts(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], narrowing: &Narrowing) -> FacetCounts {
         let found = self.searched(snapshot, data, view, words);
+        let sourced = self.sourced(snapshot, &narrowing.sources);
+        let Some(library) = &mut self.library else { return FacetCounts::default() };
+        let folders: Vec<(PathBuf, Arc<Bits>)> = data.folders.iter().map(|f| (f.path.clone(), library.folder(snapshot, &f.path))).collect();
         let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return FacetCounts::default() };
-        let mut counts = FacetCounts::default();
+        let mut counts = FacetCounts { folders: folders.iter().map(|(path, _)| (path.clone(), 0)).collect(), ..FacetCounts::default() };
         let mut scripts = [0u32; 128];
-        // Families the view hides when no category is chosen.
-        let mut hidden = 0;
+        let count = |n: &mut u32, on: bool| *n += u32::from(on);
         for &i in &found {
             let facet = library.facet(i);
-            if narrowing.keeps(&facet) {
-                for (n, standing) in counts.standings.iter_mut().zip(Standing::ALL) {
-                    *n += u32::from(stands(library, marked, standing, i));
-                }
+            let source = sourced.as_ref().is_none_or(|bits| bits.get(i));
+            let standing = stands(marked, narrowing.standing, i);
+            let category = narrowing.category_keeps(&facet);
+            let script = narrowing.script_keeps(&facet);
+            let properties = narrowing.properties_keep(&facet);
+
+            let others = standing && category && script && properties;
+            count(&mut counts.system, others && facet.origins.contains(Origins::SYSTEM));
+            count(&mut counts.store, others && facet.origins.contains(Origins::STORE));
+            for ((_, n), (_, bits)) in counts.folders.iter_mut().zip(&folders) {
+                count(n, others && bits.get(i));
             }
-            if !stands(library, marked, narrowing.standing, i) {
-                continue;
+            let others = source && category && script && properties;
+            for (n, each) in counts.standings.iter_mut().zip(Standing::ALL) {
+                count(n, others && stands(marked, each, i));
             }
-            if narrowing.script_keeps(&facet) {
-                if let Some(n) = counts.categories.get_mut(facet.category as usize) {
-                    *n += 1;
-                }
-                if narrowing.hide && !facet.category.is_text() {
-                    hidden += 1;
-                } else {
-                    counts.any_category += 1;
-                }
+            let others = source && standing && script && properties;
+            if let Some(n) = counts.categories.get_mut(facet.category as usize) {
+                count(n, others);
             }
-            if narrowing.category_keeps(&facet) {
+            count(&mut counts.hidden, others && narrowing.categories == 0 && !category);
+            let others = source && standing && category && properties;
+            if others {
                 counts.any_script += 1;
-                let mut bits = if narrowing.covers { facet.scripts } else { facet.primary_script };
+                let mut bits = facet.scripts;
                 while bits != 0 {
                     if let Some(n) = scripts.get_mut(bits.trailing_zeros() as usize) {
                         *n += 1;
@@ -652,9 +762,10 @@ impl State {
                     bits &= bits - 1;
                 }
             }
-        }
-        if narrowing.category.is_none() {
-            counts.hidden = hidden;
+            let shown = source && standing && category && script && properties;
+            for (n, each) in counts.properties.iter_mut().zip(Property::ALL) {
+                count(n, shown && facet.properties & each.bit() != 0);
+            }
         }
         counts.scripts =
             script_codes().filter_map(|(code, bit)| Some((code, scripts.get(bit.trailing_zeros() as usize).copied().filter(|n| *n > 0)?))).collect();
@@ -757,12 +868,11 @@ impl State {
 }
 
 /// Whether family `i` is of `standing`.
-fn stands(library: &Library, marked: &Marked, standing: Standing, i: u32) -> bool {
+fn stands(marked: &Marked, standing: Standing, i: u32) -> bool {
     match standing {
         Standing::Any => true,
         Standing::Active => marked.active.get(i),
         Standing::Inactive => marked.inactive.get(i),
-        Standing::Installed => library.installed.get(i),
     }
 }
 
@@ -884,6 +994,8 @@ struct Facets {
     formats: u8,
     variable: bool,
     italic: bool,
+    /// A bit per [`Property`] the family has.
+    properties: u8,
     styles: u32,
     /// The day the library first saw its newest face.
     added: u32,
@@ -939,6 +1051,9 @@ impl Library {
                 }
                 facet.variable |= face.flags.contains(FaceFlags::VARIABLE);
                 facet.italic |= face.flags.contains(FaceFlags::ITALIC);
+                if face.flags.contains(FaceFlags::FIXED_PITCH) {
+                    facet.properties |= Property::Monospaced.bit();
+                }
                 facet.scripts |= face.scripts;
                 facet.auto_tags |= face.auto_tags;
                 for copy in snapshot.copies(face) {
@@ -956,6 +1071,15 @@ impl Library {
                 if let Some(foundry) = &scanned.manufacturer {
                     push(&mut foundries, memo.fold(folder, foundry));
                 }
+            }
+            if facet.variable {
+                facet.properties |= Property::Variable.bit();
+            }
+            if facet.italic {
+                facet.properties |= Property::Italics.bit();
+            }
+            if facet.auto_tags & TAG_MONO != 0 || facet.category == Category::Mono {
+                facet.properties |= Property::Monospaced.bit();
             }
             // Fields are kept apart by a line break, which no search word holds.
             let mut key = String::from(&*family.key.0);
