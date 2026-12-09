@@ -722,6 +722,23 @@ craft::ui::words! {
         empty_unfit_text: "fontLibrary.emptyUnfitText" = "Show the fonts anyway, dimmed, or change the sample text.";
         empty_offline_title: "fontLibrary.emptyOfflineTitle" = "This folder can't be reached";
         empty_offline_text: "fontLibrary.emptyOfflineText" = "Its fonts come back when it can.";
+        // Task settings, the Settings window's Online page: the suite's font store settings.
+        online_downloads: "fontLibrary.onlineDownloads" = "Allow font downloads";
+        online_downloads_help: "fontLibrary.onlineDownloadsHelp" = "Every Craft app shares this setting. Installing fonts from Google Fonts and Noto needs it.";
+        online_previews: "fontLibrary.onlinePreviews" = "Show font previews";
+        online_previews_help: "fontLibrary.onlinePreviewsHelp" = "Fonts you haven't installed show a sample from the font preview server.";
+        online_advanced: "fontLibrary.onlineAdvanced" = "Advanced";
+        online_server: "fontLibrary.onlineServer" = "Font preview server";
+        online_server_help: "fontLibrary.onlineServerHelp" = "Leave it empty to use the suite's server. Previews come from this server, and installs try it first.";
+        /// `{name}` the environment variable's name.
+        online_server_env: template "fontLibrary.onlineServerEnv" = "Set by the {name} environment variable.";
+        /// `{name}` the environment variable's name; `{address}` its value.
+        online_server_env_unusable: template "fontLibrary.onlineServerEnvUnusable" = "The {name} environment variable names an address that can't be used: {address}. No previews show until it is changed or removed.";
+        online_server_none: "fontLibrary.onlineServerNone" = "No font preview server is set, so fonts you haven't installed show no previews.";
+        /// `{error}` why the store refused the address.
+        online_server_refused: template "fontLibrary.onlineServerRefused" = "The address wasn't saved: {error}";
+        /// `{error}` why the store refused the change.
+        online_failed: template "fontLibrary.onlineFailed" = "The setting couldn't be changed: {error}";
     }
 }
 

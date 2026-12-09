@@ -164,7 +164,7 @@ impl ShellApp for FontCraft {
             .show(ui, &mut self.views);
         self.views.library.save_view();
         self.views.library.announce_activation(ui.ctx(), &words, env.format());
-        library::activation_ui::show_settings(ui, &mut self.views.library, &self.settings, &mut self.look);
+        crate::settings::show(ui, &mut self.views.library, &self.settings, &mut self.look, &mut self.views.fonts);
         self.commands.update(&self.views.library, &words);
         let library = &mut self.views.library;
         let (host, panels) = (&self.host, &mut self.panels);

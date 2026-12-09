@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 use craft::behavior::press::MULTI_CLICK_TIME;
 use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::{Key, Modifiers, vec2};
+use craft::font_manager::store::{Installer, NoStore, SuiteStore};
+use craft::font_manager::{Catalog, FontEnv};
+use craft::font_store::Network;
 use craft::host::{AppInfo, Host};
 use craft::settings::{Location, SettingsStore, SharedSettings};
 use craft::ui::contract::{CommandSet as _, Role};
@@ -50,7 +53,12 @@ impl Drop for TempFolder {
 type Shared = Rc<RefCell<Option<Library>>>;
 
 /// The window the app shows over `library`: the sidebar beside the families, and the dialogs.
-fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> impl FnMut(&mut craft::egui::Ui) + 'static {
+fn window(
+    library: Shared,
+    host: Arc<Host>,
+    settings: SharedSettings<Prefs>,
+    mut store: Arc<dyn Installer>,
+) -> impl FnMut(&mut craft::egui::Ui) + 'static {
     let mut look = crate::look::SuiteLook::memory();
     move |ui| {
         let mut held = library.borrow_mut();
@@ -92,7 +100,7 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
             .show(ui, library);
         library.save_view();
         library.announce_activation(ui.ctx(), &words, env.format());
-        super::activation_ui::show_settings(ui, library, settings, &mut look);
+        crate::settings::show(ui, library, settings, &mut look, &mut store);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| library.act(&host, dialogs, &words, &cancel, env.format()));
     }
 }
@@ -139,6 +147,18 @@ fn open_library_with(
     installed: Vec<PathBuf>,
     settings: SharedSettings<Prefs>,
 ) -> (Fixture, Shared) {
+    open_library_in(fonts, ledger, fake, installed, settings, Arc::new(NoStore))
+}
+
+/// [`open_library_with`] over the font `store`.
+fn open_library_in(
+    fonts: &TempFolder,
+    ledger: &TempFolder,
+    fake: &Arc<Fake>,
+    installed: Vec<PathBuf>,
+    settings: SharedSettings<Prefs>,
+    store: Arc<dyn Installer>,
+) -> (Fixture, Shared) {
     std::fs::write(fonts.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
     std::fs::write(fonts.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
     // A test may have put more fonts in the folder; each is a family of its own.
@@ -147,7 +167,7 @@ fn open_library_with(
     marks.add_folder(&fonts.0).expect("the folder is added");
     let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
     let shared: Shared = Rc::new(RefCell::new(None));
-    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone()));
+    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone(), store));
     fx.in_room(Room::Window).host(Arc::clone(&host));
     let setup = Setup::with_installed(Box::new(Arc::clone(fake)), ledger.0.clone(), installed);
     *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", marks, None, setup, settings));
@@ -1726,7 +1746,7 @@ fn open_first_run(fonts: &TempFolder, ledger: &TempFolder, settings: SharedSetti
     std::fs::write(&hack, HACK_REGULAR).expect("a font is written");
     let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
     let shared: Shared = Rc::new(RefCell::new(None));
-    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone()));
+    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone(), Arc::new(NoStore)));
     fx.in_room(Room::Window).host(Arc::clone(&host));
     let setup = Setup::with_installed(Box::new(Arc::new(Fake::default())), ledger.0.clone(), vec![hack]);
     *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", MarksStore::in_memory(), None, setup, settings));
@@ -1809,4 +1829,29 @@ fn each_empty_view_says_why_it_is_empty_and_clear_search_lists_the_fonts_again()
             assert!(!on_screen(&fx, message), "and the message goes");
         }
     }
+}
+
+/// A font store in `dir` over no system fonts, with downloads on by default as the app has them.
+fn store_in(dir: &TempFolder) -> Option<SuiteStore> {
+    let env = FontEnv { font_store: Some(dir.0.clone()), ..FontEnv::default() };
+    SuiteStore::for_user(Arc::new(Catalog::new(env))).map(|store| store.with_default_network(Network::On))
+}
+
+#[test]
+fn unticking_allow_font_downloads_in_settings_turns_the_suite_s_downloads_off() {
+    let (fonts, ledger, dir) = (temp_folder("online"), temp_folder("online-ledger"), temp_folder("online-store"));
+    let fake = Arc::new(Fake::default());
+    let store: Arc<dyn Installer> = Arc::new(store_in(&dir).expect("a store in the folder"));
+    assert!(store.downloads_allowed(), "downloads start on");
+    let (mut fx, shared) = open_library_in(&fonts, &ledger, &fake, Vec::new(), settings(), store);
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Settings, FireSource::Key);
+    fx.settle();
+    fx.settle();
+    let page = fx.by_label("Online").expect("the Online page is listed");
+    fx.click(&page).settle();
+    let allow = fx.by_label("Allow font downloads").expect("the setting is named");
+    fx.click(&allow).settle();
+    // Another app reading the shared store sees the user's choice.
+    let other = store_in(&dir).expect("a store in the folder");
+    assert!(!other.downloads_allowed(), "downloads are off for every app");
 }

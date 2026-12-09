@@ -1,18 +1,12 @@
-//! Activation in the window: the decision dialog, the notices, and the Activation page of the
-//! settings.
+//! Activation in the window: the decision dialog and the notices.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::look::SuiteLook;
 use craft::egui::{Context, Ui};
 use craft::i18n::Format;
-use craft::settings::SharedSettings;
-use craft::theme::Mode;
 use craft::theme::variant::Tone;
-use craft::theme_store::SelectionChange;
-use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Politeness, Scroll, Show as _, ShowContainer as _, announce};
@@ -20,12 +14,7 @@ use craft::ui::dialog::{Dialog, DialogHost, DialogId, DialogResult, DialogStack,
 use craft::ui::display::Text;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
-use craft::ui::patterns::preferences::{
-    PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow, RowKind,
-    RowSpec,
-};
 use craft::ui::pickers::Select;
-use craft::ui::runtime::env::system_appearance;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::sections::{DialogRole, FooterButton};
@@ -35,7 +24,6 @@ use craft_font_library::FaceId;
 
 use super::Library;
 use super::commands::LibraryCommand;
-use crate::prefs::Prefs;
 use crate::words::LibraryWords;
 
 /// The key of the decision dialog in the window's dialog stack.
@@ -50,8 +38,8 @@ pub struct State {
     /// The decision announced to the live region.
     announced: Option<u64>,
     summary: Summary,
-    /// The settings window.
-    pub settings: Settings,
+    /// The settings window, which the Settings command opens.
+    pub settings: crate::settings::SettingsWindow,
 }
 
 impl State {
@@ -64,13 +52,6 @@ impl State {
     pub(super) fn has_failed(&self) -> bool {
         self.summary.failed > 0
     }
-}
-
-/// The settings window: whether it is open, and what it keeps between passes.
-#[derive(Default)]
-pub struct Settings {
-    pub open: bool,
-    state: PreferencesState,
 }
 
 /// What the notices say, read from the activation state when it changes.
@@ -474,100 +455,6 @@ fn installed_detail(words: &LibraryWords, decision: &Decision, other: &Installed
 /// The reasons a damaged file can't be activated, in words.
 fn issue_lines(file: &DamagedFile, words: &LibraryWords) -> Vec<String> {
     file.issues.iter().map(|issue| super::styles::issue_text(issue, words)).collect()
-}
-
-/// The settings pages: Appearance over the suite's selection, Activation over the saved settings.
-pub struct ActivationPage<'a> {
-    look: &'a mut SuiteLook,
-    words: &'a LibraryWords,
-    settings: &'a SharedSettings<Prefs>,
-    quit: bool,
-    /// Activation can't be changed now.
-    refused: bool,
-}
-
-impl PreferencesModel for ActivationPage<'_> {
-    fn pages(&self) -> Vec<PageSpec<'_>> {
-        let words = self.words;
-        let rows = vec![
-            RowSpec::new("activation.about", words.act_page.as_str(), RowKind::CustomRows),
-            RowSpec::new("activation.quit", words.act_quit.as_str(), RowKind::Bool(self.quit)),
-            RowSpec::new("activation.deactivate_all", words.act_deactivate_now.as_str(), RowKind::CustomRows).enabled(!self.refused),
-        ];
-        let appearance = vec![RowSpec::new("appearance.page", words.appearance_page.as_str(), RowKind::CustomRows)];
-        vec![
-            PageSpec::new("appearance", words.appearance_page.as_str(), appearance).resettable(false),
-            PageSpec::new("activation", words.act_page.as_str(), rows).resettable(false),
-        ]
-    }
-
-    fn set(&mut self, key: &str, value: PrefValue) {
-        if let ("activation.quit", PrefValue::Bool(on)) = (key, value) {
-            self.quit = on;
-            self.settings.lock().update(|prefs| prefs.activation.deactivate_on_quit = on);
-        }
-    }
-
-    fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
-        match key {
-            "appearance.page" => {
-                let view = self.look.view();
-                let system_dark = system_appearance(ui.ctx()).appearance.mode == Some(Mode::Dark);
-                let mut change = SelectionChange::default();
-                AppearancePage::new(&view, Bind::bound(&mut change)).can_favorite(false).text_size(false).system_dark(system_dark).show(ui);
-                if !change.is_empty() {
-                    self.look.change(change);
-                }
-            }
-            "activation.about" => {
-                let about = if cfg!(target_os = "macos") { &self.words.act_about_mac } else { &self.words.act_about_other };
-                Text::new(about.clone()).show(ui);
-            }
-            "activation.deactivate_all" => {
-                Button::command(LibraryCommand::DeactivateAll).show(ui);
-            }
-            _ => {}
-        }
-        false
-    }
-
-    fn custom_page(&mut self, _: &mut Ui, _: &str) -> bool {
-        false
-    }
-
-    fn reset_page(&mut self, _: &str) {}
-}
-
-impl PreferencesDraft for ActivationPage<'_> {
-    fn differs(&self) -> bool {
-        false
-    }
-
-    fn apply(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn cancel(&mut self) {}
-}
-
-/// Shows the settings window while it is open.
-pub fn show_settings(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>, look: &mut SuiteLook) {
-    if !library.activation_ui.settings.open {
-        return;
-    }
-    let words = Env::of(ui).words::<LibraryWords>().clone();
-    let quit = settings.lock().get().activation.deactivate_on_quit;
-    let refused = library.activation.state().refused.is_some();
-    let mut page = ActivationPage { look, words: &words, settings, quit, refused };
-    let shown = PreferencesWindow::new(Bind::bound(&mut library.activation_ui.settings.state))
-        .title(words.act_settings_title.clone())
-        .mode(PreferencesMode::Live)
-        .layout(PreferencesLayout::Cards)
-        .embedded()
-        .show(ui, &mut page);
-    if shown.closed.is_some() {
-        library.activation_ui.settings.open = false;
-    }
 }
 
 #[cfg(test)]
