@@ -582,7 +582,13 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         let face = family.and_then(|family| face_of(&snapshot, family, member));
         let name = family.map_or_else(|| member.family.0.to_string(), |f| f.name.to_string());
         let style_name = face.map_or_else(String::new, |face| face.style.to_string());
-        let named = words.compare_member.fill(&[("family", &name), ("style", &style_name)]).to_string();
+        let caption_note = notes.get(item.at).map(String::as_str).unwrap_or_default();
+        let named = if caption_note.is_empty() {
+            words.compare_member.fill(&[("family", &name), ("style", &style_name)])
+        } else {
+            words.compare_member_noted.fill(&[("family", &name), ("style", &style_name), ("note", caption_note)])
+        }
+        .to_string();
         let tile = Tile::new(named).detail(text.to_owned()).action_named(
             IconId::new("close"),
             LibraryCommand::RemoveFromComparison,
@@ -591,7 +597,6 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         let (snapshot, loader, points, align, inverted) = (&*snapshot, &loader, view.size, view.align, view.inverted);
         let note = if family.is_none() { &words.unavailable } else { &words.unreadable };
         let heights = infos.get(item.at).and_then(|info| info.facts.as_deref()).map(|facts| facts.heights).unwrap_or_default();
-        let caption_note = notes.get(item.at).map(String::as_str).unwrap_or_default();
         let coords: Vec<(Tag, f32)> = member.coords.iter().map(|(&tag, &value)| (tag, value)).collect();
         let features = &features;
         tile.thumb(ThumbAspect::from_ratio(aspect), move |cx, rect| {

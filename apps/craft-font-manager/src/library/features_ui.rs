@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use craft::egui::{Id, Ui};
 use craft::ui::buttons::Button;
 use craft::ui::choice::Switch;
-use craft::ui::contract::{Bind, Gap, Props as _, Scroll, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Gap, PopupKind, Props as _, Scroll, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::Stack;
 use craft::ui::popover::Popover;
@@ -196,7 +196,7 @@ pub fn button(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &Family
 pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>) {
     let any_set = !features.is_empty();
     let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
-    let shown = Button::new(words.features.clone()).selected(any_set).enabled(!list.is_empty());
+    let shown = Button::new(words.features.clone()).popup(PopupKind::Dialog).expanded(open).selected(any_set).enabled(!list.is_empty());
     let shown = if list.is_empty() { shown.tooltip(words.features_none.clone()) } else { shown };
     let opener = shown.show(ui);
     if opener.clicked() {
