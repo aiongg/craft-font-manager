@@ -172,6 +172,9 @@ craft::ui::words! {
         style_state_damaged: template "fontLibrary.styleStateDamaged" = "Damaged: {reason}";
         style_state_failed: template "fontLibrary.styleStateFailed" = "The system refused: {reason}";
         style_state_unsupported: template "fontLibrary.styleStateUnsupported" = "Not supported here: {why}";
+        style_damaged_row: "fontLibrary.styleDamagedRow" = "Damaged: can't be activated";
+        style_details: "fontLibrary.styleDetails" = "Details";
+        style_details_label: template "fontLibrary.styleDetailsLabel" = "Details of {family}";
         style_warning: template "fontLibrary.styleWarning" = "Warning: {issue}";
         issue_unreadable: "fontLibrary.issueUnreadable" = "the file header or a table directory can't be read";
         issue_too_many_tables: "fontLibrary.issueTooManyTables" = "it lists far more tables than a font has";
@@ -359,7 +362,8 @@ craft::ui::words! {
         fact_postscript: "fontLibrary.factPostscript" = "PostScript name";
         fact_file: "fontLibrary.factFile" = "File";
         fact_size: "fontLibrary.factSize" = "File size";
-        fact_copies: "fontLibrary.factCopies" = "Copies";
+        fact_other_copies: "fontLibrary.factOtherCopies" = "Other copies";
+        copy_postscript: "fontLibrary.copyPostscript" = "Copy PostScript Name";
         fact_checks: "fontLibrary.factChecks" = "Integrity";
         fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
         // Rows and cards.
