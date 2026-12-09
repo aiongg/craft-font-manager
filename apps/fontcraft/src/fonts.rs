@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use craft::egui::{Context, Ui};
 use craft::font_manager::craft_font_catalog::Watch;
-use craft::font_manager::store::{Installer, NoStore, SuiteStore};
+use craft::font_manager::store::{Installer, NoStore, StoreError, SuiteStore};
 use craft::font_manager::{Catalog, FontsPanel, FontsPanelView, Options, Tab};
 use craft::font_store::{Family as IndexFamily, Index, Network};
 use craft_font_library::traits::script_codes;
@@ -13,6 +13,7 @@ use craft_font_library::{Category, ClassHints, FamilyKey};
 
 use crate::library::Place;
 use crate::library::sources::Collection;
+use crate::settings::OnlineStore;
 
 /// How often the catalog looks for fonts another Craft app installed or removed.
 const CATALOG_WATCH: Duration = Duration::from_secs(2);
@@ -24,6 +25,8 @@ const SUITE_FONT_MIRROR: &str = "https://fonts.artcraft.build";
 /// The Fonts panel and what it reads.
 pub struct FontsView {
     panel: FontsPanel,
+    /// The suite's font store the panel installs into, whose settings the Online page changes.
+    installer: Arc<dyn Installer>,
     /// The sources of the panel's index, in its order.
     collections: Arc<[Collection]>,
     /// The categories and main scripts the index gives its families.
@@ -57,11 +60,13 @@ impl FontsView {
             |index| index.sources().iter().map(|s| Collection { id: s.id.clone(), name: s.name.clone(), families: s.families }).collect(),
         );
         let hints = Arc::new(index.as_ref().map_or_else(|_| ClassHints::new(), class_hints));
-        let mut panel = FontsPanel::new(Options::new(Arc::clone(&catalog), installer, index));
+        let mut panel = FontsPanel::new(Options::new(Arc::clone(&catalog), Arc::clone(&installer), index));
         panel.use_default_filters(language);
+        // Downloads are allowed in Settings › Online; the panel still asks where an install needs it.
+        panel.show_downloads_switch(false);
         let wake = ctx.clone();
         let watch = catalog.watch(CATALOG_WATCH, move |_| wake.request_repaint());
-        FontsView { panel, collections, hints, _watch: watch, opened: None }
+        FontsView { panel, installer, collections, hints, _watch: watch, opened: None }
     }
 
     /// The collections fonts are downloaded from ("Google Fonts", "Noto"), in the index's order.
@@ -100,6 +105,21 @@ impl FontsView {
     /// Fills `ui` with the panel.
     pub fn show(&mut self, ui: &mut Ui) {
         FontsPanelView::new(&mut self.panel).show(ui);
+    }
+}
+
+impl OnlineStore for FontsView {
+    fn installer(&self) -> &dyn Installer {
+        self.installer.as_ref()
+    }
+
+    /// Through the panel, which shows the new choice at once.
+    fn allow_downloads(&mut self, allowed: bool) -> Result<(), StoreError> {
+        self.panel.set_downloads_allowed(allowed)
+    }
+
+    fn preview_settings_changed(&mut self) {
+        self.panel.reload_preview_settings();
     }
 }
 
@@ -166,8 +186,9 @@ mod tests {
         let root = std::env::temp_dir().join(format!("fontcraft-fonts-view-{}", std::process::id()));
         let catalog = Arc::new(Catalog::new(FontEnv { os: Os::Unix, root, ..FontEnv::default() }).with_font_service(false));
         let watch = catalog.watch(CATALOG_WATCH, |_| {});
-        let panel = FontsPanel::new(Options::new(catalog, Arc::new(NoStore), Err("no index".to_owned())));
-        FontsView { panel, collections: Arc::from(Vec::new()), hints: Arc::new(ClassHints::new()), _watch: watch, opened: None }
+        let installer: Arc<dyn Installer> = Arc::new(NoStore);
+        let panel = FontsPanel::new(Options::new(catalog, Arc::clone(&installer), Err("no index".to_owned())));
+        FontsView { panel, installer, collections: Arc::from(Vec::new()), hints: Arc::new(ClassHints::new()), _watch: watch, opened: None }
     }
 
     #[test]

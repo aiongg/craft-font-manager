@@ -1,0 +1,327 @@
+//! The Settings window: Appearance over the suite's look, Activation over the app's own settings,
+//! and Online over the suite's font store, which every Craft app shares.
+
+use std::sync::Arc;
+
+use craft::egui::{Ui, vec2};
+use craft::font_manager::store::{Installer, PREVIEW_SERVICE_ENV, PreviewServiceSource, StoreError};
+use craft::settings::SharedSettings;
+use craft::theme::Mode;
+use craft::theme::variant::Tone;
+use craft::theme_store::SelectionChange;
+use craft::theme_store::ui::AppearancePage;
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Bind, Props as _, SaveKey, Show as _, ShowContainer as _, Sizing};
+use craft::ui::display::Text;
+use craft::ui::form::{Field, Help};
+use craft::ui::notices::{Notice, NoticeLayout};
+use craft::ui::patterns::preferences::{
+    GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
+    RowKind, RowSpec,
+};
+use craft::ui::runtime::env::{Env, system_appearance};
+use craft::ui::sections::Section;
+use craft::ui::text::TextField;
+
+use crate::library::Library;
+use crate::library::commands::LibraryCommand;
+use crate::look::SuiteLook;
+use crate::prefs::Prefs;
+use crate::words::LibraryWords;
+
+/// The size the window opens at until the user resizes it: three short pages need less than the
+/// pattern's default.
+const SIZE: (f32, f32) = (820.0, 600.0);
+
+/// The suite's font store as the Online page reads and changes it.
+pub trait OnlineStore {
+    /// The store.
+    fn installer(&self) -> &dyn Installer;
+
+    /// Turns downloads on or off, as the user's own action.
+    fn allow_downloads(&mut self, allowed: bool) -> Result<(), StoreError> {
+        self.installer().allow_downloads(allowed)
+    }
+
+    /// The preview service or the previews setting changed.
+    fn preview_settings_changed(&mut self) {}
+}
+
+impl OnlineStore for Arc<dyn Installer> {
+    fn installer(&self) -> &dyn Installer {
+        self.as_ref()
+    }
+}
+
+/// The settings window: whether it is open, and what it keeps between passes.
+#[derive(Default)]
+pub struct SettingsWindow {
+    pub open: bool,
+    state: PreferencesState,
+    online: Online,
+}
+
+/// What the Online page keeps between passes.
+#[derive(Default)]
+struct Online {
+    /// The store's settings, read when the window opens and after each change.
+    read: Option<StoreRead>,
+    /// The preview server field's text.
+    typed: String,
+    /// Why the store refused the typed server.
+    error: Option<String>,
+    /// Why the store refused the last change of a checkbox.
+    failure: Option<String>,
+    /// The Advanced section is open.
+    advanced: bool,
+}
+
+/// The font store's settings as the page last read them.
+struct StoreRead {
+    downloads: bool,
+    previews: bool,
+    source: PreviewServiceSource,
+    /// The preview server in effect.
+    service: Option<String>,
+    /// The environment variable's value, when it is set.
+    env: Option<String>,
+}
+
+impl StoreRead {
+    fn of(store: &dyn Installer) -> StoreRead {
+        StoreRead {
+            downloads: store.downloads_allowed(),
+            previews: store.previews_enabled(),
+            source: store.preview_service_source(),
+            service: store.preview_service(),
+            env: std::env::var(PREVIEW_SERVICE_ENV).ok().filter(|value| !value.trim().is_empty()),
+        }
+    }
+
+    /// The server the user saved, or the environment's; none while the default or none is in effect.
+    fn typed(&self) -> Option<&str> {
+        match self.source {
+            PreviewServiceSource::Env | PreviewServiceSource::Saved => self.service.as_deref(),
+            PreviewServiceSource::Default | PreviewServiceSource::None => None,
+        }
+    }
+
+    /// The environment names the server, and the setting can't change it. A value the store can't
+    /// use counts: it leaves no server at all.
+    fn env_sets_it(&self) -> bool {
+        self.env.is_some()
+    }
+
+    /// Whether the server field needs the user's eye: the environment sets it, or no server is in
+    /// effect.
+    fn needs_attention(&self) -> bool {
+        self.env_sets_it() || self.source == PreviewServiceSource::None
+    }
+}
+
+impl Online {
+    /// Reads the store again; the server field shows what it holds.
+    fn read(&mut self, store: &dyn Installer) {
+        let read = StoreRead::of(store);
+        self.typed = read.typed().unwrap_or_default().to_owned();
+        self.advanced |= read.needs_attention();
+        self.read = Some(read);
+    }
+
+    /// Saves the typed server in the store; empty clears it. The store checks the address.
+    fn apply_server(&mut self, store: &mut dyn OnlineStore, words: &LibraryWords) {
+        let Some(read) = &self.read else { return };
+        let text = self.typed.trim();
+        let url = (!text.is_empty()).then_some(text);
+        if url.map(|url| url.trim_end_matches('/')) == read.typed() {
+            return;
+        }
+        match store.installer().set_preview_service(url) {
+            Ok(()) => {
+                store.preview_settings_changed();
+                self.error = None;
+                self.read(store.installer());
+            }
+            Err(e) => self.error = Some(words.online_server_refused.fill(&[("error", &e.0)]).as_str().to_owned()),
+        }
+    }
+}
+
+/// The settings pages over the suite's look, the app's settings and the font store.
+struct Pages<'a> {
+    look: &'a mut SuiteLook,
+    words: &'a LibraryWords,
+    settings: &'a SharedSettings<Prefs>,
+    quit: bool,
+    /// Activation can't be changed now.
+    refused: bool,
+    online: &'a mut Online,
+    store: &'a mut dyn OnlineStore,
+}
+
+impl PreferencesModel for Pages<'_> {
+    fn pages(&self) -> Vec<PageSpec<'_>> {
+        let words = self.words;
+        let appearance = vec![
+            RowSpec::new("appearance.page", words.appearance_page.as_str(), RowKind::CustomRows)
+                .keywords("theme mode light dark system size compact comfortable contrast motion"),
+        ];
+        let activation = vec![
+            RowSpec::new("activation.about", words.act_page.as_str(), RowKind::CustomRows),
+            RowSpec::new("activation.quit", words.act_quit.as_str(), RowKind::Bool(self.quit)),
+            RowSpec::new("activation.deactivate_all", words.act_deactivate_now.as_str(), RowKind::CustomRows).enabled(!self.refused),
+        ];
+        let (downloads, previews) = self.online.read.as_ref().map_or((false, true), |read| (read.downloads, read.previews));
+        let online = vec![
+            RowSpec::new("online.failed", words.online_failed.as_str(), RowKind::CustomRows).visible(self.online.failure.is_some()),
+            RowSpec::new("online.downloads", words.online_downloads.as_str(), RowKind::Bool(downloads)).help(words.online_downloads_help.as_str()),
+            RowSpec::new("online.previews", words.online_previews.as_str(), RowKind::Bool(previews)).help(words.online_previews_help.as_str()),
+        ];
+        let advanced = vec![RowSpec::new("online.server", words.online_server.as_str(), RowKind::CustomRows).keywords("advanced address url mirror")];
+        vec![
+            PageSpec::new("appearance", words.appearance_page.as_str(), appearance).resettable(false),
+            PageSpec::new("activation", words.act_page.as_str(), activation).resettable(false),
+            PageSpec::new("online", words.online.as_str(), online).group(GroupSpec::new(None, advanced)).resettable(false),
+        ]
+    }
+
+    fn set(&mut self, key: &str, value: PrefValue) {
+        let PrefValue::Bool(on) = value else { return };
+        let result = match key {
+            "activation.quit" => {
+                self.quit = on;
+                self.settings.lock().update(|prefs| prefs.activation.deactivate_on_quit = on);
+                return;
+            }
+            "online.downloads" => self.store.allow_downloads(on),
+            "online.previews" => self.store.installer().set_previews_enabled(on).inspect(|()| self.store.preview_settings_changed()),
+            _ => return,
+        };
+        self.online.failure = result.err().map(|e| e.0);
+        self.online.read(self.store.installer());
+    }
+
+    fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
+        match key {
+            "appearance.page" => {
+                let view = self.look.view();
+                let system_dark = system_appearance(ui.ctx()).appearance.mode == Some(Mode::Dark);
+                let mut change = SelectionChange::default();
+                AppearancePage::new(&view, Bind::bound(&mut change)).can_favorite(false).text_size(false).system_dark(system_dark).show(ui);
+                if !change.is_empty() {
+                    self.look.change(change);
+                }
+            }
+            "activation.about" => {
+                let about = if cfg!(target_os = "macos") { &self.words.act_about_mac } else { &self.words.act_about_other };
+                Text::new(about.clone()).show(ui);
+            }
+            "activation.deactivate_all" => {
+                Button::command(LibraryCommand::DeactivateAll).show(ui);
+            }
+            "online.failed" => {
+                if let Some(error) = &self.online.failure {
+                    Notice::new(Tone::Bad, self.words.online_failed.fill(&[("error", error)])).layout(NoticeLayout::Inline).show(ui);
+                }
+            }
+            "online.server" => self.server(ui),
+            _ => {}
+        }
+        false
+    }
+
+    fn custom_page(&mut self, _: &mut Ui, _: &str) -> bool {
+        false
+    }
+
+    fn reset_page(&mut self, _: &str) {}
+}
+
+impl Pages<'_> {
+    /// The Advanced section: the preview server field, and why it can't be used or changed.
+    fn server(&mut self, ui: &mut Ui) {
+        let words = self.words;
+        let online = &mut *self.online;
+        let store = &mut *self.store;
+        let Some(read) = &online.read else { return };
+        let from_env = read.env_sets_it();
+        let unusable_env = read.env.clone().filter(|_| read.source != PreviewServiceSource::Env);
+        let no_server = read.source == PreviewServiceSource::None && !from_env;
+        let placeholder = match read.source {
+            PreviewServiceSource::Default => read.service.clone(),
+            _ => None,
+        };
+        let mut open = online.advanced;
+        let mut landed = false;
+        Section::new(words.online_advanced.clone()).open(Bind::bound(&mut open)).show(ui, |ui, _| {
+            let before = online.typed.clone();
+            let help = Help::Text(words.online_server_help.clone());
+            Field::new(words.online_server.clone()).id_salt("online.server").enabled(!from_env).help(help).show(ui, |ui, _| {
+                let mut field = TextField::new(words.online_server.clone(), Bind::bound(&mut online.typed)).sizing(Sizing::FillWidth);
+                if let Some(placeholder) = &placeholder {
+                    field = field.placeholder(placeholder.clone());
+                }
+                landed = field.show(ui).events.landed().is_some();
+            });
+            if online.typed != before {
+                online.error = None;
+            }
+            if let Some(error) = &online.error {
+                Notice::new(Tone::Bad, error.clone()).layout(NoticeLayout::Inline).show(ui);
+            } else if let Some(address) = &unusable_env {
+                let text = words.online_server_env_unusable.fill(&[("name", PREVIEW_SERVICE_ENV), ("address", address.trim())]);
+                Notice::new(Tone::Warn, text).layout(NoticeLayout::Inline).show(ui);
+            } else if from_env {
+                Notice::new(Tone::Info, words.online_server_env.fill(&[("name", PREVIEW_SERVICE_ENV)])).layout(NoticeLayout::Inline).show(ui);
+            } else if no_server {
+                Notice::new(Tone::Warn, words.online_server_none.clone()).layout(NoticeLayout::Inline).show(ui);
+            }
+        });
+        online.advanced = open;
+        if landed && !from_env {
+            online.apply_server(store, words);
+        }
+    }
+}
+
+impl PreferencesDraft for Pages<'_> {
+    fn differs(&self) -> bool {
+        false
+    }
+
+    fn apply(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn cancel(&mut self) {}
+}
+
+/// Shows the settings window while it is open, over the app's `settings`, the suite's `look` and
+/// the font `store`.
+pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>, look: &mut SuiteLook, store: &mut dyn OnlineStore) {
+    let window = &mut library.activation_ui.settings;
+    if !window.open {
+        return;
+    }
+    if window.online.read.is_none() {
+        window.online.read(store.installer());
+    }
+    let words = Env::of(ui).words::<LibraryWords>().clone();
+    let quit = settings.lock().get().activation.deactivate_on_quit;
+    let refused = library.activation.state().refused.is_some();
+    let window = &mut library.activation_ui.settings;
+    let mut pages = Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store };
+    let shown = PreferencesWindow::new(Bind::bound(&mut window.state))
+        .title(words.act_settings_title.clone())
+        .mode(PreferencesMode::Live)
+        .layout(PreferencesLayout::Paged)
+        .size(vec2(SIZE.0, SIZE.1))
+        .remember(SaveKey::new("fontcraft.settings"))
+        .automation_key("settings")
+        .show(ui, &mut pages);
+    if shown.closed.is_some() {
+        window.open = false;
+        // The next opening reads the store again: another app may change it meanwhile.
+        window.online = Online::default();
+    }
+}
