@@ -95,6 +95,14 @@ pub enum LibraryCommand {
     /// Close the details pane; the family stays selected.
     #[command(label = "Close Details", icon = "close", default = "Escape")]
     CloseDetails,
+    /// Show the details pane's next tab, after the last the first. Its key works while the keys
+    /// are in the pane.
+    #[command(label = "Next Tab", icon = "chevron_right", default = "Ctrl+Tab")]
+    NextDetailsTab,
+    /// Show the details pane's previous tab, before the first the last. Its key works while the
+    /// keys are in the pane.
+    #[command(label = "Previous Tab", icon = "chevron_left", default = "Ctrl+Shift+Tab")]
+    PreviousDetailsTab,
     /// Set the sample size and the sample text back to their defaults.
     #[command(label = "Reset Preview", icon = "reset")]
     ResetPreview,
@@ -283,6 +291,9 @@ impl Commands {
             states.set(LibraryCommand::CopyFamilyName, CommandState::new().enabled(key.selected));
             // While comparing, the details pane shows the comparison and Escape leaves compare mode.
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing && !key.region_over));
+            for command in [LibraryCommand::NextDetailsTab, LibraryCommand::PreviousDetailsTab] {
+                states.set(command, CommandState::new().enabled(key.details_shown && !key.compare.comparing));
+            }
             states.set(LibraryCommand::CloseRegionOver, CommandState::new().enabled(key.region_over));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
             states.set(LibraryCommand::ClearFilters, CommandState::new().enabled(key.in_library && key.filtered));
@@ -392,6 +403,12 @@ impl Library {
                 }
             }
             LibraryCommand::CloseDetails => self.close_details(ctx, source),
+            LibraryCommand::NextDetailsTab | LibraryCommand::PreviousDetailsTab => {
+                let in_pane = focus::focus_in_scope(ctx, super::layout::details_pane_id()) == Some(true);
+                if source != FireSource::Key || in_pane {
+                    self.step_details_tab(ctx, command == LibraryCommand::NextDetailsTab);
+                }
+            }
             LibraryCommand::ResetPreview => {
                 self.view.size = SAMPLE_SIZE;
                 self.view.sample.clear();
