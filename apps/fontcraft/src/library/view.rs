@@ -273,7 +273,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let grid = if comparing { grid.space(SpaceAction::Preview) } else { grid };
     let grid = match view.layout {
         Layout::Tiles => grid.card().card_text(CardText::Library).card_mark(CardMark::Card),
-        Layout::List => grid.picture_edge(PictureEdge::Fill),
+        Layout::List => grid.picture_edge(PictureEdge::Fill).row_rules(),
     };
     let in_tag = matches!(shown, View::Tag(_));
     let marks = FamilyMarks::cached(&mut library.marks_cache, &mut library.marks, &shown, &families);
