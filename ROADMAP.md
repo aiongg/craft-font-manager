@@ -77,7 +77,7 @@ Status: **Done** works today and stays in 1.0 (its screens are being redesigned)
 | One Language filter (languages and scripts): fonts that can draw it; the sample text switches to it | In progress |
 | Properties: variable, monospaced, has italics, number of styles | In progress |
 | Properties: small capitals, stylistic sets, oldstyle figures, tabular figures, fractions, discretionary ligatures, swashes | 1.0 |
-| Hide fonts that can't show the sample text | 1.0 |
+| Hide fonts that can't show the sample text | Done |
 | "Contains these characters" filter | 1.x |
 | Hide symbol, maths and emoji fonts by default | Done |
 | Sort: name, recently added, number of styles | Done |
