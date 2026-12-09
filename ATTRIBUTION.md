@@ -16,7 +16,7 @@ in the same change.
 
 | Path | Title | Author | Source | License |
 |---|---|---|---|---|
-| `apps/fontcraft/src/library/testdata/SliderTest-Variable.ttf` | A minimal variable test font (wght and wdth axes, three named instances) for the Variable tab's flow test | FontCraft contributors | Generated for this repository | MIT OR Apache-2.0 |
+| `apps/fontcraft/src/library/testdata/SliderTest-Variable.ttf` | A minimal variable test font (ASCII letters and digits drawn as one box whose width follows the wght and wdth axes, three named instances) for the Variable tab's flow tests | FontCraft contributors | Generated for this repository | MIT OR Apache-2.0 |
 
 ## Downloaded at run time
 

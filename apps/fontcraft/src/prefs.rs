@@ -38,6 +38,9 @@ pub struct Prefs {
     // Task C1.
     /// The Features tab's live sample.
     pub features: FeaturesPrefs,
+    // Task var.
+    /// The Variable tab's sample.
+    pub variable: VariablePrefs,
 }
 
 /// The library folders: `[folders]`.
@@ -140,12 +143,12 @@ pub struct FeaturesPrefs {
 
 impl Default for FeaturesPrefs {
     fn default() -> Self {
-        FeaturesPrefs { sample: FeatureSample::default(), size: FEATURE_SAMPLE_SIZE }
+        FeaturesPrefs { sample: FeatureSample::default(), size: CARD_SAMPLE_SIZE }
     }
 }
 
-/// The size the Features tab's large sample starts at, in points.
-const FEATURE_SAMPLE_SIZE: f32 = 56.0;
+/// The size the Features and Variable tabs' large samples start at, in points.
+const CARD_SAMPLE_SIZE: f32 = 56.0;
 
 /// What the Features tab's sample card shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +158,33 @@ pub enum FeatureSample {
     #[default]
     #[serde(alias = "examples")]
     Feature,
+    /// The list toolbar's sample text.
+    Text,
+}
+
+/// The details pane's Variable tab: `[variable]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VariablePrefs {
+    /// What the sample card shows.
+    pub sample: VariableSample,
+    /// The size of the sample card's large sample, in points.
+    pub size: f32,
+}
+
+impl Default for VariablePrefs {
+    fn default() -> Self {
+        VariablePrefs { sample: VariableSample::default(), size: CARD_SAMPLE_SIZE }
+    }
+}
+
+/// What the Variable tab's sample card shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VariableSample {
+    /// The family's sample text.
+    #[default]
+    Sample,
     /// The list toolbar's sample text.
     Text,
 }
