@@ -4,7 +4,7 @@
 //! In a body too narrow for all of them, regions give way in this order: the filter column, the
 //! details pane, then the sidebar, so the families keep at least a dock column's width. A region
 //! that gave way comes back when the body widens; the user's own show and hide choices stay as
-//! they were. The rail's sidebar button then shows the sidebar over the families' start.
+//! they were. The top bar's sidebar button then shows the sidebar over the families' start.
 //!
 //! Widen folds the filter column and the families away, so the details pane fills the body beside
 //! the sidebar. Back to list, Escape, Widen again, a click in the sidebar or a change of place
@@ -58,7 +58,7 @@ pub struct Room {
     sidebar_fits: bool,
     /// The body has room for the filter column beside the families.
     filters_fit: bool,
-    /// The place the rail's button opened the sidebar over the families in; it closes when the
+    /// The place the top bar's sidebar button opened the sidebar over the families in; it closes when the
     /// place changes or the sidebar fits beside them again.
     sidebar_over: Option<Place>,
     /// The place the Filters button opened the filter column over the families in, closing as
@@ -204,7 +204,7 @@ impl Library {
         self.room.shown.sidebar_over || self.room.shown.filters_over
     }
 
-    /// The rail's sidebar button: shows or hides the sidebar beside the families, saved; in a body
+    /// The top bar's sidebar button: shows or hides the sidebar beside the families, saved; in a body
     /// with no room for it there, shows or hides it over them instead, and saves nothing.
     pub(crate) fn toggle_sidebar(&mut self) {
         if self.room.sidebar_fits {

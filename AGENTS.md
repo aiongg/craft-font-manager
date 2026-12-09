@@ -84,7 +84,7 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
                            over the Views
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store
   src/library/             the library in the window: state and actions (mod.rs), commands,
-                           shell bars (topbar.rs, rail.rs), panes (layout.rs),
+                           top bar (topbar.rs), panes (layout.rs),
                            sidebar, body (view.rs), filter column (filters.rs), rows and cards
                            (cards.rs), preview toolbar (toolbar.rs), details pane (details.rs; preview tabs in
                            tabs/, their shared state in preview.rs), glyphs.rs, compare.rs, features_ui.rs,
