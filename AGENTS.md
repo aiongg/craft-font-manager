@@ -107,8 +107,13 @@ crates/os-macos            craft-font-os-macos-shim: the CoreText calls
   `layout::panes` splits its body into three panes. App settings are fields of `Prefs`, one
   `config.toml` section each. Strings go in the app's catalog, `fontcraft.tsv`.
 - `unsafe` is allowed only in crates/os-macos; the workspace forbids it.
-- Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and
-  the panel enforce this. The app adds no network use of its own and names no preview service.
+- The app names the suite's font mirror (https://fonts.artcraft.build, `SUITE_FONT_MIRROR` in
+  `fonts.rs`) as the default preview service, used while neither `CRAFT_FONT_PREVIEW_URL` nor the
+  user's setting names one. Installs try it first, then the index's URLs. The panel fetches
+  previews of the fonts on screen from it unless the store's settings turn previews off.
+- Font downloads are allowed by default, as in ArtCraft Launcher. The user can turn them off in the
+  shared setting, and nothing is downloaded at startup.
+- The app adds no network use of its own beyond the font store's.
 - Every craft-libs dependency and patch in `Cargo.toml` names the same `rev`. `[patch.crates-io]`
   copies craft-libs' patches at that revision (its vendored crates and the egui and winit forks
   `craft::egui_fork` names); move them together. A test checks `Cargo.lock` against the forks.

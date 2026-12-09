@@ -7,7 +7,7 @@ use craft::egui::{Context, Ui};
 use craft::font_manager::craft_font_catalog::Watch;
 use craft::font_manager::store::{Installer, NoStore, SuiteStore};
 use craft::font_manager::{Catalog, FontsPanel, FontsPanelView, Options, Tab};
-use craft::font_store::{Family as IndexFamily, Index};
+use craft::font_store::{Family as IndexFamily, Index, Network};
 use craft_font_library::traits::script_codes;
 use craft_font_library::{Category, ClassHints, FamilyKey};
 
@@ -16,6 +16,10 @@ use crate::library::sources::Collection;
 
 /// How often the catalog looks for fonts another Craft app installed or removed.
 const CATALOG_WATCH: Duration = Duration::from_secs(2);
+
+/// The suite's font mirror: the preview service while neither `CRAFT_FONT_PREVIEW_URL` nor the
+/// user's setting names one. Never saved.
+const SUITE_FONT_MIRROR: &str = "https://fonts.artcraft.build";
 
 /// The Fonts panel and what it reads.
 pub struct FontsView {
@@ -33,14 +37,15 @@ pub struct FontsView {
 
 impl FontsView {
     /// The panel over the process's font catalog and the user's font store, with the catalogue
-    /// filtered to the interface language `language`. Nothing is downloaded until the user allows
-    /// it in the panel; previews use the service craft-font-store finds configured (its
-    /// environment variable or the user's setting), and none without one.
+    /// filtered to the interface language `language`. Font downloads are allowed until the user
+    /// turns them off in the store's shared setting; previews and installs use the preview service
+    /// craft-font-store finds configured (its environment variable or the user's setting), else the
+    /// suite's mirror.
     pub fn new(ctx: &Context, language: &str) -> Self {
         let catalog = Arc::clone(Catalog::global());
         catalog.scan_in_background();
         let installer: Arc<dyn Installer> = match SuiteStore::for_user(Arc::clone(&catalog)) {
-            Some(store) => Arc::new(store),
+            Some(store) => Arc::new(store.with_default_preview_service(SUITE_FONT_MIRROR).with_default_network(Network::On)),
             None => {
                 log::warn!("no folder for the suite's font store: fonts can't be installed");
                 Arc::new(NoStore)
