@@ -576,6 +576,8 @@ craft::ui::words! {
         /// How many families show of the place's: `{shown}` a number, `{families}` the place's count
         /// of families ("412 families").
         shown_of: template "fontLibrary.shownOf" = "{shown} of {families}";
+        // The menus (task a7).
+        copy_name: "fontLibrary.copyName" = "Copy Name";
     }
 }
 

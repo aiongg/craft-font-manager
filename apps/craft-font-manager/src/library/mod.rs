@@ -95,8 +95,8 @@ pub enum Action {
     Marks(marks_ui::Request),
     /// Show the About dialog.
     About,
-    /// Put text from the Glyphs tab on the clipboard and say so.
-    CopyGlyph(String),
+    /// Put text on the clipboard and say so.
+    CopyText(String),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -489,7 +489,7 @@ impl Library {
                     // An About dialog that is open already stays as it is.
                     let _ = dialogs.open_unless_open(HostedAbout::new(info, Credits::new(Vec::new(), Vec::new(), 0)));
                 }
-                Action::CopyGlyph(text) => glyphs::copy(&self.repaint, words, &text),
+                Action::CopyText(text) => glyphs::copy(&self.repaint, words, &text),
             }
         }
     }

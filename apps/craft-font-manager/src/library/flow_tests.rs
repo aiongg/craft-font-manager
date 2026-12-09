@@ -1110,3 +1110,22 @@ fn text_typed_in_the_preview_toolbar_is_every_family_s_sample_and_the_counts_say
     fx.settle();
     assert!(on_screen(&fx, "1 of 2 families"), "the count says how many of the place's families show: {:?}", seen(&fx));
 }
+
+#[test]
+fn copy_family_name_puts_the_selected_family_s_name_on_the_clipboard() {
+    let (fonts, ledger) = (temp_folder("copy-name"), temp_folder("copy-name-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), settings());
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.run(fx.ctx(), LibraryCommand::CopyFamilyName, FireSource::Key);
+    }
+    let mut copied = Vec::new();
+    for _ in 0..3 {
+        fx.frame(Vec::new());
+        copied.extend(fx.copied().iter().cloned());
+    }
+    assert_eq!(copied, ["Hack"], "the selected family's name is copied");
+}

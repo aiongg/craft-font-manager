@@ -12,6 +12,7 @@ use craft::ui::runtime::focus::{self, FocusTarget};
 
 use super::activation::{Change, Target};
 use craft_font_activation::Request as ActivationRequest;
+use craft_font_library::{FamilyKey, Snapshot, View};
 
 use super::glyphs::{self, CopyWhat};
 use super::marks_ui::{self, Request};
@@ -43,6 +44,16 @@ pub enum LibraryCommand {
     /// Open the smart filter editor on a new filter.
     #[command(label = "New Smart Filter…", icon = "funnel")]
     NewSmartFilter,
+    /// Open the smart filter editor on a filter made from the search words.
+    #[command(label = "Save Search as Smart Filter…", icon = "funnel")]
+    SaveSearch,
+    /// Rename the collection, tag or folder the sidebar shows.
+    #[command(label = "Rename", icon = "pencil", default = "F2")]
+    RenamePlace,
+    /// Put the names of the selected families, or of the family a context menu was opened on, on
+    /// the clipboard.
+    #[command(label = "Copy Family Name", icon = "copy")]
+    CopyFamilyName,
     /// Activate the selected families, or the sidebar item a context menu was opened on.
     #[command(label = "Activate", icon = "success", default = "Cmd+Shift+A")]
     Activate,
@@ -71,12 +82,16 @@ pub enum LibraryCommand {
     #[command(label = "Show Sidebar", icon = "panel_left", default = "Cmd+Alt+S")]
     ToggleSidebar,
     /// Show the filter column beside the families, or hide it.
-    #[command(label = "Show Filters", icon = "funnel")]
+    #[command(label = "Show Filters", icon = "funnel", default = "Cmd+Alt+F")]
     ToggleFilters,
     /// Show the details pane of the selected family again after it was closed, or of the family
     /// a context menu was opened on.
-    #[command(label = "Show Details", icon = "info", default = "Cmd+I")]
+    #[command(label = "Show Quick Look", icon = "info", default = "Cmd+I")]
     ShowDetails,
+    /// Open the selected family, or the family a context menu was opened on, in the pane that
+    /// shows its details.
+    #[command(label = "Open Font", icon = "info", default = "Cmd+Enter")]
+    OpenFont,
     /// Close the details pane; the family stays selected.
     #[command(label = "Close Details", icon = "close", default = "Escape")]
     CloseDetails,
@@ -90,13 +105,13 @@ pub enum LibraryCommand {
     #[command(label = "List", icon = "list", kind = "radio", group = "library.layout")]
     ShowList,
     /// Show the families as tiles.
-    #[command(label = "Tiles", icon = "grid", kind = "radio", group = "library.layout")]
+    #[command(label = "Grid", icon = "grid", kind = "radio", group = "library.layout")]
     ShowTiles,
     /// Make the samples a step larger.
-    #[command(label = "Zoom In", icon = "zoom_in", default = "Cmd+=", default = "Cmd++")]
+    #[command(label = "Bigger", icon = "zoom_in", default = "Cmd+=", default = "Cmd++")]
     ZoomIn,
     /// Make the samples a step smaller.
-    #[command(label = "Zoom Out", icon = "zoom_out", default = "Cmd+-")]
+    #[command(label = "Smaller", icon = "zoom_out", default = "Cmd+-")]
     ZoomOut,
     /// Show the About window.
     #[command(label = "About Craft Font Manager", icon = "info")]
@@ -143,6 +158,10 @@ struct StatesKey {
     writable: bool,
     in_library: bool,
     selected: bool,
+    /// The search field holds words.
+    searching: bool,
+    /// The place is a collection, tag or folder the sidebar can rename.
+    renamable: bool,
     /// The place shows samples: a library view or the comparison.
     samples: bool,
     /// The details pane has a family to show.
@@ -204,6 +223,8 @@ impl Commands {
             writable: library.marks().read_only().is_none(),
             in_library: matches!(library.place, Place::Library(_)),
             selected: !library.selection.items.is_empty(),
+            searching: !library.search.trim().is_empty(),
+            renamable: library.sidebar_shown() && matches!(&library.place, Place::Library(View::Collection(_) | View::Tag(_) | View::Folder(_))),
             samples: library.shows_samples(),
             lead: library.shown_lead().is_some(),
             sidebar_shown: library.sidebar_shown(),
@@ -249,6 +270,10 @@ impl Commands {
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
             states.set(LibraryCommand::ToggleFilters, CommandState::new().enabled(key.in_library).checked(key.filter_column));
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
+            states.set(LibraryCommand::OpenFont, CommandState::new().enabled(key.lead));
+            states.set(LibraryCommand::SaveSearch, writable(&words.smart_read_only).enabled(key.writable && key.searching));
+            states.set(LibraryCommand::RenamePlace, CommandState::new().enabled(key.renamable && key.writable));
+            states.set(LibraryCommand::CopyFamilyName, CommandState::new().enabled(key.selected));
             // While comparing, the details pane shows the comparison and Escape leaves compare mode.
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
@@ -344,7 +369,24 @@ impl Library {
                 self.view.filter_column = !self.view.filter_column;
                 self.save_view();
             }
-            LibraryCommand::ShowDetails => self.show_details(source == FireSource::Menu),
+            LibraryCommand::ShowDetails | LibraryCommand::OpenFont => self.show_details(source == FireSource::Menu),
+            LibraryCommand::SaveSearch => self.ask(Action::Smart(Ask::FromSearch(self.search.clone()))),
+            LibraryCommand::RenamePlace => {
+                if let Place::Library(view @ (View::Collection(_) | View::Tag(_) | View::Folder(_))) = &self.place {
+                    marks_ui::ask_rename(self, super::sidebar::Row::View(view.clone()));
+                }
+            }
+            LibraryCommand::CopyFamilyName => {
+                let menu = if source == FireSource::Menu { self.menu_target.take() } else { None };
+                let keys = match menu {
+                    Some(Target::Families(keys)) => keys,
+                    _ => self.selection.items.clone(),
+                };
+                let names = family_names(&self.snapshot, &keys);
+                if !names.is_empty() {
+                    self.ask(Action::CopyText(names));
+                }
+            }
             LibraryCommand::CloseDetails => self.close_details(ctx, source),
             LibraryCommand::ResetPreview => {
                 self.view.size = SAMPLE_SIZE;
@@ -393,9 +435,14 @@ impl Library {
             LibraryCommand::CopyGlyphCharacter | LibraryCommand::CopyGlyphCodePoint => {
                 let what = if command == LibraryCommand::CopyGlyphCharacter { CopyWhat::Character } else { CopyWhat::CodePoint };
                 if let Some(text) = self.glyphs.target.and_then(|cell| glyphs::copy_text(cell, what)) {
-                    self.ask(Action::CopyGlyph(text));
+                    self.ask(Action::CopyText(text));
                 }
             }
         }
     }
+}
+
+/// The names of the families `keys`, one to a line.
+pub(super) fn family_names(snapshot: &Snapshot, keys: &[FamilyKey]) -> String {
+    keys.iter().filter_map(|key| snapshot.family(key)).map(|family| &*family.name).collect::<Vec<_>>().join("\n")
 }

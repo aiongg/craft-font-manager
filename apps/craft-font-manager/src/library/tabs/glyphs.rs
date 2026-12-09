@@ -102,7 +102,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     if let Some(cell) = out.activated {
         glyphs.target = Some(cell);
         match copy_text(cell, CopyWhat::Character) {
-            Some(text) => library.ask(Action::CopyGlyph(text)),
+            Some(text) => library.ask(Action::CopyText(text)),
             None => announce(ui.ctx(), words.glyphs_no_character.as_str().to_owned(), Politeness::Polite),
         }
     }
