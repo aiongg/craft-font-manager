@@ -12,6 +12,7 @@ use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::Library;
 use crate::library::faces::{Sample, Shown, paint_exact, sample_face};
+use crate::library::facts_cache::Facts;
 use crate::library::features_ui;
 use crate::library::preview::Preview;
 use crate::library::samples;
@@ -44,6 +45,12 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
 
     let view = &library.view;
     let (inverted, text) = (view.inverted, samples::for_family(&view.sample, family.scripts, &family.own_sample, samples::Pick::of(view)));
+    // A feature turned on shows in the ladder even where the text has none of its characters.
+    let text = match library.facts.get(&snapshot, face) {
+        Facts::Ready(facts) => features_ui::with_samples(text, &preview.features, &facts),
+        _ => text.to_owned(),
+    };
+    let text = text.as_str();
     let loader = library.faces.clone();
     let features: Vec<_> = preview.features.iter().map(|(tag, value)| (*tag, *value)).collect();
     let coords: Vec<_> = preview.coords.iter().map(|(tag, value)| (*tag, *value)).collect();

@@ -1,22 +1,28 @@
 //! The Features button and its popover: the OpenType features the face of a preview has, grouped,
-//! each a switch that writes into the preview state's `features`. The details tabs that draw
-//! samples place the button in their header with [`button`].
+//! each a switch that writes into the preview state's `features`, beside a sample of what the
+//! feature changes in the face, drawn without and with it. The details tabs that draw samples
+//! place the button in their header with [`button`].
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use craft::egui::{Id, Ui};
+use craft::behavior::ColumnWidth;
+use craft::egui::{Id, Pos2, Rect, Ui};
 use craft::ui::buttons::Button;
 use craft::ui::choice::Switch;
 use craft::ui::contract::{Bind, Gap, PopupKind, Props as _, Scroll, Show as _, ShowContainer as _};
-use craft::ui::display::{Shade, Text};
-use craft::ui::layout_components::Stack;
+use craft::ui::display::{Picture, PictureSize, Shade, Text};
+use craft::ui::fonts::FontRef;
+use craft::ui::layout::{GridFit, empty_cell};
+use craft::ui::layout_components::{Grid, Stack};
+use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Label;
-use craft::ui::style::TypeRole;
-use craft_font_library::{FaceFacts, FamilyKey};
+use craft::ui::style::{DataColor, TypeRole};
+use craft_font_library::{FaceFacts, FaceId, FamilyKey, Snapshot};
 
 use super::Library;
-use super::faces::sample_face;
+use super::faces::{FaceLoader, Sample, Shown, paint_name, sample_face};
 use super::facts_cache::Facts;
 use super::preview::{Preview, Tag};
 use crate::words::LibraryWords;
@@ -40,6 +46,8 @@ pub struct Entry {
     pub group: Group,
     /// The font's own name, for stylistic sets and character variants.
     pub name: Option<String>,
+    /// What the feature changes, as text, and the face that shows it.
+    pub sample: Option<(String, FaceId)>,
 }
 
 /// Features that stand for the same choice: turning one on turns the other off.
@@ -71,23 +79,29 @@ fn numbered(tag: Tag, prefix: [u8; 2]) -> Option<u32> {
     digits.iter().all(u8::is_ascii_digit).then(|| digits.iter().fold(0, |n, d| n * 10 + u32::from(d - b'0')))
 }
 
-/// The features the popover lists for `facts`, by group and tag.
-pub fn entries(facts: &FaceFacts) -> Vec<Entry> {
+/// The features the popover lists for the face `face` of `facts`, by group and tag.
+pub fn entries(face: FaceId, facts: &FaceFacts) -> Vec<Entry> {
     let mut list: Vec<Entry> = facts
         .features
         .iter()
         .filter(|feature| !REQUIRED.iter().any(|tag| **tag == feature.tag))
-        .map(|feature| Entry { tag: feature.tag, group: group_of(feature.tag), name: feature.name.clone() })
+        .map(|feature| Entry {
+            tag: feature.tag,
+            group: group_of(feature.tag),
+            name: feature.name.clone(),
+            sample: feature.sample.clone().map(|text| (text, face)),
+        })
         .collect();
     list.sort_by_key(|entry| (entry.group, entry.tag));
     list.dedup_by_key(|entry| entry.tag);
     list
 }
 
-/// The features the popover lists for several faces: those any of them has, by group and tag.
-pub fn union<'a>(all: impl IntoIterator<Item = &'a FaceFacts>) -> Vec<Entry> {
-    let mut list: Vec<Entry> = all.into_iter().flat_map(entries).collect();
-    list.sort_by_key(|entry| (entry.group, entry.tag));
+/// The features the popover lists for several faces: those any of them has, by group and tag. A
+/// feature's sample is that of the first face that has one.
+pub fn union<'a>(all: impl IntoIterator<Item = (FaceId, &'a FaceFacts)>) -> Vec<Entry> {
+    let mut list: Vec<Entry> = all.into_iter().flat_map(|(face, facts)| entries(face, facts)).collect();
+    list.sort_by_key(|entry| (entry.group, entry.tag, entry.sample.is_none()));
     list.dedup_by_key(|entry| entry.tag);
     list
 }
@@ -95,6 +109,20 @@ pub fn union<'a>(all: impl IntoIterator<Item = &'a FaceFacts>) -> Vec<Entry> {
 /// The features turned on in `features` that `facts` lacks, by tag.
 pub fn lacking(features: &BTreeMap<Tag, u32>, facts: &FaceFacts) -> Vec<Tag> {
     features.iter().filter(|&(&tag, &value)| value != 0 && facts.feature(tag).is_none()).map(|(&tag, _)| tag).collect()
+}
+
+/// `text` with the sample of each feature turned on in `features` that `facts` has and `text` has
+/// none of the characters of, so that turning a feature on shows in a text that would not show it.
+pub fn with_samples(text: &str, features: &BTreeMap<Tag, u32>, facts: &FaceFacts) -> String {
+    let mut out = text.to_owned();
+    for (&tag, _) in features.iter().filter(|&(_, &value)| value != 0) {
+        let Some(sample) = facts.feature(tag).and_then(|feature| feature.sample.as_deref()) else { continue };
+        if !sample.chars().any(|c| !c.is_whitespace() && out.contains(c)) {
+            out.push_str("  ");
+            out.push_str(sample);
+        }
+    }
+    out
 }
 
 /// Whether `tag` is on in `features`: as the user set it, else as the shaper does by default.
@@ -183,17 +211,64 @@ fn group_title(words: &LibraryWords, group: Group) -> Label {
 pub fn button(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
     let snapshot = &library.snapshot;
     let face = snapshot.family(key).and_then(|family| preview.face.and_then(|id| snapshot.face(id)).or_else(|| sample_face(snapshot, family)));
-    let list = match face.map(|face| library.facts.get(snapshot, face)) {
-        Some(Facts::Ready(facts)) => entries(&facts),
+    let list = match face.map(|face| (face.id, library.facts.get(snapshot, face))) {
+        Some((face, Facts::Ready(facts))) => entries(face, &facts),
         _ => Vec::new(),
     };
     let id = ui.scope_id().with(("features-popover", key));
-    control(ui, words, id, &list, &mut preview.features);
+    let faces = SampleFaces { snapshot, loader: &library.faces };
+    control(ui, words, id, &list, &mut preview.features, &faces);
 }
 
-/// The Features button over `list`, its popover writing into `features`. `id` keeps whether the
-/// popover is open. The button is disabled, with a tooltip saying why, when `list` is empty.
-pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>) {
+/// The library's faces, which the popover draws its samples in.
+pub struct SampleFaces<'a> {
+    pub snapshot: &'a Arc<Snapshot>,
+    pub loader: &'a FaceLoader,
+}
+
+/// The popover's columns: the switches with their names, and the samples.
+const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::Content];
+/// A sample's width, as a multiple of its height: room for a short sample twice and the arrow
+/// between them.
+const SAMPLE_ASPECT: f32 = 8.0;
+/// The size of a sample's type, as a share of its band's height.
+const SAMPLE_SHARE: f32 = 0.75;
+/// Between the sample without the feature and the sample with it.
+const ARROW: &str = "→";
+
+/// Draws `text` in `face` across `rect`: on the left without `tag`, on the right with it, an arrow
+/// between, in either reading direction as a diagram of the change. Draws nothing until the face has loaded.
+fn paint_sample(
+    painter: &craft::ui::primitives::ContentPainterCx<'_>,
+    rect: Rect,
+    faces: &SampleFaces<'_>,
+    (text, face): &(String, FaceId),
+    tag: Tag,
+) {
+    let Some(record) = faces.snapshot.face(*face) else { return };
+    let Shown::Ready(font) = faces.loader.shown(painter, faces.snapshot, record) else { return };
+    let style = painter.style_cx();
+    let ink = DataColor::new(style.color(style.tokens.color.text.normal).egui());
+    let muted = DataColor::new(style.color(style.tokens.color.text.muted).egui());
+    let band = rect.height();
+    // The type sits a little inside the band, so tall faces keep their size.
+    let size = band * SAMPLE_SHARE;
+    let arrow = band;
+    let half = (rect.width() - arrow) / 2.0;
+    let start = Rect::from_min_size(rect.min, craft::egui::vec2(half, band));
+    let middle = Rect::from_min_size(Pos2::new(rect.left() + half, rect.top()), craft::egui::vec2(arrow, band));
+    let end = Rect::from_min_size(Pos2::new(rect.left() + half + arrow, rect.top()), craft::egui::vec2(half, band));
+    let (off, on) = ([(tag, 0)], [(tag, 1)]);
+    paint_name(painter, start, Sample { features: &off, ..Sample::new(text, &font, size, ink) });
+    let interface = FontRef::proportional();
+    paint_name(painter, middle, Sample::new(ARROW, &interface, size, muted));
+    paint_name(painter, end, Sample { features: &on, ..Sample::new(text, &font, size, ink) });
+}
+
+/// The Features button over `list`, its popover writing into `features` and drawing the samples in
+/// `faces`. `id` keeps whether the popover is open. The button is disabled, with a tooltip saying
+/// why, when `list` is empty.
+pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>, faces: &SampleFaces<'_>) {
     let any_set = !features.is_empty();
     let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
     let shown = Button::new(words.features.clone()).popup(PopupKind::Dialog).expanded(open).selected(any_set).enabled(!list.is_empty());
@@ -206,18 +281,34 @@ pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], featur
         let mut reset = false;
         Popover::new(words.features.clone(), Bind::bound(&mut open)).opened_by(&opener).show(ui, |ui, _| {
             Stack::new().gap(Gap::Item).scroll(Scroll::vertical()).show(ui, |ui, _| {
-                let mut previous = None;
-                for entry in list {
-                    if previous != Some(entry.group) {
-                        Text::new(group_title(words, entry.group)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-                        previous = Some(entry.group);
+                // A grid of content-wide columns keeps each name on one line and the samples in a
+                // column of their own.
+                Grid::new(&COLUMNS).fit(GridFit::Fixed).gap(Gap::Item).show(ui, |ui, _| {
+                    let mut previous = None;
+                    for entry in list {
+                        if previous != Some(entry.group) {
+                            Text::new(group_title(words, entry.group)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                            empty_cell(ui);
+                            previous = Some(entry.group);
+                        }
+                        let on = is_on(features, entry.tag);
+                        let switch = Switch::new(Bind::given(on)).label(name_of(words, entry)).description(String::from_utf8_lossy(&entry.tag));
+                        if let Some(&now) = switch.show(ui).value() {
+                            set(features, entry.tag, now);
+                        }
+                        match &entry.sample {
+                            // Decorative: the switch beside it carries the name.
+                            Some(sample) => {
+                                Picture::painter("", ThumbAspect::from_ratio(SAMPLE_ASPECT), |cx, rect| {
+                                    paint_sample(cx, rect, faces, sample, entry.tag)
+                                })
+                                .extent(PictureSize::Thumb(ThumbSize::Small))
+                                .show(ui);
+                            }
+                            None => empty_cell(ui),
+                        }
                     }
-                    let on = is_on(features, entry.tag);
-                    let switch = Switch::new(Bind::given(on)).label(name_of(words, entry)).description(String::from_utf8_lossy(&entry.tag));
-                    if let Some(&now) = switch.show(ui).value() {
-                        set(features, entry.tag, now);
-                    }
-                }
+                });
                 reset = Button::new(words.features_reset.clone()).enabled(any_set).show(ui).clicked();
             });
         });
@@ -249,7 +340,7 @@ mod tests {
     }
 
     fn facts_with(tags: &[&[u8; 4]]) -> FaceFacts {
-        let features = tags.iter().map(|tag| craft_font_library::Feature { tag: **tag, name: None, gsub: true, gpos: false }).collect();
+        let features = tags.iter().map(|tag| craft_font_library::Feature { tag: **tag, name: None, gsub: true, gpos: false, sample: None }).collect();
         FaceFacts { features, ..FaceFacts::default() }
     }
 
@@ -268,8 +359,19 @@ mod tests {
     #[test]
     fn the_union_lists_each_feature_once() {
         let (a, b) = (facts_with(&[b"smcp", b"liga"]), facts_with(&[b"liga", b"onum"]));
-        let tags: Vec<Tag> = union([&a, &b]).iter().map(|entry| entry.tag).collect();
+        let tags: Vec<Tag> = union([(FaceId(1), &a), (FaceId(2), &b)]).iter().map(|entry| entry.tag).collect();
         assert_eq!(tags.len(), 3);
         assert!(tags.contains(b"smcp") && tags.contains(b"onum") && tags.contains(b"liga"));
+    }
+
+    #[test]
+    fn a_feature_turned_on_adds_its_sample_only_to_a_text_that_would_not_show_it() {
+        let mut facts = facts_with(&[b"onum"]);
+        facts.features[0].sample = Some("0123456789".to_owned());
+        let mut features = BTreeMap::new();
+        assert_eq!(with_samples("The quick brown fox", &features, &facts), "The quick brown fox");
+        set(&mut features, *b"onum", true);
+        assert!(with_samples("The quick brown fox", &features, &facts).contains("0123456789"));
+        assert_eq!(with_samples("Since 1984", &features, &facts), "Since 1984");
     }
 }

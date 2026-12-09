@@ -32,7 +32,7 @@ use craft::ui::runtime::pointer;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{CaptionPlace, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent};
 use craft_font_library::traits::SCRIPT_LATIN;
-use craft_font_library::{FaceFacts, FaceFlags, FaceRecord, Family, FamilyKey, Heights, Snapshot};
+use craft_font_library::{FaceFacts, FaceFlags, FaceId, FaceRecord, Family, FamilyKey, Heights, Snapshot};
 
 use super::activation::Target;
 use super::commands::LibraryCommand;
@@ -567,6 +567,8 @@ impl Band {
 /// What a member's face states, for its caption and guides.
 struct Info {
     family: FamilyKey,
+    /// The face shown.
+    face: Option<FaceId>,
     /// The face's facts, once read.
     facts: Option<Arc<FaceFacts>>,
 }
@@ -654,10 +656,10 @@ fn sheet(ui: &mut Ui, library: &mut Library, words: &LibraryWords, pane: bool) {
                 Facts::Ready(facts) => Some(facts),
                 _ => None,
             });
-            Info { family: member.family.clone(), facts }
+            Info { family: member.family.clone(), face: face.map(|face| face.id), facts }
         })
         .collect();
-    let list = features_ui::union(infos.iter().filter_map(|info| info.facts.as_deref()));
+    let list = features_ui::union(infos.iter().filter_map(|info| Some((info.face?, info.facts.as_deref()?))));
     let saved = (library.compare.layout, library.compare.guides);
     let layouts = [Entry::new(CompareLayout::Rows, words.compare_rows.clone()), Entry::new(CompareLayout::Columns, words.compare_columns.clone())];
     Bar::new(words.compare_controls.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
@@ -665,7 +667,8 @@ fn sheet(ui: &mut Ui, library: &mut Library, words: &LibraryWords, pane: bool) {
             super::toolbar::sample_controls(ui, words, &mut library.view);
         }
         let id = ui.scope_id().with("compare-features");
-        features_ui::control(ui, words, id, &list, &mut library.compare.features);
+        let faces = features_ui::SampleFaces { snapshot: &snapshot, loader: &library.faces };
+        features_ui::control(ui, words, id, &list, &mut library.compare.features, &faces);
         Segmented::new(words.compare_layout.clone(), Bind::bound(&mut library.compare.layout), &layouts).show(ui);
         ToggleButton::new(words.compare_guides.clone(), Bind::bound(&mut library.compare.guides)).show(ui);
         if pane {
