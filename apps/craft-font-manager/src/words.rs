@@ -507,6 +507,14 @@ craft::ui::words! {
         /// `{text}` what was put on the clipboard.
         glyphs_copied: template "fontLibrary.glyphsCopied" = "Copied “{text}”";
         glyphs_menu: "fontLibrary.glyphsMenu" = "Glyph";
+        // The comparison's layouts, guides, axes and feature notes.
+        compare_layout: "fontLibrary.compareLayout" = "Comparison layout";
+        compare_rows: "fontLibrary.compareRows" = "Rows";
+        compare_columns: "fontLibrary.compareColumns" = "Columns";
+        compare_guides: "fontLibrary.compareGuides" = "Guides";
+        compare_axes: "fontLibrary.compareAxes" = "Axes";
+        /// `{feature}` the feature's name, such as "small capitals".
+        compare_no_feature: template "fontLibrary.compareNoFeature" = "No {feature}";
     }
 }
 
