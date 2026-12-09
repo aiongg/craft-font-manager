@@ -20,6 +20,10 @@ pub struct Feature {
     pub gsub: bool,
     /// The face's GPOS lists it.
     pub gpos: bool,
+    /// A few characters that show what the feature changes in this face: from the characters its
+    /// lookups cover, else a fixed sample for its tag cut to what the face can draw. None when
+    /// neither gives one.
+    pub sample: Option<String>,
 }
 
 impl Feature {
@@ -110,7 +114,7 @@ fn read_features(font: &FontRef) -> Vec<Feature> {
             let at = match features.iter().position(|f| f.tag == tag) {
                 Some(at) => at,
                 None => {
-                    features.push(Feature { tag, name: None, gsub: false, gpos: false });
+                    features.push(Feature { tag, name: None, gsub: false, gpos: false, sample: None });
                     features.len() - 1
                 }
             };
@@ -132,6 +136,10 @@ fn read_features(font: &FontRef) -> Vec<Feature> {
         add(list, false);
     }
     features.sort_by_key(|feature| feature.tag);
+    let tags: Vec<[u8; 4]> = features.iter().map(|feature| feature.tag).collect();
+    for (feature, sample) in features.iter_mut().zip(crate::feature_samples::samples(font, &tags)) {
+        feature.sample = sample;
+    }
     features
 }
 

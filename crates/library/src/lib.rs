@@ -8,6 +8,7 @@ pub mod cache;
 pub mod check;
 pub mod face;
 pub mod facts;
+mod feature_samples;
 pub mod id;
 pub mod scan;
 pub mod service;
