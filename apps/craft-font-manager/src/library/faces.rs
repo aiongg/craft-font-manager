@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use craft::egui::{Color32, Galley, Pos2, Rect};
+use craft::egui::{Color32, Galley, Pos2, Rect, Vec2};
 use craft::i18n::{Direction, base_direction};
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
 use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, HAlign, PaintShape, StrokeWidth};
@@ -155,6 +155,8 @@ struct Laid {
     gap: Option<char>,
     /// The ink the boxes are drawn in.
     color: DataColor,
+    /// The size in points the sample is laid out at.
+    size: f32,
 }
 
 impl Laid {
@@ -198,7 +200,7 @@ fn lay_out(painter: &ContentPainterCx<'_>, sample: &Sample<'_>, size: f32, break
     };
     let doc = DocText { wrap: breaks.wrap, align: breaks.side.align(), elide: breaks.elide, ..DocText::new(&runs) };
     let laid = painter.layout(&doc);
-    Laid { galley: laid.galley, first_baseline: laid.first_baseline, gap, color: sample.color }
+    Laid { galley: laid.galley, first_baseline: laid.first_baseline, gap, color: sample.color, size }
 }
 
 /// Whether the face of `covers` lacks `c`, which then shows as a box. Spaces and controls are
@@ -209,25 +211,34 @@ fn lacks(covers: &Coverage, c: char) -> bool {
 
 /// The character that stands in for those of `text` the face of `covers` lacks: one the face
 /// lacks too, so each of its glyphs in the layout is a stand-in. `None` when the face has
-/// every character of `text`, or every candidate.
+/// every character of `text`, or every candidate. A candidate with no ink (the figure space) comes
+/// first: the interface face's glyph for a visible character would count in the fit of the
+/// sample to its band, and shrink a sample whose own face has a tall line.
 fn stand_in_for(text: &str, covers: &Coverage) -> Option<char> {
-    const CANDIDATES: [char; 3] = ['\u{25A1}', '\u{FFFD}', '\u{2610}'];
+    const CANDIDATES: [char; 4] = ['\u{2007}', '\u{25A1}', '\u{FFFD}', '\u{2610}'];
     if !text.chars().any(|c| lacks(covers, c)) {
         return None;
     }
-    CANDIDATES.into_iter().find(|c| !covers.contains(*c))
+    CANDIDATES.into_iter().find(|c| !covers.contains(*c) && !text.contains(*c))
 }
+
+/// The height of a missing character's box, as a share of the sample's size: about a capital's.
+const BOX_HEIGHT: f32 = 0.7;
 
 /// Draws a marked empty box over each stand-in of `laid`, laid out with its top left at `at`.
 fn paint_gaps(painter: &ContentPainterCx<'_>, clip: Rect, at: Pos2, laid: &Laid) {
     let Some(gap) = laid.gap else { return };
     painter.clipped(clip, |cx| {
         cx.with_draw(|draw| {
+            // A box is as tall as a capital of the sample face at its size and stands on the
+            // sample face's baseline in its row. The stand-in glyph's own ascent and baseline
+            // belong to the interface face.
+            let height = laid.size * BOX_HEIGHT;
             for placed in &laid.galley.rows {
+                let row_baseline = placed.row.glyphs.iter().find(|glyph| glyph.chr != gap).map(|glyph| glyph.pos.y);
                 for glyph in placed.row.glyphs.iter().filter(|glyph| glyph.chr == gap) {
-                    let baseline = at + placed.pos.to_vec2() + glyph.pos.to_vec2();
+                    let baseline = at + placed.pos.to_vec2() + Vec2::new(glyph.pos.x, row_baseline.unwrap_or(glyph.pos.y));
                     let width = glyph.advance_width * 0.8;
-                    let height = glyph.font_ascent * 0.7;
                     let left = baseline.x + (glyph.advance_width - width) / 2.0;
                     let rect = Rect::from_min_max(Pos2::new(left, baseline.y - height), Pos2::new(left + width, baseline.y));
                     draw.stroke(&PaintShape::Rect(rect, Default::default()), StrokeWidth::Thin, laid.color);
