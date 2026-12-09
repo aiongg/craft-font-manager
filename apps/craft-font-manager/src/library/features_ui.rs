@@ -546,6 +546,17 @@ fn paint_sample(
 /// `faces`. `id` keeps whether the popover is open. The button is disabled, with a tooltip saying
 /// why, when `list` is empty.
 pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>, faces: &SampleFaces<'_>) {
+    popover_control(ui, words, id, list, features, Some(faces));
+}
+
+/// [`control`] with the features' names alone in its popover, for a quick change where the
+/// samples show the result.
+pub fn names_control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>) {
+    popover_control(ui, words, id, list, features, None);
+}
+
+/// The Features button and its popover; each name has its sample beside it when `faces` draws them.
+fn popover_control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>, faces: Option<&SampleFaces<'_>>) {
     let any_set = !features.is_empty();
     let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
     let shown = Button::new(words.features.clone()).popup(PopupKind::Dialog).expanded(open).selected(any_set).enabled(!list.is_empty());
@@ -560,12 +571,15 @@ pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], featur
             Stack::new().gap(Gap::Item).scroll(Scroll::vertical()).show(ui, |ui, _| {
                 // A grid of content-wide columns keeps each name on one line and the samples in a
                 // column of their own.
-                Grid::new(&COLUMNS).fit(GridFit::Fixed).gap(Gap::Item).show(ui, |ui, _| {
+                let columns = if faces.is_some() { &COLUMNS[..] } else { &COLUMNS[..1] };
+                Grid::new(columns).fit(GridFit::Fixed).gap(Gap::Item).show(ui, |ui, _| {
                     let mut previous = None;
                     for entry in list {
                         if previous != Some(entry.group) {
                             Text::new(group_title(words, entry.group)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-                            empty_cell(ui);
+                            if faces.is_some() {
+                                empty_cell(ui);
+                            }
                             previous = Some(entry.group);
                         }
                         let on = is_on(features, entry.tag);
@@ -573,9 +587,10 @@ pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], featur
                         if let Some(&now) = check.show(ui).value() {
                             set(features, entry.tag, now);
                         }
-                        match &entry.sample {
-                            Some(sample) => sample_picture(ui, faces, sample, entry.tag, SAMPLE_ASPECT, ThumbSize::Small),
-                            None => empty_cell(ui),
+                        match (faces, &entry.sample) {
+                            (Some(faces), Some(sample)) => sample_picture(ui, faces, sample, entry.tag, SAMPLE_ASPECT, ThumbSize::Small),
+                            (Some(_), None) => empty_cell(ui),
+                            (None, _) => {}
                         }
                     }
                 });

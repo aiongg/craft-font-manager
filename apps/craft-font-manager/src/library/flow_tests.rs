@@ -31,7 +31,7 @@ use super::activation::{Setup, Target};
 use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
-use crate::prefs::{DetailsTab, Prefs};
+use crate::prefs::{DetailsTab, Prefs, TestLayout};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -656,8 +656,8 @@ fn the_deactivate_on_quit_switch_in_the_settings_window_is_saved() {
 }
 
 #[test]
-fn typing_in_the_tester_edits_its_text_in_the_face_and_widens_its_line() {
-    let (fonts, ledger) = (temp_folder("tester"), temp_folder("tester-ledger"));
+fn typing_in_the_test_tab_s_paragraph_edits_its_text_in_the_face_and_widens_its_line() {
+    let (fonts, ledger) = (temp_folder("paragraph"), temp_folder("paragraph-ledger"));
     let fake = Arc::new(Fake::default());
     let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
     {
@@ -665,8 +665,9 @@ fn typing_in_the_tester_edits_its_text_in_the_face_and_widens_its_line() {
         let library = held.as_mut().expect("open");
         library.selection = Selection::single(family(library, "Ubuntu"));
         library.settings.lock().update(|prefs| {
-            prefs.details.tab = DetailsTab::Tester;
-            prefs.tester.text = Some("i".to_owned());
+            prefs.details.tab = DetailsTab::Test;
+            prefs.test.layout = TestLayout::Text;
+            prefs.test.text = Some("i".to_owned());
         });
     }
     // The editor shows once the family's face has loaded.
@@ -676,18 +677,18 @@ fn typing_in_the_tester_edits_its_text_in_the_face_and_widens_its_line() {
         if let Some(editor) = fx.by_role(Role::MULTILINE_TEXT_INPUT).into_iter().next() {
             break editor;
         }
-        assert!(started.elapsed() < READ_WAIT, "the tester shows its text: {:?}", seen(&fx));
+        assert!(started.elapsed() < READ_WAIT, "the paragraph shows: {:?}", seen(&fx));
         std::thread::sleep(Duration::from_millis(20));
     };
     let line_width = |fx: &Fixture| {
         let tree = fx.tree();
-        let editor = fx.by_role(Role::MULTILINE_TEXT_INPUT).into_iter().next().expect("the tester stays");
+        let editor = fx.by_role(Role::MULTILINE_TEXT_INPUT).into_iter().next().expect("the paragraph stays");
         tree.children_of(editor.node).into_iter().filter_map(|run| tree.bounds_of(run)).map(|rect| rect.width()).fold(0.0, f32::max)
     };
     let before = line_width(&fx);
     fx.click(&editor).settle();
     fx.type_text("WW").settle();
-    let saved = shared.borrow().as_ref().expect("open").settings.lock().get().tester.text.clone();
+    let saved = shared.borrow().as_ref().expect("open").settings.lock().get().test.text.clone();
     assert_eq!(saved.as_deref(), Some("iWW"), "the typed letters are saved after the text");
     assert!(line_width(&fx) > before, "the line grew with the letters: {before} before");
 }
@@ -1073,7 +1074,7 @@ fn a_feature_checked_in_the_features_tab_shows_in_the_applied_line_under_the_tab
         shared.borrow().as_ref().expect("open").details.preview.features.get(b"frac").is_some_and(|&value| value != 0),
         "the choice is in the preview"
     );
-    set_tab(DetailsTab::Waterfall);
+    set_tab(DetailsTab::Test);
     fx.settle();
     assert!(on_screen(&fx, "Features: Fractions"), "the applied line names the feature: {:?}", seen(&fx));
     let reset = fx.by_label("Reset").expect("the applied line has Reset");
@@ -1341,7 +1342,7 @@ fn ctrl_tab_in_the_details_pane_shows_the_next_tab_and_ctrl_shift_tab_the_previo
 
     fx.key(Key::Tab, Modifiers::CTRL).settle();
     run_fired(&mut fx, &shared);
-    assert_eq!(tab(&shared), DetailsTab::Waterfall, "Ctrl+Tab shows the tab after Styles");
+    assert_eq!(tab(&shared), DetailsTab::Test, "Ctrl+Tab shows the tab after Styles");
     fx.key(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT).settle();
     run_fired(&mut fx, &shared);
     assert_eq!(tab(&shared), DetailsTab::Styles, "Ctrl+Shift+Tab shows the tab before");
@@ -1591,4 +1592,46 @@ fn ticking_a_feature_in_the_features_tab_reshapes_its_live_sample_and_leaves_the
     assert_eq!(after.len(), 2, "both lines stay: {:?}", seen(&fx));
     assert!((after[0] - after[1]).abs() >= 0.5, "the ticked feature reshapes the live sample: {after:?}");
     assert!((after[1] - before[1]).abs() < 0.5, "the default line stays as it was: {before:?} then {after:?}");
+}
+
+#[test]
+fn show_default_below_in_the_test_tab_draws_each_waterfall_line_again_under_it() {
+    let (fonts, ledger) = (temp_folder("waterfall-default"), temp_folder("waterfall-default-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let text = "Hamburgefonstiv";
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Ubuntu"));
+        library.view.sample = text.to_owned();
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Test);
+    }
+    // The ladder's lines in the details pane, top to bottom, by width: under its tabs, beside the
+    // list's rows of the same text.
+    let widths = |fx: &Fixture| -> Vec<f32> {
+        let Some(tabs) = fx.by_label("Styles").map(|tabs| tabs.rect) else { return Vec::new() };
+        let mut lines: Vec<_> = fx
+            .texts()
+            .iter()
+            .filter(|painted| painted.text == text && painted.rect.right() > tabs.left() && painted.rect.top() > tabs.bottom())
+            .map(|painted| (painted.rect.top(), painted.rect.width()))
+            .collect();
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        lines.into_iter().map(|(_, width)| width).collect()
+    };
+    let started = Instant::now();
+    while widths(&fx).len() < 2 {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Waterfall draws the sample: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let before = widths(&fx);
+    assert!(before.windows(2).all(|pair| (pair[0] - pair[1]).abs() >= 0.5), "one line to a size: {before:?}");
+
+    let check = fx.by_label("Show default below").expect("the tab has Show default below");
+    fx.click(&check).settle();
+    let after = widths(&fx);
+    assert!(after.len() >= 2 && after.len() % 2 == 0, "each line has its default under it: {after:?}");
+    assert!(after.chunks(2).all(|pair| (pair[0] - pair[1]).abs() < 0.5), "a line's default is the same text at its size: {after:?}");
 }
