@@ -5,11 +5,10 @@
 use craft::egui::Ui;
 use craft::font_manager::axes::{AxisSliders, AxisValues, FontAxis, OpticalSize};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Entry, Props as _, Show as _};
+use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::display::{Picture, PictureSize};
 use craft::ui::display::{Shade, Text};
 use craft::ui::list::ThumbAspect;
-use craft::ui::pickers::Select;
 use craft::ui::style::DataColor;
 use craft_font_library::{FaceFlags, FaceRecord, Family, FamilyKey, Snapshot};
 
@@ -51,33 +50,21 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let snapshot = std::sync::Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(key) else { return };
     let faces: Vec<&FaceRecord> = variable_faces(&snapshot, family).collect();
-    let at = preview.face.and_then(|id| faces.iter().position(|face| face.id == id)).unwrap_or(0);
-    let Some(&face) = faces.get(at) else { return };
-    {
-        if faces.len() > 1 {
-            let mut picked = at;
-            let entries: Vec<Entry<usize>> = faces.iter().enumerate().map(|(i, face)| Entry::new(i, face.style.to_string())).collect();
-            Select::new(words.variable_style.clone(), Bind::bound(&mut picked), &entries).show(ui);
-            if picked != at
-                && let Some(chosen) = faces.get(picked)
-            {
-                preview.face = Some(chosen.id);
-            }
+    let Some(&first) = faces.first() else { return };
+    let face = super::style_select(ui, words.variable_style.clone(), &faces, first, preview);
+    // The popover lists the features of the style this tab shows.
+    preview.face.get_or_insert(face.id);
+    features_ui::button(ui, library, words, key, preview);
+    match library.facts.get(&snapshot, face) {
+        Facts::Loading => {
+            Text::new(words.variable_loading.clone()).shade(Shade::Muted).show(ui);
         }
-        // The popover lists the features of the style this tab shows.
-        preview.face.get_or_insert(face.id);
-        features_ui::button(ui, library, words, key, preview);
-        match library.facts.get(&snapshot, face) {
-            Facts::Loading => {
-                Text::new(words.variable_loading.clone()).shade(Shade::Muted).show(ui);
-            }
-            Facts::Unavailable => {
-                Text::new(words.variable_unavailable.clone()).shade(Shade::Muted).show(ui);
-            }
-            Facts::Ready(facts) => {
-                axes(ui, words, face, &facts.axes, &facts.instances, preview);
-                sample(ui, library, words, &snapshot, family, face, preview);
-            }
+        Facts::Unavailable => {
+            Text::new(words.variable_unavailable.clone()).shade(Shade::Muted).show(ui);
+        }
+        Facts::Ready(facts) => {
+            axes(ui, words, face, &facts.axes, &facts.instances, preview);
+            sample(ui, library, words, &snapshot, family, face, preview);
         }
     }
 }

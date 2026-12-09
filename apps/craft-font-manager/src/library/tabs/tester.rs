@@ -12,7 +12,7 @@ use craft::text::ui::editor::{
     CaretAffinity, CaretLine, EditKind, EditorEnd, EditorMode, HostLine, HostRun, TextEditor, TextEditorHost, TextReplacement, TextSelection,
 };
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Entry, Gap, Outcome as _, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Gap, Outcome as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::fonts::FontRef;
 use craft::ui::form::SliderField;
@@ -22,7 +22,7 @@ use craft::ui::primitives::ContentPainterCx;
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::style::DataColor;
-use craft_font_library::{Family, FamilyKey, Snapshot};
+use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::Library;
 use crate::library::faces::{Block, Sample, Shown, lay_out_block, sample_face};
@@ -53,18 +53,16 @@ enum Leave {
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
     let snapshot = Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(key) else { return };
-    let faces = snapshot.faces_of(family);
+    let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
     let Some(first) = sample_face(&snapshot, family) else { return };
-    let shown_face = preview.face.filter(|id| faces.iter().any(|face| face.id == *id)).unwrap_or(first.id);
-    let mut face_id = shown_face;
+    let mut face = first;
     let prefs = library.settings.lock().get().tester.clone();
     let mut size = f64::from(prefs.size);
     let mut align = prefs.align;
 
     let mut back_to = None;
     Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-        let styles: Vec<Entry<_>> = faces.iter().map(|face| Entry::new(face.id, Label::from(face.style.to_string()))).collect();
-        Select::new(words.tester_style.clone(), Bind::bound(&mut face_id), &styles).enabled(styles.len() > 1).show(ui);
+        face = super::style_select(ui, words.tester_style.clone(), &faces, first, preview);
         features_ui::button(ui, library, words, key, preview);
         SliderField::new(words.size.clone(), Bind::bound(&mut size), SIZES).unit_kind(UnitKind::Points).show(ui);
         // The closed select shows the alignment's icon alone; the list and the accessible value name it.
@@ -80,9 +78,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         let shown = Select::new(words.align.clone(), Bind::bound(&mut align), &aligns).look(SelectLook::Fitted).show(ui);
         back_to = Some(shown.response().id);
     });
-    if face_id != shown_face {
-        preview.face = Some(face_id);
-    }
     let size = (size as f32).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     if size != prefs.size || align != prefs.align {
         library.settings.lock().update(|all| {
@@ -91,7 +86,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         });
     }
 
-    let Some(face) = faces.iter().find(|face| face.id == face_id) else { return };
     let sentence = samples::for_family(&library.view.sample, family.scripts, &family.own_sample, samples::Pick::of(&library.view));
     let text = prefs.text.clone().unwrap_or_else(|| sentence.to_owned());
     let footer_key = ui.scope_id().with("tester footer");

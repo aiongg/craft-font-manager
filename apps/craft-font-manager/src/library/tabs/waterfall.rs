@@ -1,15 +1,13 @@
 //! The details pane's Waterfall tab: the sample at each size of a ladder, one line per size.
 
 use craft::egui::Ui;
-use craft::ui::contract::{Bind, Entry, Gap, Show as _, ShowContainer as _};
+use craft::ui::contract::{Gap, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::layout_components::Grid;
 use craft::ui::list::ThumbAspect;
-use craft::ui::pickers::Select;
 use craft::ui::primitives::{FaceRun, PaintShape};
-use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, Span, TypeRole, UiTokens};
-use craft_font_library::{FaceId, Family, FamilyKey, Snapshot};
+use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::Library;
 use crate::library::faces::{Sample, Shown, paint_exact, sample_face};
@@ -35,17 +33,10 @@ pub fn ready(snapshot: &Snapshot, family: &Family) -> bool {
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
     let snapshot = std::sync::Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(key) else { return };
-    let faces = snapshot.faces_of(family);
+    let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
     let Some(default) = sample_face(&snapshot, family) else { return };
-    let current = preview.face.filter(|id| faces.iter().any(|face| face.id == *id)).unwrap_or(default.id);
-    let mut pick: FaceId = current;
-    let entries: Vec<Entry<FaceId>> = faces.iter().map(|face| Entry::new(face.id, Label::from(face.style.to_string()))).collect();
-    Select::new(words.waterfall_style.clone(), Bind::bound(&mut pick), &entries).show(ui);
+    let face = super::style_select(ui, words.waterfall_style.clone(), &faces, default, preview);
     features_ui::button(ui, library, words, key, preview);
-    if pick != current {
-        preview.face = Some(pick);
-    }
-    let Some(face) = faces.iter().find(|face| face.id == pick) else { return };
 
     let view = &library.view;
     let (inverted, text) = (view.inverted, samples::for_family(&view.sample, family.scripts, &family.own_sample, samples::Pick::of(view)));

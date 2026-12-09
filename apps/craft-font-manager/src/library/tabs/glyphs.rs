@@ -10,7 +10,7 @@ use craft::ui::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer
 use craft::ui::display::{Shade, Text};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::text::TextField;
-use craft_font_library::{Family, FamilyKey, Snapshot};
+use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::commands::LibraryCommand;
 use crate::library::faces::sample_face;
@@ -31,10 +31,10 @@ pub fn ready(snapshot: &Snapshot, family: &Family) -> bool {
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
     let snapshot = Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(key) else { return };
-    let faces = snapshot.faces_of(family);
-    let Some(face) = preview.face.and_then(|id| faces.iter().find(|face| face.id == id)).or_else(|| sample_face(&snapshot, family)) else {
-        return;
-    };
+    let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
+    let Some(default) = sample_face(&snapshot, family) else { return };
+    // The panel draws its own style list, named by style; the shared choice picks its entry.
+    let face = super::shown_face(&faces, default, preview);
     let glyphs = &mut library.glyphs;
 
     TextField::search(words.glyphs_search.clone(), Bind::bound(&mut glyphs.query))
