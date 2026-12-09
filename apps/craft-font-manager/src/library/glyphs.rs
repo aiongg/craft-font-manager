@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use craft::behavior::Selection;
 use craft::egui::{Color32, ColorImage, Context};
 use craft::font_catalog::{FontOutline, GlyphPen};
 use craft::font_manager::glyphs::{CATEGORIES, CellInfo, GlyphCell, GlyphSource, GlyphsPanelSettings};
@@ -302,6 +303,9 @@ struct Shown {
     revision: u64,
 }
 
+/// What the cells shown were read for: the face, the category and the source's revision.
+type CellsKey = (FaceId, String, u64);
+
 /// What the Glyphs tab keeps between frames: the face it reads, the panel's settings, the search,
 /// and the cell the copy commands act on.
 pub struct Glyphs {
@@ -316,6 +320,10 @@ pub struct Glyphs {
     pub applied: String,
     /// The cell the copy commands act on: the one last activated or whose menu was opened.
     pub target: Option<GlyphCell>,
+    /// The grid's selection, by position in the cells shown. The card shows its lead.
+    pub selection: Selection<usize>,
+    /// The cells shown, with what they were read for: the face, the category and the source's revision.
+    cells: Option<(CellsKey, Arc<Vec<GlyphCell>>)>,
 }
 
 /// Whether the tab can show its grid.
@@ -339,7 +347,21 @@ impl Glyphs {
             query: String::new(),
             applied: String::new(),
             target: None,
+            selection: Selection::default(),
+            cells: None,
         }
+    }
+
+    /// The cells of the category shown, read again when the face, the category or the source's
+    /// revision changes; a new set clears the selection.
+    pub fn cells_of(&mut self, source: &Source, face: FaceId) -> Arc<Vec<GlyphCell>> {
+        let key = (face, self.settings.category.clone(), source.revision());
+        if self.cells.as_ref().is_none_or(|(have, _)| *have != key) {
+            let cells = Arc::new(source.cells("", "", &key.1));
+            self.cells = Some((key, cells));
+            self.selection = Selection::default();
+        }
+        self.cells.as_ref().map(|(_, cells)| Arc::clone(cells)).unwrap_or_default()
     }
 
     /// The source over `face` of `snapshot`, with the category names in `names`. The first ask
@@ -400,6 +422,41 @@ pub enum CopyWhat {
     Character,
     /// Its code point, as "U+0026".
     CodePoint,
+    /// An HTML character reference: the named one for the few common characters, else hexadecimal.
+    HtmlEntity,
+}
+
+/// The characters whose HTML reference is a name.
+const NAMED_ENTITIES: &[(char, &str)] = &[
+    ('&', "amp"),
+    ('<', "lt"),
+    ('>', "gt"),
+    ('"', "quot"),
+    ('\u{a0}', "nbsp"),
+    ('©', "copy"),
+    ('®', "reg"),
+    ('™', "trade"),
+    ('€', "euro"),
+    ('£', "pound"),
+    ('¥', "yen"),
+    ('§', "sect"),
+    ('°', "deg"),
+    ('±', "plusmn"),
+    ('×', "times"),
+    ('÷', "divide"),
+    ('–', "ndash"),
+    ('—', "mdash"),
+    ('…', "hellip"),
+    ('«', "laquo"),
+    ('»', "raquo"),
+];
+
+/// The HTML character reference of `c`.
+fn html_entity(c: char) -> String {
+    match NAMED_ENTITIES.iter().find(|(have, _)| *have == c) {
+        Some((_, name)) => format!("&{name};"),
+        None => format!("&#x{:X};", u32::from(c)),
+    }
 }
 
 /// The text a copy of `cell` puts on the clipboard; none for a glyph no character maps.
@@ -408,6 +465,7 @@ pub fn copy_text(cell: GlyphCell, what: CopyWhat) -> Option<String> {
     Some(match what {
         CopyWhat::Character => c.to_string(),
         CopyWhat::CodePoint => format!("U+{:04X}", u32::from(c)),
+        CopyWhat::HtmlEntity => html_entity(c),
     })
 }
 

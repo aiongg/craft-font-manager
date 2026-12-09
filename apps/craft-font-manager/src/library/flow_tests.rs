@@ -1465,3 +1465,35 @@ fn next_and_previous_family_while_widened_follow_the_list_s_order() {
     run(&mut fx, LibraryCommand::PreviousFamily);
     assert_eq!(lead(&shared), Some(first), "Previous Family moves back");
 }
+
+#[test]
+fn a_glyph_s_menu_copies_its_html_entity() {
+    let (fonts, ledger) = (temp_folder("glyph-entity"), temp_folder("glyph-entity-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Glyphs);
+    settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_some());
+    let cell = fx.by_label("!, U+0021").expect("the grid lists the face's characters by name and code point");
+    let at = fx.visible(&cell).expect("the grid's first row is in view").rect.center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let item = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some("Copy HTML Entity") && tree.role_of(key) == Some(Role::MENU_ITEM));
+        node.and_then(|node| fx.target(node)).unwrap_or_else(|| panic!("the glyph menu has Copy HTML Entity: {:?}", seen(&fx)))
+    };
+    let row = fx.visible(&item).expect("the menu row is in view").rect.center();
+    let mut copied = Vec::new();
+    for events in [vec![pointer::moved(row), pointer::press(row)], vec![pointer::release(row)], Vec::new(), Vec::new()] {
+        fx.frame(events);
+        copied.extend(fx.copied().iter().cloned());
+    }
+    assert_eq!(copied, ["&#x21;"], "the menu puts the character reference on the clipboard");
+}

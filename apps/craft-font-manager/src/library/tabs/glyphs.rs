@@ -1,18 +1,28 @@
-//! The details pane's Glyphs tab: a search field over craft-libs' `GlyphsPanel`, which shows the
-//! characters and glyphs of the style picked. Double-click or Enter copies a cell's character;
-//! a cell's menu copies its character or code point.
+//! The details pane's Glyphs tab: the style and the set of characters to show, a search field,
+//! the grid of the characters and glyphs of the style picked, and a card for the focused glyph.
+//! The card sits under the grid in a narrow pane and beside it in a wide one. Double-click or
+//! Enter copies a cell's character; a cell's menu and the card's Copy button copy its character,
+//! code point, HTML entity or glyph name.
 
 use std::sync::Arc;
 
-use craft::egui::Ui;
-use craft::font_manager::glyphs::GlyphsPanel;
-use craft::ui::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
-use craft::ui::display::{Shade, Text};
+use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
+use craft::egui::{Ui, vec2};
+use craft::font_manager::glyphs::{CATEGORIES, GlyphCell, GlyphSource as _, GlyphsWords, ZOOM, glyph_painter};
+use craft::ui::buttons::Button;
+use craft::ui::contract::{
+    Bind, CollectionEvent, Entry, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger, announce,
+};
+use craft::ui::display::{Picture, PictureSize, Shade, Spinner, Text};
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::pickers::Select;
+use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
+use craft::ui::tile_grid::{CaptionPlace, GridZoom, ThumbnailSlider, Tile, TileGrid};
 use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
-use crate::library::commands::LibraryCommand;
 use crate::library::faces::sample_face;
 use crate::library::glyphs::{CategoryNames, CopyWhat, Source, Status, copy_text};
 use crate::library::preview::Preview;
@@ -20,11 +30,56 @@ use crate::library::{Action, Library};
 use crate::words::LibraryWords;
 
 /// The first of the panel's categories, the whole font.
-const ENTIRE_FONT: &str = craft::font_manager::glyphs::CATEGORIES[0];
+const ENTIRE_FONT: &str = CATEGORIES[0];
+/// The categories the panel offers that this tab has no use for: it keeps no recents and has no
+/// text selection to find alternates for.
+const LEFT_OUT: [&str; 2] = ["Recently Used", "Alternates for Selection"];
+/// The width, in points, from which the card sits beside the grid: room for a dozen cells and the card.
+const WIDE: f32 = 620.0;
+/// The width of the card beside the grid.
+const CARD_WIDTH: f32 = 200.0;
+/// The height of the card under the grid.
+const CARD_HEIGHT: f32 = 132.0;
 
 /// Whether the tab is in the pane for `family`. A tab that isn't ready is absent, not disabled.
 pub fn ready(snapshot: &Snapshot, family: &Family) -> bool {
     !snapshot.faces_of(family).is_empty()
+}
+
+/// The cells as a tile source: a cell's position is its key.
+struct Cells<'a>(&'a [GlyphCell]);
+
+impl DisplayOrder<usize> for Cells<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> usize {
+        at
+    }
+
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < self.0.len()).then_some(*key)
+    }
+}
+
+impl ItemSource<usize> for Cells<'_> {}
+
+/// The face the cells are drawn from: the family and style names key the pictures.
+struct Shown<'a> {
+    source: &'a Source,
+    family: &'a str,
+    style: &'a str,
+}
+
+/// What the grid reports in a pass.
+#[derive(Default)]
+struct GridOut {
+    activated: Option<GlyphCell>,
+    /// The cell a context menu was asked for this pass.
+    asked: Option<GlyphCell>,
+    /// The grid's response, while a context menu is open on it.
+    menu: Option<craft::egui::Response>,
 }
 
 /// Fills the tab's body for the family `key`.
@@ -33,14 +88,10 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let Some(family) = snapshot.family(key) else { return };
     let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
     let Some(default) = sample_face(&snapshot, family) else { return };
-    // The panel draws its own style list, named by style; the shared choice picks its entry.
+    // The shared style choice picks the face.
     let face = super::shown_face(&faces, default, preview);
     let glyphs = &mut library.glyphs;
 
-    TextField::search(words.glyphs_search.clone(), Bind::bound(&mut glyphs.query))
-        .placeholder(words.glyphs_search_hint.clone())
-        .sizing(Sizing::FillWidth)
-        .show(ui);
     // A new query shows its matches; a cleared one shows the whole font again.
     if glyphs.query != glyphs.applied {
         match Source::search_id(&glyphs.query) {
@@ -52,6 +103,9 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         }
         glyphs.applied.clone_from(&glyphs.query);
     }
+    if glyphs.settings.category.is_empty() || LEFT_OUT.contains(&glyphs.settings.category.as_str()) {
+        glyphs.settings.category = ENTIRE_FONT.to_owned();
+    }
 
     let script_words = words.clone();
     let names = CategoryNames {
@@ -61,49 +115,247 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         script: Box::new(move |code| script_words.script_name(code).as_str().to_owned()),
     };
     let (source, status) = glyphs.source(&snapshot, face, names);
-    if matches!(status, Status::Unavailable) {
-        Text::new(words.glyphs_unavailable.clone()).shade(Shade::Muted).show(ui);
-        return;
+    match status {
+        Status::Unavailable => {
+            Text::new(words.glyphs_unavailable.clone()).shade(Shade::Muted).show(ui);
+            return;
+        }
+        Status::Loading => {
+            let loading = Env::of(ui).words::<GlyphsWords>().loading.clone();
+            Row::new().show(ui, |ui, _| {
+                Spinner::new().label(loading.clone()).show(ui);
+                Text::new(loading.clone()).shade(Shade::Muted).show(ui);
+            });
+            return;
+        }
+        Status::Ready => {}
     }
 
     let styles: Vec<String> = faces.iter().map(|face| face.style.to_string()).collect();
-    let mut family_name = family.name.to_string();
     let shown_style = face.style.to_string();
     let mut style = shown_style.clone();
-    let out = GlyphsPanel::new(
-        words.details_glyphs_tab.clone(),
-        &source,
-        Bind::bound(&mut family_name),
-        Bind::bound(&mut style),
-        Bind::bound(&mut glyphs.settings),
-    )
-    .styles(&styles)
-    // The panel's insert is the tab's copy.
-    .can_insert(true)
-    .empty(words.glyphs_empty.clone())
-    .show(ui);
-
+    let mut category = glyphs.settings.category.clone();
+    controls(ui, words, &source, &styles, &mut style, &mut category);
     if style != shown_style {
         preview.face = faces.iter().find(|face| *face.style == *style).map(|face| face.id);
         glyphs.target = None;
     }
-    // Another category picked while searching ends the search.
-    if Source::search_id(&glyphs.query).is_some_and(|id| id != glyphs.settings.category) {
-        glyphs.query.clear();
-        glyphs.applied.clear();
+    // Another set picked while searching ends the search.
+    if category != glyphs.settings.category {
+        glyphs.settings.category = category;
+        if Source::search_id(&glyphs.query).is_some_and(|id| id != glyphs.settings.category) {
+            glyphs.query.clear();
+            glyphs.applied.clear();
+        }
     }
-    if let Some(menu) = &out.menu {
-        glyphs.target = Some(menu.cell);
-        Menu::context(words.glyphs_menu.clone(), &menu.opener).show(ui, |ui, _| {
-            MenuItem::command(LibraryCommand::CopyGlyphCharacter).show(ui);
-            MenuItem::command(LibraryCommand::CopyGlyphCodePoint).show(ui);
+    TextField::search(words.glyphs_search.clone(), Bind::bound(&mut glyphs.query))
+        .placeholder(words.glyphs_search_hint.clone())
+        .sizing(Sizing::FillWidth)
+        .show(ui);
+    if glyphs.query != glyphs.applied {
+        ui.ctx().request_repaint();
+    }
+
+    let cells = glyphs.cells_of(&source, face.id);
+    let mut zoom = f64::from(glyphs.settings.zoom);
+    if !(zoom.is_finite() && ZOOM.range().contains(&zoom)) {
+        zoom = ZOOM.default_value();
+    }
+    count_and_zoom(ui, words, &cells, &mut zoom);
+    glyphs.settings.zoom = zoom as f32;
+
+    let family_name = family.name.to_string();
+    let shown = Shown { source: &source, family: &family_name, style: &shown_style };
+    let wide = ui.available_width() >= WIDE;
+    let room = ui.available_size();
+    let gap = ui.spacing().item_spacing;
+    let mut out = GridOut::default();
+    let mut copied: Option<String> = None;
+    let card_cell = |glyphs: &crate::library::glyphs::Glyphs| glyphs.selection.lead.and_then(|at| cells.get(at)).or(cells.first()).copied();
+    if wide {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(vec2(room.x - CARD_WIDTH - gap.x, room.y), |ui| {
+                out = grid(ui, words, &shown, &cells, &mut glyphs.selection, zoom);
+            });
+            let focused = card_cell(glyphs);
+            ui.allocate_ui(vec2(CARD_WIDTH, room.y), |ui| copied = card(ui, words, &shown, focused, true));
+        });
+    } else {
+        ui.allocate_ui(vec2(room.x, (room.y - CARD_HEIGHT - gap.y).max(0.0)), |ui| {
+            out = grid(ui, words, &shown, &cells, &mut glyphs.selection, zoom);
+        });
+        let focused = card_cell(glyphs);
+        ui.allocate_ui(vec2(room.x, CARD_HEIGHT), |ui| copied = card(ui, words, &shown, focused, false));
+    }
+
+    // The menu stays on the cell it was asked for, whatever the selection does meanwhile.
+    if out.asked.is_some() {
+        glyphs.target = out.asked;
+    }
+    if let (Some(opener), Some(cell)) = (&out.menu, glyphs.target) {
+        Menu::context(words.glyphs_menu.clone(), opener).show(ui, |ui, _| {
+            if let Some(text) = copy_rows(ui, words, &shown, cell) {
+                copied = Some(text);
+            }
         });
     }
     if let Some(cell) = out.activated {
         glyphs.target = Some(cell);
         match copy_text(cell, CopyWhat::Character) {
-            Some(text) => library.ask(Action::CopyText(text)),
+            Some(text) => copied = Some(text),
             None => announce(ui.ctx(), words.glyphs_no_character.as_str().to_owned(), Politeness::Polite),
         }
     }
+    if let Some(text) = copied {
+        library.ask(Action::CopyText(text));
+    }
+}
+
+/// The style and the set to show.
+fn controls(ui: &mut Ui, words: &LibraryWords, source: &Source, styles: &[String], style: &mut String, category: &mut String) {
+    let env = Env::of(ui);
+    let gw = env.words::<GlyphsWords>();
+    let ids = ui.scope_id().with("glyph-controls");
+    Row::new().id(ids).fill_width().wrap(true).show(ui, |ui, _| {
+        Text::new(words.glyphs_style.clone()).show(ui);
+        let entries: Vec<Entry<String>> = styles.iter().map(|name| Entry::new(name.clone(), name.clone())).collect();
+        Select::new(gw.style.clone(), Bind::bound(style), &entries).id(ids.with("style")).show(ui);
+        Text::new(words.glyphs_show.clone()).show(ui);
+        let entries: Vec<Entry<String>> = CATEGORIES
+            .iter()
+            .filter(|name| !LEFT_OUT.contains(name))
+            .map(|name| Entry::new((*name).to_owned(), gw.category_name(name).to_owned()))
+            .chain(source.categories("", "").into_iter().map(|(id, name)| Entry::new(id, name)))
+            .collect();
+        Select::new(gw.category.clone(), Bind::bound(category), &entries).id(ids.with("category")).show(ui);
+    });
+}
+
+/// How many characters and glyphs are shown, and the cell size.
+fn count_and_zoom(ui: &mut Ui, words: &LibraryWords, cells: &[GlyphCell], zoom: &mut f64) {
+    let env = Env::of(ui);
+    let format = env.format();
+    let characters = cells.iter().filter(|cell| matches!(cell, GlyphCell::Char(_))).count() as u64;
+    let unencoded = cells.len() as u64 - characters;
+    let mut text = String::new();
+    if characters > 0 || unencoded == 0 {
+        text.push_str(&words.glyphs_count.text(characters, &format.integer(characters)));
+    }
+    if unencoded > 0 {
+        if !text.is_empty() {
+            text.push_str(words.detail_join.as_str());
+        }
+        text.push_str(&words.glyphs_count_unencoded.text(unencoded, &format.integer(unencoded)));
+    }
+    let size = env.words::<GlyphsWords>().zoom.clone();
+    Row::new().fill_width().show(ui, |ui, _| {
+        Text::new(text.clone()).shade(Shade::Muted).show(ui);
+        ThumbnailSlider::new(size.clone(), Bind::bound(zoom), ZOOM).show(ui);
+    });
+}
+
+/// The grid of `cells`; reports the cell activated and the one a menu is open for.
+fn grid(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cells: &[GlyphCell], selection: &mut Selection<usize>, zoom: f64) -> GridOut {
+    let env = Env::of(ui);
+    let gw = env.words::<GlyphsWords>();
+    let ctx = ui.ctx().clone();
+    let mut out = GridOut::default();
+    if cells.is_empty() {
+        Text::new(words.glyphs_empty.clone()).shade(Shade::Muted).show(ui);
+        return out;
+    }
+    let grid = TileGrid::<usize>::new(gw.grid.clone())
+        .thumb_size(ThumbSize::Medium)
+        .zoom(GridZoom::Fixed(zoom))
+        .caption(CaptionPlace::None)
+        .select(SelectMode::Single)
+        .selection(Bind::bound(selection))
+        .show_items(ui, &Cells(cells), &mut |key, _| {
+            let cell = cells[*key];
+            let info = shown.source.describe("", "", cell);
+            let name = match cell {
+                GlyphCell::Char(c) => gw.cell.fill(&[("char", &c.to_string()), ("code", &format!("{:04X}", u32::from(c)))]),
+                GlyphCell::Glyph(id) => {
+                    let gid = id.to_string();
+                    gw.glyph_cell.fill(&[("name", info.name.as_deref().unwrap_or(gid.as_str())), ("gid", gid.as_str())])
+                }
+                _ => String::new(),
+            };
+            let tile = Tile::new(name).thumb(ThumbAspect::SQUARE, glyph_painter(&ctx, shown.source, shown.family, shown.style, cell));
+            match info.note {
+                Some(note) => tile.tooltip(note),
+                None => tile,
+            }
+        });
+    for event in &grid.response.events {
+        match event {
+            CollectionEvent::Activate(key) => out.activated = cells.get(*key).copied().or(out.activated),
+            CollectionEvent::ContextMenu(request) => out.asked = cells.get(request.key).copied(),
+            _ => {}
+        }
+    }
+    if grid.response.menu.is_some() {
+        out.menu = Some(grid.response.response.clone());
+    }
+    out
+}
+
+/// The card of the focused glyph: it large, its code point and glyph name, and Copy. Returns the
+/// text a Copy menu row picked.
+fn card(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: Option<GlyphCell>, stacked: bool) -> Option<String> {
+    let cell = cell?;
+    let info = shown.source.describe("", "", cell);
+    let (code, name) = match cell {
+        GlyphCell::Char(c) => (format!("U+{:04X}", u32::from(c)), info.name.clone()),
+        GlyphCell::Glyph(id) => (words.glyphs_card_id.fill(&[("gid", &id.to_string())]).to_string(), info.name.clone()),
+        _ => (String::new(), None),
+    };
+    let mut copied = None;
+    if stacked {
+        Stack::new().show(ui, |ui, _| copied = card_body(ui, words, shown, cell, &code, name.as_deref()));
+    } else {
+        Row::new().show(ui, |ui, _| copied = card_body(ui, words, shown, cell, &code, name.as_deref()));
+    }
+    copied
+}
+
+fn card_body(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell, code: &str, name: Option<&str>) -> Option<String> {
+    let ctx = ui.ctx().clone();
+    let mut copied = None;
+    Picture::painter(words.glyphs_card.clone(), ThumbAspect::SQUARE, glyph_painter(&ctx, shown.source, shown.family, shown.style, cell))
+        .extent(PictureSize::Thumb(ThumbSize::Large))
+        .show(ui);
+    Stack::new().show(ui, |ui, _| {
+        Text::new(code.to_owned()).show(ui);
+        if let Some(name) = name {
+            Text::new(name.to_owned()).shade(Shade::Muted).show(ui);
+        }
+        let opener = Button::new(words.glyphs_copy.clone()).trailing_icon(IconId::new("chevron_down")).show(ui);
+        Menu::new(words.glyphs_copy.clone()).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
+            if let Some(text) = copy_rows(ui, words, shown, cell) {
+                copied = Some(text);
+            }
+        });
+    });
+    copied
+}
+
+/// The four copy rows of a glyph's menu; returns the text of the one that ran.
+fn copy_rows(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell) -> Option<String> {
+    let mut picked = None;
+    let character = matches!(cell, GlyphCell::Char(_));
+    for (label, what) in [
+        (&words.glyphs_copy_character, CopyWhat::Character),
+        (&words.glyphs_copy_code_point, CopyWhat::CodePoint),
+        (&words.glyphs_copy_entity, CopyWhat::HtmlEntity),
+    ] {
+        if MenuItem::new(label.clone()).enabled(character).show(ui).ran {
+            picked = copy_text(cell, what);
+        }
+    }
+    let name = shown.source.describe("", "", cell).name;
+    if MenuItem::new(words.glyphs_copy_name.clone()).enabled(name.is_some()).show(ui).ran {
+        picked = name;
+    }
+    picked
 }
