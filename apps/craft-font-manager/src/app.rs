@@ -141,11 +141,6 @@ impl ShellApp for FontManager {
         AppShell::new(WindowKey::main())
             .top(Slot::new("menu").size(SlotSize::Content).visible(menus.drawn()), |_| None, |ui, _, _: &mut Views| menus.show(ui))
             .top(Slot::new("top").size(SlotSize::OptionsBar), |_| None, |ui, _, views: &mut Views| library::topbar::show(ui, &mut views.library))
-            .start(
-                Slot::new("rail").size(SlotSize::RailWidth).label(words.rail.clone()),
-                |views: &Views| Some(library::rail::version(&views.library)),
-                |ui, _, views: &mut Views| library::rail::show(ui, &views.library),
-            )
             .body_label(fonts)
             .body(|ui, _, views: &mut Views| {
                 views.library.release_held_details(ui.ctx());

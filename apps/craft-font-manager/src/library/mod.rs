@@ -18,7 +18,6 @@ mod glyphs;
 pub mod layout;
 pub mod marks_ui;
 pub mod preview;
-pub mod rail;
 pub mod samples;
 pub mod sidebar;
 mod smart_ui;

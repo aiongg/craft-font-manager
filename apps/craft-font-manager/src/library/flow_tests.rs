@@ -1206,7 +1206,7 @@ fn a_filter_chip_takes_out_its_own_choice_and_the_chips_go_with_the_last_one() {
 }
 
 #[test]
-fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_rail_shows_over_the_families() {
+fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_top_bar_shows_over_the_families() {
     let (fonts, ledger) = (temp_folder("narrow"), temp_folder("narrow-ledger"));
     let prefs = settings();
     let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
@@ -1244,7 +1244,7 @@ fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_
     run(&mut fx, LibraryCommand::CloseRegionOver);
     assert!(fx.by_label("Filters").is_none() && on_list(&fx), "Escape closes it and takes the keys to the families");
 
-    // Narrower still, the sidebar gives way; the rail's button shows it over the families.
+    // Narrower still, the sidebar gives way; the top bar's button shows it over the families.
     while fx.by_label("Library sidebar").is_some() {
         assert!(width > 100.0, "the sidebar gives way before the window is tiny");
         width -= 20.0;
@@ -1252,7 +1252,7 @@ fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_
     }
     assert!(families(&fx).width() > 0.0, "the families still show");
     run(&mut fx, LibraryCommand::ToggleSidebar);
-    let sidebar = fx.by_label("Library sidebar").expect("the rail's button shows the sidebar").rect;
+    let sidebar = fx.by_label("Library sidebar").expect("the top bar's button shows the sidebar").rect;
     assert!(sidebar.intersect(families(&fx)).width() > 1.0, "over the families");
     assert!(prefs.lock().get().sidebar.shown, "the saved choice to show the sidebar stays");
     run(&mut fx, LibraryCommand::ToggleFilters);
