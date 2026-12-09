@@ -10,6 +10,7 @@ pub mod details;
 pub mod faces;
 mod facts_cache;
 pub mod features_ui;
+mod filters;
 #[cfg(test)]
 mod flow_tests;
 pub mod folders;
@@ -31,7 +32,6 @@ pub mod toolbar;
 pub mod topbar;
 pub mod view;
 
-use std::collections::HashSet;
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,15 +43,15 @@ use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::{Folder, Format};
 use craft::settings::{SaveStatus, SharedSettings};
 use craft_font_library::{
-    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, GroupKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request,
-    Snapshot, Status, View,
+    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot,
+    Status, View,
 };
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
 use craft::ui::patterns::form_dialogs::{AboutInfo, Credits, HostedAbout};
 use craft::ui::runtime::env::Label;
 
-use crate::prefs::{self, DataPlace, LibraryView, Prefs};
+use crate::prefs::{self, DataPlace, LibraryView, Prefs, ShowFonts};
 use crate::words::LibraryWords;
 use folders::FolderNode;
 
@@ -154,11 +154,8 @@ pub struct Library {
     pub(crate) shown: (usize, usize),
     /// How many symbol, maths and emoji families the view hides, for the sample bar.
     pub(crate) hidden: usize,
-    /// The groups the user closed; kept for the session only.
-    pub(crate) closed_groups: HashSet<GroupKey>,
-    /// The script, category, covering and hiding filters last shown, so a change to them says how
-    /// many families show.
-    pub(crate) announced: Option<(String, String, bool, bool)>,
+    /// The filters last shown, so a change to them says how many families show.
+    pub(crate) announced: Option<filters::Filters>,
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
     /// The marks of the shown families.
@@ -258,7 +255,6 @@ impl Library {
             selection: Selection::default(),
             shown: (0, 0),
             hidden: 0,
-            closed_groups: HashSet::new(),
             announced: None,
             families: None,
             marks_cache: marks_ui::MarksCache::default(),
@@ -577,7 +573,7 @@ impl Library {
     }
 
     /// What the body asks the query engine for: the picked view, the search, the order, the
-    /// script and category filters, the hiding and the grouping.
+    /// script, category and standing filters and the hiding.
     fn request(&self) -> Request {
         let view = match &self.place {
             Place::Library(view) => view.clone(),
@@ -592,7 +588,7 @@ impl Library {
             script_covers: shown.script_covers,
             category: shown.category(),
             show_non_text: shown.show_non_text,
-            group: shown.group.into(),
+            standing: shown.show.into(),
         }
     }
 
@@ -602,10 +598,11 @@ impl Library {
         self.query.facet_counts(&self.snapshot, &self.marks, &request)
     }
 
-    /// Clears the script and category filters.
+    /// Clears the script, category and standing filters.
     pub(crate) fn clear_filters(&mut self) {
         self.view.script.clear();
         self.view.category.clear();
+        self.view.show = ShowFonts::All;
     }
 
     /// The folder tree of the library folders.

@@ -70,6 +70,9 @@ pub enum LibraryCommand {
     /// Show the sidebar beside the families, or hide it.
     #[command(label = "Show Sidebar", icon = "panel_left", default = "Cmd+Alt+S")]
     ToggleSidebar,
+    /// Show the filter column beside the families, or hide it.
+    #[command(label = "Show Filters", icon = "funnel")]
+    ToggleFilters,
     /// Show the details pane of the selected family again after it was closed, or of the family
     /// a context menu was opened on.
     #[command(label = "Show Details", icon = "info", default = "Cmd+I")]
@@ -80,7 +83,7 @@ pub enum LibraryCommand {
     /// Set the sample size and the sample text back to their defaults.
     #[command(label = "Reset Preview", icon = "reset")]
     ResetPreview,
-    /// Show every script and category again.
+    /// Show every script, category and standing again.
     #[command(label = "Clear Filters", icon = "funnel")]
     ClearFilters,
     /// Show the families as a list.
@@ -148,8 +151,10 @@ struct StatesKey {
     details_shown: bool,
     /// The sample size and text are their defaults.
     preview_default: bool,
-    /// The script or category filter is on.
+    /// The script, category or standing filter is on.
     filtered: bool,
+    /// The filter column shows beside the families.
+    filter_column: bool,
     layout: Layout,
     /// The sample size can grow, and shrink.
     zoom: (bool, bool),
@@ -205,6 +210,7 @@ impl Commands {
             details_shown: library.details_family().is_some(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
             filtered: library.view.filtered(),
+            filter_column: library.view.filter_column,
             layout: library.view.layout,
             zoom: (f64::from(library.view.size) < *SIZES.end(), f64::from(library.view.size) > *SIZES.start()),
             missing: library.activation_ui.has_missing(),
@@ -241,6 +247,7 @@ impl Commands {
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
+            states.set(LibraryCommand::ToggleFilters, CommandState::new().enabled(key.in_library).checked(key.filter_column));
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
             // While comparing, the details pane shows the comparison and Escape leaves compare mode.
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing));
@@ -332,6 +339,10 @@ impl Library {
             LibraryCommand::Settings => self.activation_ui.settings.open = true,
             LibraryCommand::ToggleSidebar => {
                 self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
+            }
+            LibraryCommand::ToggleFilters => {
+                self.view.filter_column = !self.view.filter_column;
+                self.save_view();
             }
             LibraryCommand::ShowDetails => self.show_details(source == FireSource::Menu),
             LibraryCommand::CloseDetails => self.close_details(ctx, source),

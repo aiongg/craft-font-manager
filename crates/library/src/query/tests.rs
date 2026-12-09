@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use craft::i18n::Folder;
 
-use super::{GroupKey, Grouping, QueryEngine, Request, Sort, View};
+use super::{QueryEngine, Request, Sort, Standing, View};
 use crate::activity::{ActivationIndex, FaceActivity};
 use crate::face::{FaceFlags, FamilyKey, ScannedFace};
 use crate::id::{FaceId, FileKey, Stamp};
@@ -240,7 +240,7 @@ fn a_script_keeps_only_the_families_that_cover_it() {
 }
 
 #[test]
-fn categories_narrow_hide_and_group_the_results() {
+fn categories_and_standings_narrow_and_hide_the_results() {
     let library = Synthetic::new(600, 7);
     let mut marks = MarksStore::in_memory();
     let snapshot = library.snapshot(1, |_| true);
@@ -279,37 +279,22 @@ fn categories_narrow_hide_and_group_the_results() {
     let emoji = Request { category: Some(Category::Emoji), ..hide.clone() };
     assert_eq!(engine.results(&snapshot, &marks, &emoji).len() as u32, counts.category(Category::Emoji));
 
-    // Groups are contiguous runs that hold every result once, each family in its own group, the
-    // request's order kept inside each.
-    for group in [Grouping::Category, Grouping::Script] {
-        let request = Request { group, sort: Sort::Styles, query: "o".into(), ..Request::default() };
+    // A standing keeps what its activation view holds, and its facet count says how many, within
+    // a category too.
+    let states = [FaceActivity::Inactive, FaceActivity::Active, FaceActivity::Installed];
+    engine.set_activation(Arc::new(ActivationIndex::build(&snapshot, |id| states[id.0 as usize % states.len()])));
+    let counts = engine.facet_counts(&snapshot, &marks, &all).clone();
+    assert_eq!(counts.standing(Standing::Any) as usize, everything);
+    for (standing, view) in [(Standing::Active, View::Active), (Standing::Inactive, View::Inactive), (Standing::Installed, View::Installed(None))] {
+        let request = Request { standing, ..Request::default() };
         let found = engine.results(&snapshot, &marks, &request);
-        let runs = found.groups();
-        assert!(runs.len() > 1, "{group:?}");
-        assert_eq!(runs.iter().map(|r| r.count).sum::<usize>(), found.len());
-        let mut keys = Vec::new();
-        for (run, next) in runs.iter().zip(runs.iter().skip(1).map(Some).chain([None])) {
-            assert!(run.count > 0 && next.is_none_or(|n| n.start == run.start + run.count));
-            assert!(!keys.contains(&run.key), "{:?} twice", run.key);
-            keys.push(run.key);
-            let members: Vec<_> = found.indices()[run.start..run.start + run.count].iter().map(|&i| &snapshot.families[i as usize]).collect();
-            for family in &members {
-                let key = match group {
-                    Grouping::Script => crate::traits::script_codes().find(|(_, b)| *b == family.primary_script).map_or("", |(c, _)| c),
-                    _ => "",
-                };
-                match run.key {
-                    GroupKey::Category(c) => assert_eq!(family.category, c),
-                    GroupKey::Script(code) => assert_eq!(key, code),
-                }
-            }
-            let styles: Vec<usize> = members.iter().map(|f| f.faces.len()).collect();
-            assert!(styles.windows(2).all(|w| w[0] >= w[1]), "{:?} not in style order", run.key);
-        }
-        // Typing on narrows the grouped result to what a fresh engine finds.
-        let more = Request { query: "or".into(), ..request.clone() };
-        assert_eq!(engine.results(&snapshot, &marks, &more), new_engine().results(&snapshot, &marks, &more));
+        assert_eq!(found, engine.results(&snapshot, &marks, &Request { view, ..Request::default() }), "{standing:?}");
+        assert_eq!(found.len() as u32, counts.standing(standing), "{standing:?}");
+        let category = found.families(&snapshot).next().map_or(Category::Sans, |f| f.category);
+        let narrowed = engine.results(&snapshot, &marks, &Request { category: Some(category), ..request.clone() });
+        assert_eq!(narrowed.len() as u32, engine.facet_counts(&snapshot, &marks, &request).category(category), "{standing:?}");
     }
+    assert!(counts.standing(Standing::Active) > 0 && counts.standing(Standing::Active) < counts.standing(Standing::Any));
 
     // By main script, the script counts of one script are what choosing it shows.
     let latin = Request { script: "Latn".into(), script_covers: false, ..Request::default() };
@@ -410,7 +395,7 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
                 1 => request.show_non_text = !request.show_non_text,
                 2 => request.script_covers = !request.script_covers,
                 3 => request.script = rng.pick(&["", "Latn", "hani", "Grek"]).to_string(),
-                _ => request.group = *rng.pick(&[Grouping::None, Grouping::Category, Grouping::Script]),
+                _ => request.standing = *rng.pick(&Standing::ALL),
             },
             7 => engine.set_today(TODAY + rng.below(3) as u32),
             13 if rng.chance(30) => {

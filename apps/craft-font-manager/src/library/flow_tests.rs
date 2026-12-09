@@ -30,7 +30,7 @@ use super::activation::{Setup, Target};
 use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
-use crate::prefs::{DetailsTab, GroupBy, Prefs};
+use crate::prefs::{DetailsTab, Prefs};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -426,9 +426,6 @@ fn after_a_click_on_a_family_the_arrows_move_through_the_families_and_enter_and_
     let (fonts, ledger) = (temp_folder("family-keys"), temp_folder("family-keys-ledger"));
     let fake = Arc::new(Fake::default());
     let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
-    // In name order, without group headers between the families.
-    shared.borrow_mut().as_mut().expect("open").view.group = GroupBy::None;
-    fx.settle();
     let tile = {
         let tree = fx.tree();
         let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("Hack, ")));
@@ -949,30 +946,28 @@ fn the_activation_commands_are_off_for_a_selection_of_installed_families() {
 }
 
 #[test]
-fn picking_a_category_narrows_the_families_and_clear_filters_shows_them_all_again() {
+fn picking_a_category_in_the_filter_column_narrows_the_families_and_clear_filters_shows_them_all_again() {
     let (fonts, ledger) = (temp_folder("category"), temp_folder("category-ledger"));
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
-    let select = fx.by_label("Category").expect("the category select is in the toolbar");
-    fx.click(&select).settle();
-    let mono = fx.by_label("Mono (1)").expect("the select offers Mono with its one family");
+    let column = fx.by_label("Filters").expect("the filter column shows beside the families").rect;
+    assert!(fx.by_label("Clear filters").is_none(), "nothing to clear yet");
+    let mono = fx.by_label("Mono").expect("the column offers Mono");
+    assert!(column.contains_rect(mono.rect), "in the filter column");
     fx.click(&mono).settle();
     assert_eq!(names(shared.borrow_mut().as_mut().expect("open")), ["Hack"], "the category narrows the families");
-    assert!(on_screen(&fx, "Showing Mono fonts"), "a notice names the filter: {:?}", seen(&fx));
 
-    let clear = fx.by_label("Clear Filters").expect("the notice offers Clear Filters");
+    let clear = fx.by_label("Clear filters").expect("the column offers Clear filters");
     fx.click(&clear).settle();
-    run_fired(&mut fx, &shared);
     let mut listed = names(shared.borrow_mut().as_mut().expect("open"));
     listed.sort();
     assert_eq!(listed, ["Hack", "Ubuntu"], "every family shows again");
-    assert!(!on_screen(&fx, "Showing Mono fonts"), "the notice is gone: {:?}", seen(&fx));
+    assert!(fx.by_label("Clear filters").is_none(), "the link leaves with the filter: {:?}", seen(&fx));
 }
 
 #[test]
-fn all_fonts_opens_grouped_by_category_and_counts_the_symbol_fonts_it_hides() {
-    let (fonts, ledger, system) = (temp_folder("grouped"), temp_folder("grouped-ledger"), temp_folder("grouped-system"));
+fn all_fonts_hides_symbol_fonts_and_counts_them_until_they_are_asked_for() {
+    let (fonts, ledger, system) = (temp_folder("hidden"), temp_folder("hidden-ledger"), temp_folder("hidden-system"));
     let (mut fx, shared, icons) = open_over_installed(&fonts, &ledger, &system, &Arc::new(Fake::default()));
-    assert!(on_screen(&fx, "Sans serif") && on_screen(&fx, "Mono"), "a header names each category: {:?}", seen(&fx));
     {
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
