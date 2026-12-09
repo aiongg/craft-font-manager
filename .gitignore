@@ -1,3 +1,7 @@
 /target
 target/
 *~
+
+# Local only: session notes and local instructions. Never committed.
+/.thoughts/
+/CLAUDE.local.md
