@@ -368,17 +368,13 @@ craft::ui::words! {
         fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
         // Rows and cards.
         badge_inactive: "fontLibrary.badgeInactive" = "Inactive";
-        empty_collection_title: "fontLibrary.emptyCollectionTitle" = "This collection is empty";
-        empty_tag_title: "fontLibrary.emptyTagTitle" = "No fonts have this tag";
+        empty_collection_title: "fontLibrary.emptyCollectionTitle" = "No fonts in this collection yet";
+        empty_tag_title: "fontLibrary.emptyTagTitle" = "No fonts have this tag yet";
         empty_mark_text: "fontLibrary.emptyMarkText" = "Drag fonts onto it in the sidebar.";
-        empty_filter_title: "fontLibrary.emptyFilterTitle" = "No fonts match this filter";
-        empty_filter_text: "fontLibrary.emptyFilterText" = "Edit its rules from its menu in the sidebar.";
         empty_favourites_title: "fontLibrary.emptyFavouritesTitle" = "No favourites yet";
-        empty_favourites_text: "fontLibrary.emptyFavouritesText" = "Mark a family with its star.";
+        empty_favourites_text: "fontLibrary.emptyFavouritesText" = "Mark a family with the star to find it here.";
         empty_active_title: "fontLibrary.emptyActiveTitle" = "No active fonts";
         empty_active_text: "fontLibrary.emptyActiveText" = "Activate a family with its circle.";
-        empty_search_title: "fontLibrary.emptySearchTitle" = "No fonts match the search";
-        empty_search_text: "fontLibrary.emptySearchText" = "Try other words.";
         // Script names (ISO 15924 codes) in the details pane and the smart filter editor.
         script_latn: "fontLibrary.scriptLatn" = "Latin";
         script_grek: "fontLibrary.scriptGrek" = "Greek";
@@ -711,6 +707,21 @@ craft::ui::words! {
         variable_default: "fontLibrary.variableDefault" = "Default";
         variable_current: "fontLibrary.variableCurrent" = "Current";
         variable_css: "fontLibrary.variableCss" = "CSS for the axis values";
+        // Task empty, the first-run notice and the empty views' messages.
+        first_run_title: "fontLibrary.firstRunTitle" = "These are the fonts on this computer";
+        first_run_text: "fontLibrary.firstRunText" = "Add your own fonts from a folder, or find free fonts to download.";
+        first_run_add: "fontLibrary.firstRunAdd" = "Add a folder of your fonts";
+        first_run_browse: "fontLibrary.firstRunBrowse" = "Browse free fonts";
+        empty_rules_title: "fontLibrary.emptyRulesTitle" = "No fonts match these rules";
+        empty_rules_text: "fontLibrary.emptyRulesText" = "Change the rules to find more fonts.";
+        empty_filters_title: "fontLibrary.emptyFiltersTitle" = "No fonts match these filters";
+        empty_filters_text: "fontLibrary.emptyFiltersText" = "Clear them to see every font here.";
+        empty_search_for: template "fontLibrary.emptySearchFor" = "No fonts match “{search}”";
+        empty_search_hint: "fontLibrary.emptySearchHint" = "Check the spelling, or try other words.";
+        empty_unfit_title: "fontLibrary.emptyUnfitTitle" = "No font can draw this text";
+        empty_unfit_text: "fontLibrary.emptyUnfitText" = "Show the fonts anyway, dimmed, or change the sample text.";
+        empty_offline_title: "fontLibrary.emptyOfflineTitle" = "This folder can't be reached";
+        empty_offline_text: "fontLibrary.emptyOfflineText" = "Its fonts come back when it can.";
     }
 }
 

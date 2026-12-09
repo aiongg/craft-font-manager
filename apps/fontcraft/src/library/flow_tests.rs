@@ -1716,3 +1716,97 @@ fn moving_an_axis_slider_changes_the_css_and_the_current_sample_while_the_defaul
     let declaration = seen(&fx).into_iter().find(|seen| seen.starts_with("font-variation-settings:")).expect("the CSS bar");
     assert!(declaration.contains("\"wght\"") && !declaration.contains("normal"), "the CSS names the moved axis: {declaration}");
 }
+
+// Task empty: the first-run notice and the empty views.
+
+/// A library with no folder, over the system's fonts alone: Hack, installed, in a headless window
+/// with the app's settings in `settings`.
+fn open_first_run(fonts: &TempFolder, ledger: &TempFolder, settings: SharedSettings<Prefs>) -> (Fixture, Shared) {
+    let hack = fonts.0.join("Hack-Regular.ttf");
+    std::fs::write(&hack, HACK_REGULAR).expect("a font is written");
+    let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
+    let shared: Shared = Rc::new(RefCell::new(None));
+    let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone()));
+    fx.in_room(Room::Window).host(Arc::clone(&host));
+    let setup = Setup::with_installed(Box::new(Arc::new(Fake::default())), ledger.0.clone(), vec![hack]);
+    *shared.borrow_mut() = Some(Library::with_marks(fx.ctx(), "en", MarksStore::in_memory(), None, setup, settings));
+    let started = Instant::now();
+    loop {
+        fx.settle();
+        if shared.borrow_mut().as_mut().is_some_and(|library| !names(library).is_empty()) || started.elapsed() > READ_WAIT {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fx.settle();
+    (fx, shared)
+}
+
+#[test]
+fn the_first_run_notice_shows_over_the_system_fonts_until_closed_and_stays_closed() {
+    const NOTICE: &str = "These are the fonts on this computer";
+    let (fonts, ledger) = (temp_folder("first-run"), temp_folder("first-run-ledger"));
+    let prefs = settings();
+    let (mut fx, shared) = open_first_run(&fonts, &ledger, prefs.clone());
+    assert!(on_screen(&fx, NOTICE), "a fresh start shows the notice: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Add a folder of your fonts") && on_screen(&fx, "Browse free fonts"), "with its two actions");
+    assert!(!names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "the system's fonts are listed under it");
+
+    let dismiss = fx.by_label("Dismiss").expect("the notice can be closed");
+    fx.click(&dismiss).settle();
+    assert!(!on_screen(&fx, NOTICE), "closing takes the notice away");
+    assert!(prefs.lock().get().first_run.done, "the settings remember it");
+    drop((fx, shared));
+
+    let (fx, _shared) = open_first_run(&fonts, &temp_folder("first-run-again"), prefs);
+    assert!(!on_screen(&fx, NOTICE), "a new window doesn't show it again: {:?}", seen(&fx));
+}
+
+#[test]
+fn each_empty_view_says_why_it_is_empty_and_clear_search_lists_the_fonts_again() {
+    type Before = fn(&mut Library, &craft::egui::Context);
+    type After = fn(&mut Library);
+    let none: Before = |_, _| {};
+    let cases: [(&str, Before, After, &str); 6] = [
+        (
+            "collection",
+            |library, ctx| library.run(ctx, LibraryCommand::NewCollection, FireSource::Menu),
+            |library| {
+                let id = library.marks.data().collections.first().map(|c| c.id).expect("the collection is made");
+                library.place = Place::Library(View::Collection(id));
+            },
+            "No fonts in this collection yet",
+        ),
+        (
+            "tag",
+            |library, ctx| library.run(ctx, LibraryCommand::NewTag, FireSource::Menu),
+            |library| {
+                let id = library.marks.data().tags.first().map(|t| t.id).expect("the tag is made");
+                library.place = Place::Library(View::Tag(id));
+            },
+            "No fonts have this tag yet",
+        ),
+        ("favourites", none, |library| library.place = Place::Library(View::Favourites), "No favourites yet"),
+        ("filters", none, |library| library.view.filters.status = crate::prefs::ShowFonts::Active, "No fonts match these filters"),
+        ("sample", none, |library| library.view.sample = "\u{f40}\u{f72}\u{f42}".to_owned(), "No font can draw this text"),
+        ("search", none, |library| library.search = "garamnd".to_owned(), "No fonts match \u{201c}garamnd\u{201d}"),
+    ];
+    for (name, before, after, message) in cases {
+        let (fonts, ledger) = (temp_folder(&format!("empty-{name}")), temp_folder(&format!("empty-{name}-ledger")));
+        let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+        before(shared.borrow_mut().as_mut().expect("open"), fx.ctx());
+        fx.settle();
+        fx.key(Key::Escape, Modifiers::NONE).settle();
+        after(shared.borrow_mut().as_mut().expect("open"));
+        fx.settle();
+        assert!(names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "{name}: the view lists nothing");
+        assert!(on_screen(&fx, message), "{name}: the view says why: {:?}", seen(&fx));
+        if name == "search" {
+            let clear = fx.by_label("Clear Search").expect("the message offers Clear Search");
+            fx.click(&clear).settle();
+            run_fired(&mut fx, &shared);
+            assert!(!names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "Clear Search lists the fonts again");
+            assert!(!on_screen(&fx, message), "and the message goes");
+        }
+    }
+}

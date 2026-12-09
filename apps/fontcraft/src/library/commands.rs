@@ -173,6 +173,19 @@ pub enum LibraryCommand {
     /// Put the code point of the Glyphs tab's cell on the clipboard, as "U+0026".
     #[command(label = "Copy Code Point", icon = "copy")]
     CopyGlyphCodePoint,
+    // The first-run notice and the empty views.
+    /// Show the free fonts to download.
+    #[command(label = "Browse Free Fonts", icon = "globe")]
+    BrowseFreeFonts,
+    /// Empty the search field.
+    #[command(label = "Clear Search", icon = "eraser")]
+    ClearSearch,
+    /// Open the smart filter editor on the smart filter shown.
+    #[command(label = "Edit Rules…", icon = "funnel")]
+    EditRules,
+    /// List the families that can't show the sample text, dimmed.
+    #[command(label = "Show Them", icon = "eye")]
+    ShowUnfit,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -217,6 +230,10 @@ struct StatesKey {
     compare: CompareKey,
     /// The Glyphs tab's copy commands have a cell, and it has a character.
     glyph: Option<bool>,
+    /// The place is a smart filter.
+    smart_filter: bool,
+    /// The families that can't show the sample text are listed.
+    unfit_shown: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -283,6 +300,8 @@ impl Commands {
                 }
             },
             glyph: library.glyphs.target.map(|cell| matches!(cell, GlyphCell::Char(_))),
+            smart_filter: matches!(library.place, Place::Library(View::SmartFilter(_))),
+            unfit_shown: library.show_unfit,
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -356,6 +375,9 @@ impl Commands {
             for command in [LibraryCommand::CopyGlyphCharacter, LibraryCommand::CopyGlyphCodePoint] {
                 states.set(command, copy.clone());
             }
+            states.set(LibraryCommand::ClearSearch, CommandState::new().enabled(key.searching));
+            states.set(LibraryCommand::EditRules, writable(&words.smart_read_only).enabled(key.writable && key.smart_filter));
+            states.set(LibraryCommand::ShowUnfit, CommandState::new().enabled(key.samples && !key.unfit_shown));
         });
     }
 }
@@ -488,6 +510,17 @@ impl Library {
                     self.ask(Action::CopyText(text));
                 }
             }
+            LibraryCommand::BrowseFreeFonts => {
+                self.finish_first_run();
+                self.place = Place::Catalogue { source: None };
+            }
+            LibraryCommand::ClearSearch => self.search.clear(),
+            LibraryCommand::EditRules => {
+                if let Place::Library(View::SmartFilter(id)) = self.place {
+                    self.ask(Action::Smart(Ask::Edit(id)));
+                }
+            }
+            LibraryCommand::ShowUnfit => self.show_unfit = true,
         }
     }
 }

@@ -659,6 +659,27 @@ impl Library {
         self.view.filters = Filters::default();
     }
 
+    /// Whether the first-run notice shows: it was never closed, and the library has no folder.
+    /// A library with a folder ends the first run for good.
+    pub(crate) fn first_run(&mut self) -> bool {
+        if self.settings.lock().get().first_run.done {
+            return false;
+        }
+        if !self.marks.data().folders.is_empty() {
+            self.finish_first_run();
+            return false;
+        }
+        true
+    }
+
+    /// Ends the first run: its notice never shows again.
+    pub(crate) fn finish_first_run(&mut self) {
+        let mut settings = self.settings.lock();
+        if !settings.get().first_run.done {
+            settings.update(|prefs| prefs.first_run.done = true);
+        }
+    }
+
     /// The folder tree of the library folders.
     pub fn folder_tree(&self) -> &[FolderNode] {
         &self.tree.2

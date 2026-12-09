@@ -72,10 +72,13 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
     });
 }
 
-/// The notices over the view: folders that can't be reached, user data that did not load
-/// cleanly, and the last problem.
+/// The notices over the view: the first run's, folders that can't be reached, user data that did
+/// not load cleanly, and the last problem.
 pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let env = Env::of(ui);
+    if matches!(library.place, Place::Library(_)) && library.first_run() {
+        first_run(ui, library, words);
+    }
     let unavailable = &library.status().unavailable;
     if !unavailable.is_empty() {
         let count = unavailable.len() as u64;
@@ -112,6 +115,29 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
         if Notice::new(Tone::Bad, message).layout(NoticeLayout::Bar).dismiss().show(ui).dismissed {
             library.ask(Action::Dismiss);
         }
+    }
+}
+
+/// The notice of the first run, over the system's fonts: add a folder of your own, or browse the
+/// free fonts. Either, or closing it, ends the first run.
+fn first_run(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    let out = Notice::new(Tone::Info, words.first_run_text.clone())
+        .layout(NoticeLayout::Bar)
+        .title(words.first_run_title.clone())
+        .action(NoticeAction::new(words.first_run_add.clone()).part("add_folder"))
+        .action(NoticeAction::new(words.first_run_browse.clone()).part("browse"))
+        .dismiss()
+        .show(ui);
+    match out.action {
+        // The folder ends the first run once it is in the library; the picker may be cancelled.
+        Some(0) => {
+            fire(ui.ctx(), LibraryCommand::AddFolder, FireSource::Pointer);
+        }
+        Some(1) => {
+            fire(ui.ctx(), LibraryCommand::BrowseFreeFonts, FireSource::Pointer);
+        }
+        _ if out.dismissed => library.finish_first_run(),
+        _ => {}
     }
 }
 
@@ -232,7 +258,10 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         library.hidden = hidden;
         ui.ctx().request_repaint();
     }
-    unfit_line(ui, library, words, families.unfit());
+    // An empty view says it in its own message, with the same action.
+    if !families.is_empty() {
+        unfit_line(ui, library, words, families.unfit());
+    }
     announce_count(ui, library, words, families.len());
     library.refresh_sources(words);
     let snapshot = Arc::clone(&families.snapshot);
@@ -251,7 +280,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             library.shown = (0, 0);
             ui.ctx().request_repaint();
         }
-        empty(ui, &shown, !library.search.trim().is_empty(), words);
+        empty(ui, library, &shown, families.unfit(), words);
         return;
     }
     let comparing = library.comparing();
@@ -389,22 +418,69 @@ fn library_only(view: &View) -> bool {
     matches!(view, View::Folders | View::Folder(_) | View::Active | View::Inactive | View::NeedsAttention)
 }
 
-/// The notice in place of the families when the view `shown` lists none: what the view would
-/// hold and how to fill it. `searching` says a search left nothing.
-fn empty(ui: &mut Ui, shown: &View, searching: bool, words: &LibraryWords) {
-    let (title, text) = match shown {
-        _ if searching => (Some(&words.empty_search_title), &words.empty_search_text),
-        View::Collection(_) => (Some(&words.empty_collection_title), &words.empty_mark_text),
-        View::Tag(_) => (Some(&words.empty_tag_title), &words.empty_mark_text),
-        View::SmartFilter(_) => (Some(&words.empty_filter_title), &words.empty_filter_text),
-        View::Favourites => (Some(&words.empty_favourites_title), &words.empty_favourites_text),
-        View::Active => (Some(&words.empty_active_title), &words.empty_active_text),
-        View::Installed(_) => (Some(&words.empty_installed_title), &words.empty_installed_text),
-        _ => (None, &words.no_families),
-    };
-    let mut notice = Notice::new(Tone::Neutral, text.clone()).layout(NoticeLayout::Centred);
+/// Why the view lists no families, from the first reason that holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Empty {
+    /// The folder shown can't be reached.
+    Offline,
+    /// The families kept can't show the sample text, and are hidden.
+    Unfit,
+    /// The search finds nothing.
+    Search(String),
+    /// The filters keep nothing.
+    Filters,
+    /// The view itself holds nothing.
+    View(View),
+}
+
+impl Empty {
+    /// Why `library`'s view `shown` lists nothing, while `unfit` families are hidden for the
+    /// sample text.
+    pub(super) fn of(library: &Library, shown: &View, unfit: u32) -> Self {
+        let offline = |path: &PathBuf| library.status().unavailable.iter().any(|root| path.starts_with(root));
+        let search = library.search.trim();
+        match shown {
+            View::Folder(path) if offline(path) => Empty::Offline,
+            _ if unfit > 0 && !library.show_unfit => Empty::Unfit,
+            _ if !search.is_empty() => Empty::Search(search.to_owned()),
+            _ if library.view.filtered() => Empty::Filters,
+            _ => Empty::View(shown.clone()),
+        }
+    }
+
+    /// The message's title and text, and the command that changes what shows.
+    pub(super) fn message(&self, words: &LibraryWords) -> (Option<Label>, Label, Option<LibraryCommand>) {
+        let two = |title: &Label, text: &Label| (Some(title.clone()), text.clone());
+        let ((title, text), action) = match self {
+            Empty::Offline => (two(&words.empty_offline_title, &words.empty_offline_text), None),
+            Empty::Unfit => (two(&words.empty_unfit_title, &words.empty_unfit_text), Some(LibraryCommand::ShowUnfit)),
+            Empty::Search(search) => {
+                let title = Label::from(words.empty_search_for.fill(&[("search", search)]).to_string());
+                ((Some(title), words.empty_search_hint.clone()), Some(LibraryCommand::ClearSearch))
+            }
+            Empty::Filters => (two(&words.empty_filters_title, &words.empty_filters_text), Some(LibraryCommand::ClearFilters)),
+            Empty::View(View::Collection(_)) => (two(&words.empty_collection_title, &words.empty_mark_text), None),
+            Empty::View(View::Tag(_)) => (two(&words.empty_tag_title, &words.empty_mark_text), None),
+            Empty::View(View::SmartFilter(_)) => (two(&words.empty_rules_title, &words.empty_rules_text), Some(LibraryCommand::EditRules)),
+            Empty::View(View::Favourites) => (two(&words.empty_favourites_title, &words.empty_favourites_text), None),
+            Empty::View(View::Active) => (two(&words.empty_active_title, &words.empty_active_text), None),
+            Empty::View(View::Installed(_)) => (two(&words.empty_installed_title, &words.empty_installed_text), None),
+            Empty::View(_) => ((None, words.no_families.clone()), None),
+        };
+        (title, text, action)
+    }
+}
+
+/// The message in place of the families when the view `shown` lists none: why, and the one
+/// action that changes it.
+fn empty(ui: &mut Ui, library: &Library, shown: &View, unfit: u32, words: &LibraryWords) {
+    let (title, text, action) = Empty::of(library, shown, unfit).message(words);
+    let mut notice = Notice::new(Tone::Neutral, text).layout(NoticeLayout::Centred);
     if let Some(title) = title {
-        notice = notice.title(title.clone());
+        notice = notice.title(title);
+    }
+    if let Some(command) = action {
+        notice = notice.action(NoticeAction::command(command));
     }
     centred(ui, notice);
 }
