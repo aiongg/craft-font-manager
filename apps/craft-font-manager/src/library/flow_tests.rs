@@ -1109,6 +1109,9 @@ fn copy_family_name_puts_the_selected_family_s_name_on_the_clipboard() {
         copied.extend(fx.copied().iter().cloned());
     }
     assert_eq!(copied, ["Hack"], "the selected family's name is copied");
+}
+
+#[test]
 fn ticking_two_categories_shows_the_families_of_both_and_counts_follow_and_clear_shows_them_all_again() {
     let (fonts, ledger) = (temp_folder("category"), temp_folder("category-ledger"));
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
