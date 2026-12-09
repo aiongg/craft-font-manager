@@ -520,6 +520,29 @@ fn a_library_face_installed_in_the_system_shows_as_installed_without_an_activati
     assert_eq!((state.face(h), state.face(u)), (&FaceState::Installed, &FaceState::Inactive));
 }
 
+/// A face blocked by its installed copy can be activated once that copy is removed, without a
+/// restart: the next check of the installed fonts lets it go.
+#[test]
+fn a_face_whose_installed_copy_is_removed_can_be_activated() {
+    let mut setup = Setup::new("svc-uninstalled");
+    setup.install("Hack-Regular.ttf", HACK_REGULAR);
+    let hack = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+    let h = hack.faces[0].id;
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![hack], &os);
+
+    run(&service, Request::Activate(vec![h]));
+    run(&service, Request::DeactivateAll);
+    assert_eq!(service.state().face(h), &FaceState::Installed);
+    assert_eq!(registrations(&os), 0);
+
+    std::fs::remove_file(&setup.installed[0]).unwrap();
+    run(&service, Request::CheckInstalled);
+    assert_eq!(service.state().face(h), &FaceState::Inactive);
+    run(&service, Request::Activate(vec![h]));
+    assert_eq!(service.state().face(h), &FaceState::Active);
+}
+
 /// Removing a library folder deactivates the faces whose files are in it.
 #[test]
 fn the_faces_of_a_folder_can_be_counted_and_deactivated() {
