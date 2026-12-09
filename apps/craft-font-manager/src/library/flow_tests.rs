@@ -1040,7 +1040,7 @@ fn a_library_folder_shows_with_its_parent_and_renaming_it_shows_its_new_name_unt
 }
 
 #[test]
-fn a_feature_checked_in_the_features_tab_shows_in_the_waterfall_tab_with_a_line_to_clear_it() {
+fn a_feature_checked_in_the_features_tab_shows_in_the_applied_line_under_the_tabs_with_reset() {
     let (fonts, ledger) = (temp_folder("features"), temp_folder("features-ledger"));
     let fake = Arc::new(Fake::default());
     let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
@@ -1069,9 +1069,9 @@ fn a_feature_checked_in_the_features_tab_shows_in_the_waterfall_tab_with_a_line_
     );
     set_tab(DetailsTab::Waterfall);
     fx.settle();
-    assert!(on_screen(&fx, "Features on: Fractions"), "the Waterfall tab names the feature: {:?}", seen(&fx));
-    let clear = fx.by_label("Clear").expect("the line has a link to clear the features");
-    fx.click(&clear).settle();
+    assert!(on_screen(&fx, "Features: Fractions"), "the applied line names the feature: {:?}", seen(&fx));
+    let reset = fx.by_label("Reset").expect("the applied line has Reset");
+    fx.click(&reset).settle();
     assert!(shared.borrow().as_ref().expect("open").details.preview.features.is_empty(), "the features are cleared");
 }
 
@@ -1294,4 +1294,52 @@ fn japanese_text_hides_the_latin_fonts_and_show_them_brings_them_back_dimmed_wit
     let hide = fx.by_label("Hide them").expect("the line offers to hide them again");
     fx.click(&hide).settle();
     assert!(names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "hidden again");
+}
+
+#[test]
+fn the_family_s_facts_show_at_the_top_of_the_info_tab_and_not_over_the_tabs() {
+    let (fonts, ledger) = (temp_folder("info-facts"), temp_folder("info-facts-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    assert!(fx.by_label("Details tabs").is_some(), "the pane shows its tabs");
+    assert!(!on_screen(&fx, "Category"), "the Styles tab's pane has no family facts: {:?}", seen(&fx));
+
+    shared.borrow().as_ref().expect("open").settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Info);
+    fx.settle();
+    let fact = |fx: &Fixture, name: &str| fx.texts().iter().find(|painted| painted.text == name).map(|painted| painted.rect.top());
+    let category = fact(&fx, "Category").unwrap_or_else(|| panic!("the Info tab lists the family's category: {:?}", seen(&fx)));
+    let postscript = fact(&fx, "PostScript name").unwrap_or_else(|| panic!("the Info tab lists the file facts: {:?}", seen(&fx)));
+    assert!(on_screen(&fx, "TTF"), "the family's format is listed: {:?}", seen(&fx));
+    assert!(category < postscript, "the family's facts come before the files'");
+}
+
+#[test]
+fn ctrl_tab_in_the_details_pane_shows_the_next_tab_and_ctrl_shift_tab_the_previous_one_wrapping_round() {
+    let (fonts, ledger) = (temp_folder("tab-keys"), temp_folder("tab-keys-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ShowDetails, FireSource::Key);
+    fx.settle();
+    let tab = |shared: &Shared| shared.borrow().as_ref().expect("open").settings.lock().get().details.tab;
+    assert_eq!(tab(&shared), DetailsTab::Styles);
+
+    fx.key(Key::Tab, Modifiers::CTRL).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(tab(&shared), DetailsTab::Waterfall, "Ctrl+Tab shows the tab after Styles");
+    fx.key(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(tab(&shared), DetailsTab::Styles, "Ctrl+Shift+Tab shows the tab before");
+    fx.key(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(tab(&shared), DetailsTab::Info, "before the first tab comes the last");
 }

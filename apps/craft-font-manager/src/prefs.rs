@@ -69,25 +69,25 @@ pub struct DetailsPrefs {
     pub tab: DetailsTab,
 }
 
-/// The tabs of the details pane.
+/// The tabs of the details pane, in the pane's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DetailsTab {
     /// The family's faces.
     #[default]
     Styles,
-    /// What the files say about the family and its faces.
-    Info,
-    /// The face's glyphs.
-    Glyphs,
     /// The text at a ladder of sizes.
     Waterfall,
     /// Text typed to try the face.
     Tester,
     /// The face's OpenType features.
     Features,
+    /// The face's glyphs.
+    Glyphs,
     /// A variable family's axes.
     Variable,
+    /// What the files say about the family and its faces.
+    Info,
 }
 
 /// The details pane's Tester tab: `[tester]`.

@@ -26,7 +26,6 @@ use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::Library;
 use crate::library::faces::{Block, Sample, Shown, lay_out_block, sample_face};
-use crate::library::features_ui;
 use crate::library::preview::Preview;
 use crate::library::samples;
 use crate::prefs::SampleAlign;
@@ -77,7 +76,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         let shown = Select::new(words.align.clone(), Bind::bound(&mut align), &aligns).look(SelectLook::Fitted).show(ui);
         back_to = Some(shown.response().id);
     });
-    features_ui::on_line(ui, library, words, key, preview);
     let size = (size as f32).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     if size != prefs.size || align != prefs.align {
         library.settings.lock().update(|all| {

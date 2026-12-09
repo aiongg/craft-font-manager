@@ -1,20 +1,20 @@
 //! The OpenType features of a face, grouped, each a checkbox that writes into the preview state's
 //! `features`, beside a sample of what the feature changes in the face, drawn without and with it.
-//! The Features tab lists them; compare mode has them in a popover; the other preview tabs
-//! summarise the ones on with [`on_line`].
+//! The Features tab lists them; compare mode has them in a popover; the details pane's applied
+//! line names the ones on ([`on_names`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft::behavior::ColumnWidth;
 use craft::egui::{Id, Pos2, Rect, Ui};
-use craft::ui::buttons::{Button, Link};
+use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Gap, PopupKind, Props as _, Scroll, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::fonts::FontRef;
 use craft::ui::layout::{GridFit, empty_cell};
-use craft::ui::layout_components::{Grid, Row, Stack};
+use craft::ui::layout_components::{Grid, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::{Env, Label};
@@ -216,29 +216,19 @@ pub fn face_entries(library: &Library, key: &FamilyKey, preview: &Preview) -> Ve
     }
 }
 
-/// Under the header of a tab that draws samples: "Features on: Fractions, Small capitals" and a
-/// Clear link, when any feature is on. Nothing when none is.
-pub fn on_line(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
+/// The names of the features turned on in `preview`, as the style it shows names them.
+pub fn on_names(library: &Library, words: &LibraryWords, key: &FamilyKey, preview: &Preview) -> Vec<String> {
     let on: Vec<Tag> = preview.features.iter().filter(|&(_, &value)| value != 0).map(|(&tag, _)| tag).collect();
     if on.is_empty() {
-        return;
+        return Vec::new();
     }
     let list = face_entries(library, key, preview);
-    let names: Vec<String> = on
-        .iter()
+    on.iter()
         .map(|&tag| match list.iter().find(|entry| entry.tag == tag) {
             Some(entry) => name_of(words, entry).as_str().to_owned(),
             None => String::from_utf8_lossy(&tag).into_owned(),
         })
-        .collect();
-    let mut clear = false;
-    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-        Text::new(words.features_on.fill(&[("names", &names.join(", "))])).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-        clear = Link::new(words.clear_selection.clone()).show(ui).clicked();
-    });
-    if clear {
-        preview.features.clear();
-    }
+        .collect()
 }
 
 /// The Features tab's columns: the checkbox with its name, the tag, the sample.

@@ -340,7 +340,6 @@ craft::ui::words! {
         hint_tags: "fontLibrary.hintTags" = "Drag fonts onto a tag to mark them";
         hint_folders: "fontLibrary.hintFolders" = "Drop a folder of fonts here or use Add › Add Folder";
         // The details pane.
-        details_about: "fontLibrary.detailsAbout" = "About this font";
         details_tabs: "fontLibrary.detailsTabs" = "Details tabs";
         details_styles_tab: "fontLibrary.detailsStylesTab" = "Styles";
         details_info_tab: "fontLibrary.detailsInfoTab" = "Info";
@@ -439,7 +438,6 @@ craft::ui::words! {
         features: "fontLibrary.features" = "Features";
         features_reset: "fontLibrary.featuresReset" = "Reset";
         features_none: "fontLibrary.featuresNone" = "This font has no features to turn on";
-        features_on: template "fontLibrary.featuresOn" = "Features on: {names}";
         fg_figures: "fontLibrary.fgFigures" = "Figures";
         fg_case: "fontLibrary.fgCase" = "Case";
         fg_ligatures: "fontLibrary.fgLigatures" = "Ligatures";
@@ -593,6 +591,11 @@ craft::ui::words! {
         hide_unfit: "fontLibrary.hideUnfit" = "Hide them";
         missing_chars: count "fontLibrary.missingChars" = "Missing {n} character" | "Missing {n} characters";
         every_char: "fontLibrary.everyChar" = "Only fonts with every character";
+        // Task B1, the details pane's applied line under its tabs: the style, features and axis
+        // values the preview tabs share, and Reset.
+        applied: "fontLibrary.applied" = "Applied";
+        applied_features: template "fontLibrary.appliedFeatures" = "Features: {names}";
+        applied_reset: "fontLibrary.appliedReset" = "Reset";
     }
 }
 

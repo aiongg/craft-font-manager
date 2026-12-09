@@ -1,6 +1,6 @@
 //! The details pane beside the families: the family the selection leads with, its name in its own
-//! face, what its files say about it, its activation switch, its collections and tags, and the
-//! Styles and Info tabs.
+//! face, one line of its styles, source and designer, its activation switch, its collections and
+//! tags, its tabs, and under them the line of what the preview tabs apply.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -35,6 +35,7 @@ use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{Sample, Shown, paint_name, sample_face};
 use super::facts_cache::Facts;
+use super::features_ui;
 use super::marks_ui::{self, Edit, Request};
 use super::preview::Preview;
 use super::{Action, Library, Place, styles, tabs};
@@ -58,7 +59,7 @@ pub struct State {
 
 /// A fact's caption beside its value.
 const FACT_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::fill(1.0)];
-/// The header's name beside its close button.
+/// The header's name beside the controls at the end of its line.
 const HEADER_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(1.0), ColumnWidth::Content];
 /// The activation switch and its words, then the family menu and the favourite star.
 const ACTIVATION_COLUMNS: [ColumnWidth; 3] = [ColumnWidth::fill(1.0), ColumnWidth::Content, ColumnWidth::Content];
@@ -118,6 +119,32 @@ impl Library {
         }
         self.details.closed_on = self.shown_lead();
     }
+
+    /// Shows the pane's next tab, or its previous one, wrapping at the ends, and puts the keys on
+    /// the tab strip, as the control they were on may have left with the tab it was in.
+    pub(crate) fn step_details_tab(&mut self, ctx: &Context, forward: bool) {
+        let Some(key) = self.details_family() else { return };
+        let snapshot = Arc::clone(&self.snapshot);
+        let Some(family) = snapshot.family(&key) else { return };
+        let tabs = tab_list(self, &snapshot, family);
+        let shown = shown_tab(self.settings.lock().get().details.tab, &tabs);
+        let Some(at) = tabs.iter().position(|tab| *tab == shown) else { return };
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        let next = tabs[(at + step) % tabs.len()];
+        self.settings.lock().update(|prefs| prefs.details.tab = next);
+        focus::request(ctx, FocusTarget::Id(tabs_id()));
+    }
+}
+
+/// The id of the pane's tab strip, which Next Tab and Previous Tab give the keys to.
+fn tabs_id() -> craft::egui::Id {
+    craft::egui::Id::unique("library-details-tabs")
+}
+
+/// The tab the pane shows of `tabs`: the remembered one, or Styles when the family lacks it, which
+/// keeps the choice for the next family.
+fn shown_tab(remembered: DetailsTab, tabs: &[DetailsTab]) -> DetailsTab {
+    if tabs.contains(&remembered) { remembered } else { DetailsTab::Styles }
 }
 
 /// Fills the details pane for the family it shows.
@@ -132,21 +159,20 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let Some(family) = snapshot.family(&key) else { return };
     let remembered = library.settings.lock().get().details.tab;
     let tabs = tabs_for(library, &snapshot, family, &words);
-    // A remembered tab the family lacks shows Styles without forgetting the choice.
-    let mut tab = if tabs.iter().any(|entry| entry.tab == remembered) { remembered } else { DetailsTab::Styles };
+    let mut tab = shown_tab(remembered, &tabs.iter().map(|entry| entry.tab).collect::<Vec<_>>());
     let mut picked_tab = None;
     let mut preview = std::mem::take(&mut library.details.preview);
     preview.of(&key);
     library.refresh_sources(&words);
     Panel::new(words.details.clone()).show(ui, |ui, _| {
         header(ui, library, &snapshot, family, &words);
-        Section::new(words.details_about.clone()).initially_open(true).show(ui, |ui, _| about(ui, library, &snapshot, family, &words));
         activation_line(ui, library, &snapshot, family, &words);
         marks(ui, library, &snapshot, family, &words);
         let source = keyed(&tabs[..], |entry: &TabEntry| entry.tab).with_text(|entry| Cow::Borrowed(entry.label.as_str()));
-        let strip = TabStrip::new(words.details_tabs.clone()).kind(TabKind::Ribbon).shown(tab).show_items(ui, &source, &mut |key, _| {
-            Tab::new(tabs.iter().find(|entry| entry.tab == *key).map_or_else(Label::default, |entry| entry.label.clone()))
-        });
+        let strip =
+            TabStrip::new(words.details_tabs.clone()).id(tabs_id()).kind(TabKind::Ribbon).shown(tab).show_items(ui, &source, &mut |key, _| {
+                Tab::new(tabs.iter().find(|entry| entry.tab == *key).map_or_else(Label::default, |entry| entry.label.clone()))
+            });
         for event in strip.response.events {
             if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event
                 && let Some(key) = keys.last()
@@ -160,9 +186,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         if let Some(picked) = picked_tab {
             tab = picked;
         }
+        applied_line(ui, library, &snapshot, family, &words, &mut preview);
         match tab {
             DetailsTab::Styles => styles::show(ui, library, &words, &key),
-            DetailsTab::Info => info(ui, &snapshot, family, &words),
+            DetailsTab::Info => info(ui, library, &snapshot, family, &words),
             DetailsTab::Glyphs => bounded(ui, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Waterfall => tabs::waterfall::show(ui, library, &words, &key, &mut preview),
             DetailsTab::Tester => bounded(ui, |ui| tabs::tester::show(ui, library, &words, &key, &mut preview)),
@@ -185,20 +212,38 @@ struct TabEntry {
     label: Label,
 }
 
+/// The tabs the pane has for `family`, with their names, in order.
+fn tabs_for(library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Vec<TabEntry> {
+    tab_list(library, snapshot, family)
+        .into_iter()
+        .map(|tab| {
+            let label = match tab {
+                DetailsTab::Styles => &words.details_styles_tab,
+                DetailsTab::Waterfall => &words.details_waterfall_tab,
+                DetailsTab::Tester => &words.details_tester_tab,
+                DetailsTab::Features => &words.details_features_tab,
+                DetailsTab::Glyphs => &words.details_glyphs_tab,
+                DetailsTab::Variable => &words.details_variable_tab,
+                DetailsTab::Info => &words.details_info_tab,
+            };
+            TabEntry { tab, label: label.clone() }
+        })
+        .collect()
+}
+
 /// The tabs the pane has for `family`, in order. A preview tab whose module isn't ready for the
 /// family is absent.
-fn tabs_for(library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Vec<TabEntry> {
-    let entry = |tab, label: &Label| TabEntry { tab, label: label.clone() };
+fn tab_list(library: &Library, snapshot: &Snapshot, family: &Family) -> Vec<DetailsTab> {
     let candidates = [
-        (DetailsTab::Styles, true, &words.details_styles_tab),
-        (DetailsTab::Glyphs, tabs::glyphs::ready(snapshot, family), &words.details_glyphs_tab),
-        (DetailsTab::Waterfall, tabs::waterfall::ready(snapshot, family), &words.details_waterfall_tab),
-        (DetailsTab::Tester, tabs::tester::ready(snapshot, family), &words.details_tester_tab),
-        (DetailsTab::Features, tabs::features::ready(library, snapshot, family), &words.details_features_tab),
-        (DetailsTab::Variable, tabs::variable::ready(snapshot, family) && has_variable_face(snapshot, family), &words.details_variable_tab),
-        (DetailsTab::Info, true, &words.details_info_tab),
+        (DetailsTab::Styles, true),
+        (DetailsTab::Waterfall, tabs::waterfall::ready(snapshot, family)),
+        (DetailsTab::Tester, tabs::tester::ready(snapshot, family)),
+        (DetailsTab::Features, tabs::features::ready(library, snapshot, family)),
+        (DetailsTab::Glyphs, tabs::glyphs::ready(snapshot, family)),
+        (DetailsTab::Variable, tabs::variable::ready(snapshot, family) && has_variable_face(snapshot, family)),
+        (DetailsTab::Info, true),
     ];
-    candidates.into_iter().filter(|(_, ready, _)| *ready).map(|(tab, _, label)| entry(tab, label)).collect()
+    candidates.into_iter().filter(|(_, ready)| *ready).map(|(tab, _)| tab).collect()
 }
 
 /// Whether some face of `family` is a variable font.
@@ -221,8 +266,8 @@ fn bounded(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
     Stack::new().fill_width().room_height(height).show(ui, |ui, _| body(ui));
 }
 
-/// The family's name in its own face at the page title's size, the close button, and under them
-/// how many styles it has and where they come from.
+/// The family's name in its own face at the page title's size, the controls at the end of its
+/// line, and under them how many styles it has, where they come from and who designed them.
 fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let env = Env::of(ui);
     let title = env.tokens.typography.get(TypeRole::PageTitle);
@@ -245,23 +290,35 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
         })
         .extent(PictureSize::Fill)
         .show(ui);
-        IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).show(ui);
+        name_line_end(ui);
     });
     let count = u64::from(family.faces.end - family.faces.start);
-    let mut subtitle = words.styles.text(count, &env.format().integer(count)).to_string();
-    if let Some(source) = library.sources.family(&family.key) {
-        subtitle = format!("{subtitle}{}{source}", words.detail_join.as_str());
-    }
-    let text = Text::new(subtitle).shade(Shade::Muted);
+    let mut parts = vec![words.styles.text(count, &env.format().integer(count)).to_string()];
+    parts.extend(library.sources.family(&family.key).map(|source| source.to_string()));
+    parts.extend(designer(snapshot, family));
+    let text = Text::new(parts.join(words.detail_join.as_str())).shade(Shade::Muted);
     match library.sources.family_path(&family.key) {
         Some(path) => text.tooltip(Label::from(path.to_owned())).show(ui),
         None => text.show(ui),
     };
 }
 
-/// The family's facts: format, designer, foundry, version, category, main script, scripts, when
-/// it was added and how it looks. Facts with no value are left out.
-fn about(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+/// The controls at the end of the name's line, in a row of their own: Close Details.
+fn name_line_end(ui: &mut Ui) {
+    Row::new().gap(Gap::Inline).show(ui, |ui, _| {
+        IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).show(ui);
+    });
+}
+
+/// The designer the family's sample face names, when it names one.
+fn designer(snapshot: &Snapshot, family: &Family) -> Option<String> {
+    let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned)?;
+    scanned.designer.clone().filter(|name| !name.trim().is_empty())
+}
+
+/// The Info tab's family facts: format, designer, foundry, version, category, main script,
+/// scripts, colour, when it was added and how it looks. Facts with no value are left out.
+fn family_facts(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let faces = snapshot.faces_of(family);
     let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned);
     let looks: Vec<&str> = (0..u32::BITS)
@@ -476,19 +533,12 @@ fn marks(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Famil
 
 /// The Info tab: the family's facts, then each face's: its style, PostScript name, version, file,
 /// file size, format, copies and what the integrity check found.
-fn info(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+fn info(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let env = Env::of(ui);
     let units = env.units();
     let format = env.format();
     let faces = snapshot.faces_of(family);
-    let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned);
-    let family_facts = [
-        (&words.fact_designer, scanned.and_then(|face| face.designer.clone())),
-        (&words.fact_foundry, scanned.and_then(|face| face.manufacturer.clone())),
-        (&words.fact_scripts, scripts(family.scripts, words)),
-        (&words.fact_added, added(ui, faces)),
-    ];
-    Section::new(words.details_family.clone()).initially_open(true).show(ui, |ui, _| fact_grid(ui, &family_facts));
+    Section::new(words.details_family.clone()).initially_open(true).show(ui, |ui, _| family_facts(ui, library, snapshot, family, words));
     for face in faces {
         let Some((file, scanned)) = snapshot.preferred(face) else { continue };
         let copies = snapshot.copies(face).len() as u64;
@@ -511,3 +561,48 @@ fn info(ui: &mut Ui, snapshot: &Snapshot, family: &Family, words: &LibraryWords)
         Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| fact_grid(ui, &facts));
     }
 }
+
+/// Under the tabs, what the preview tabs apply when any of it differs from the family's default:
+/// "Bold · Features: Oldstyle figures, Set 1 · wght 650", and Reset. Nothing when none does.
+fn applied_line(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords, preview: &mut Preview) {
+    let sample = sample_face(snapshot, family);
+    let picked = preview.face.filter(|&id| sample.is_none_or(|face| face.id != id)).and_then(|id| snapshot.face(id));
+    let shown = preview.face.and_then(|id| snapshot.face(id)).or(sample);
+    let mut parts: Vec<String> = picked.map(|face| face.style.to_string()).into_iter().collect();
+    let features = features_ui::on_names(library, words, &family.key, preview);
+    if !features.is_empty() {
+        parts.push(words.applied_features.fill(&[("names", &features.join(", "))]).to_string());
+    }
+    // The axes the shown style reads with their defaults; a coordinate at its axis's default
+    // changes nothing.
+    let axes = match shown.map(|face| library.facts.get(snapshot, face)) {
+        Some(Facts::Ready(facts)) => facts.axes.clone(),
+        _ => Vec::new(),
+    };
+    let env = Env::of(ui);
+    let format = env.format();
+    for (tag, &value) in &preview.coords {
+        let default = axes.iter().find(|axis| axis.tag == *tag).map(|axis| axis.default);
+        if default.is_some_and(|default| (default - value).abs() < AXIS_SAME) {
+            continue;
+        }
+        let decimals = if value.fract().abs() < AXIS_SAME { 0 } else { 1 };
+        parts.push(format!("{} {}", String::from_utf8_lossy(tag), format.number_ungrouped(f64::from(value), decimals)));
+    }
+    if parts.is_empty() {
+        return;
+    }
+    let mut reset = false;
+    Row::new().wrap(true).gap(Gap::Item).label(words.applied.clone()).show(ui, |ui, _| {
+        Text::new(parts.join(words.detail_join.as_str())).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        reset = Button::new(words.applied_reset.clone()).variant(Variant::GHOST).show(ui).clicked();
+    });
+    if reset {
+        preview.face = None;
+        preview.features.clear();
+        preview.coords.clear();
+    }
+}
+
+/// How near an axis coordinate is to a value to count as it.
+const AXIS_SAME: f32 = 0.005;
