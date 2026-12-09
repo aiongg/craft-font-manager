@@ -5,10 +5,9 @@
 use craft::egui::Ui;
 use craft::font_manager::axes::{AxisSliders, AxisValues, FontAxis, OpticalSize};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::display::{Picture, PictureSize};
 use craft::ui::display::{Shade, Text};
-use craft::ui::layout_components::Row;
 use craft::ui::list::ThumbAspect;
 use craft::ui::style::DataColor;
 use craft_font_library::{FaceFlags, FaceRecord, Family, FamilyKey, Snapshot};
@@ -53,12 +52,11 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     // The family's sample face when it is variable, as the other preview tabs start with it.
     let variable_sample = sample_face(&snapshot, family).filter(|face| face.flags.contains(FaceFlags::VARIABLE));
     let Some(default) = variable_sample.or_else(|| faces.first().copied()) else { return };
-    let mut face = default;
-    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-        face = super::style_select(ui, words.variable_style.clone(), &faces, default, preview);
-        // The applied line names the features of the style this tab shows.
-        preview.face.get_or_insert(face.id);
-    });
+    // The instance picker takes the style picker's place; a file picker stays only when the
+    // family has several variable files (such as upright and italic), each with its own axes.
+    let face = if faces.len() > 1 { super::style_select(ui, words.variable_style.clone(), &faces, default, preview) } else { default };
+    // The applied line names the features of the style this tab shows.
+    preview.face.get_or_insert(face.id);
     match library.facts.get(&snapshot, face) {
         Facts::Loading => {
             Text::new(words.variable_loading.clone()).shade(Shade::Muted).show(ui);
@@ -85,8 +83,6 @@ fn axes(
     let mut values = held(preview);
     let output = AxisSliders::new(words.variable_axes.clone(), axes, Bind::bound(&mut values))
         .instances(instances)
-        .weight(f32::from(face.weight))
-        .italic(face.flags.contains(FaceFlags::ITALIC))
         .optical_size(OpticalSize::Slider)
         .edit_target(face.id.0)
         .show(ui);
