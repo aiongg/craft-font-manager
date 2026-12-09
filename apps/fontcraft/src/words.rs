@@ -439,12 +439,6 @@ craft::ui::words! {
         features: "fontLibrary.features" = "Features";
         features_reset: "fontLibrary.featuresReset" = "Reset";
         features_none: "fontLibrary.featuresNone" = "This font has no features to turn on";
-        fg_figures: "fontLibrary.fgFigures" = "Figures";
-        fg_case: "fontLibrary.fgCase" = "Case";
-        fg_ligatures: "fontLibrary.fgLigatures" = "Ligatures";
-        fg_alternates: "fontLibrary.fgAlternates" = "Alternates";
-        fg_sets: "fontLibrary.fgSets" = "Stylistic Sets";
-        fg_variants: "fontLibrary.fgVariants" = "Character Variants";
         fg_other: "fontLibrary.fgOther" = "Other";
         f_lnum: "fontLibrary.fLnum" = "Lining figures";
         f_onum: "fontLibrary.fOnum" = "Oldstyle figures";
@@ -613,35 +607,10 @@ craft::ui::words! {
         glyphs_copy_name: "fontLibrary.glyphsCopyName" = "Copy Glyph Name";
         // Task status: the status bar along the bottom of the window.
         status_bar: "fontLibrary.statusBar" = "Status bar";
-        // Task C1, the Features tab: the live sample and its choices, the figure choices, the
-        // on-by-default note and the Always On section's names.
+        // Task C1, the Features tab: the sample's choices and feature names.
         features_sample: "fontLibrary.featuresSample" = "Sample";
         features_your_text: "fontLibrary.featuresYourText" = "Your text";
-        features_examples: "fontLibrary.featuresExamples" = "Font's examples";
-        features_show_default: "fontLibrary.featuresShowDefault" = "Show default";
-        features_on_by_default: "fontLibrary.featuresOnByDefault" = "on by default";
-        features_height: "fontLibrary.featuresHeight" = "Height";
-        features_spacing: "fontLibrary.featuresSpacing" = "Spacing";
-        features_default: "fontLibrary.featuresDefault" = "Default";
-        features_lining: "fontLibrary.featuresLining" = "Lining";
-        features_oldstyle: "fontLibrary.featuresOldstyle" = "Oldstyle";
-        features_proportional: "fontLibrary.featuresProportional" = "Proportional";
-        features_tabular: "fontLibrary.featuresTabular" = "Tabular";
-        fg_always_on: "fontLibrary.fgAlwaysOn" = "Always On";
         f_clig: "fontLibrary.fClig" = "Contextual ligatures";
-        f_ccmp: "fontLibrary.fCcmp" = "Glyph composition";
-        f_locl: "fontLibrary.fLocl" = "Localized forms";
-        f_mark: "fontLibrary.fMark" = "Mark positioning";
-        f_mkmk: "fontLibrary.fMkmk" = "Mark-to-mark positioning";
-        f_rlig: "fontLibrary.fRlig" = "Required ligatures";
-        f_rclt: "fontLibrary.fRclt" = "Required contextual alternates";
-        f_curs: "fontLibrary.fCurs" = "Cursive positioning";
-        f_dist: "fontLibrary.fDist" = "Distances";
-        f_init: "fontLibrary.fInit" = "Initial forms";
-        f_medi: "fontLibrary.fMedi" = "Medial forms";
-        f_fina: "fontLibrary.fFina" = "Final forms";
-        f_isol: "fontLibrary.fIsol" = "Isolated forms";
-        f_script_forms: "fontLibrary.fScriptForms" = "Script forms";
         f_numr: "fontLibrary.fNumr" = "Numerators";
         f_dnom: "fontLibrary.fDnom" = "Denominators";
         f_sinf: "fontLibrary.fSinf" = "Scientific inferiors";
@@ -652,6 +621,91 @@ craft::ui::words! {
         test_waterfall: "fontLibrary.testWaterfall" = "Waterfall";
         test_text: "fontLibrary.testText" = "Text";
         test_show_default: "fontLibrary.testShowDefault" = "Show default below";
+        // Task feat-ui, the Features tab: the feature list, the about card, the sample card and
+        // the CSS bar, and what each feature does and what it is for.
+        features_count: count "fontLibrary.featuresCount" = "{n} feature in {family}" | "{n} features in {family}";
+        features_help: "fontLibrary.featuresHelp" = "Features are switches built into the font file. Select one to learn what it does, then tick it to see the change.";
+        fg_ligatures: "fontLibrary.fgLigaturesContextual" = "Ligatures & contextual";
+        fg_numerals: "fontLibrary.fgNumerals" = "Numerals";
+        fg_case: "fontLibrary.fgCapitalsCase" = "Capitals & case";
+        fg_sets: "fontLibrary.fgSetsVariants" = "Stylistic sets & variants";
+        /// A feature row's checkbox; `{row}` the feature's name.
+        feature_tick: "fontLibrary.featureTick" = "Use {row}";
+        features_on_column: "fontLibrary.featuresOnColumn" = "On";
+        features_on_by_default: "fontLibrary.featuresOnByDefaultBadge" = "On by default";
+        features_use_for: "fontLibrary.featuresUseFor" = "Use it for:";
+        features_feature_sample: "fontLibrary.featuresFeatureSample" = "Feature sample";
+        /// `{tag}` the feature's tag, such as "calt".
+        features_without: template "fontLibrary.featuresWithout" = "Without {tag}";
+        /// `{tag}` the feature's tag, such as "calt".
+        features_with: template "fontLibrary.featuresWith" = "With {tag}";
+        features_css: "fontLibrary.featuresCss" = "CSS for the ticked features";
+        features_reset_defaults: "fontLibrary.featuresResetDefaults" = "Reset to defaults";
+        features_copy_css: "fontLibrary.featuresCopyCss" = "Copy CSS";
+        fa_lnum: "fontLibrary.faLnum" = "Sets figures at the height of capitals, all standing on the baseline.";
+        fu_lnum: "fontLibrary.fuLnum" = "Tables, forms and text in capitals, where figures should line up with the letters around them.";
+        fa_onum: "fontLibrary.faOnum" = "Sets figures with rising and falling strokes, like lowercase letters, so they blend into running text.";
+        fu_onum: "fontLibrary.fuOnum" = "Body text with dates and numbers, where lining figures would stand out.";
+        fa_pnum: "fontLibrary.faPnum" = "Gives each figure its own width, so a narrow 1 takes less room than a wide 0.";
+        fu_pnum: "fontLibrary.fuPnum" = "Numbers in running text, where even spacing reads better than aligned columns.";
+        fa_tnum: "fontLibrary.faTnum" = "Gives every figure the same width, so digits line up in columns.";
+        fu_tnum: "fontLibrary.fuTnum" = "Tables, prices, timers and any numbers that change in place or must align.";
+        fa_zero: "fontLibrary.faZero" = "Draws zero with a slash or a dot, so it can't be taken for the capital O.";
+        fu_zero: "fontLibrary.fuZero" = "Codes, serial numbers and data where 0 and O must be told apart.";
+        fa_frac: "fontLibrary.faFrac" = "Turns figures around a slash, such as 1/2, into one fraction with a small numerator and denominator.";
+        fu_frac: "fontLibrary.fuFrac" = "Recipes, measurements and any text that writes fractions with a slash.";
+        fa_numr: "fontLibrary.faNumr" = "Sets figures as the small figures that stand above a fraction bar.";
+        fu_numr: "fontLibrary.fuNumr" = "Building fractions by hand, together with denominators.";
+        fa_dnom: "fontLibrary.faDnom" = "Sets figures as the small figures that stand below a fraction bar.";
+        fu_dnom: "fontLibrary.fuDnom" = "Building fractions by hand, together with numerators.";
+        fa_sinf: "fontLibrary.faSinf" = "Sets figures small and lowered below the baseline.";
+        fu_sinf: "fontLibrary.fuSinf" = "Chemical formulas such as H2O and scientific notation.";
+        fa_sups: "fontLibrary.faSups" = "Swaps characters for small raised forms the designer drew for the purpose.";
+        fu_sups: "fontLibrary.fuSups" = "Footnote marks and exponents: they keep the weight of the text, where shrunk and raised text looks thin.";
+        fa_subs: "fontLibrary.faSubs" = "Swaps characters for small lowered forms the designer drew for the purpose.";
+        fu_subs: "fontLibrary.fuSubs" = "Chemical formulas and indices, in place of shrunk and lowered text.";
+        fa_ordn: "fontLibrary.faOrdn" = "Raises the letters after a number, as in 1st or 2º, into small ordinal forms.";
+        fu_ordn: "fontLibrary.fuOrdn" = "Dates and rankings, above all in languages that write ordinals with raised letters.";
+        fa_smcp: "fontLibrary.faSmcp" = "Turns lowercase letters into capitals drawn about as tall as lowercase.";
+        fu_smcp: "fontLibrary.fuSmcp" = "Acronyms in running text, headings and the first words of a chapter.";
+        fa_c2sc: "fontLibrary.faC2sc" = "Turns capital letters into small capitals.";
+        fu_c2sc: "fontLibrary.fuC2sc" = "Together with small capitals, to set a word or an acronym all in small capitals.";
+        fa_pcap: "fontLibrary.faPcap" = "Turns lowercase letters into capitals smaller still than small capitals, close to the height of lowercase.";
+        fu_pcap: "fontLibrary.fuPcap" = "Fonts with short lowercase, where small capitals still look too large.";
+        fa_c2pc: "fontLibrary.faC2pc" = "Turns capital letters into petite capitals.";
+        fu_c2pc: "fontLibrary.fuC2pc" = "Together with petite capitals, to set a word all in petite capitals.";
+        fa_case: "fontLibrary.faCase" = "Moves brackets, hyphens, colons and similar marks up to suit capitals.";
+        fu_case: "fontLibrary.fuCase" = "Text in capitals and figures among capitals, such as (NEW) or 10:30.";
+        fa_titl: "fontLibrary.faTitl" = "Swaps in capitals drawn for large sizes, often finer than the text capitals.";
+        fu_titl: "fontLibrary.fuTitl" = "Headlines and display lines set large in capitals.";
+        fa_liga: "fontLibrary.faLiga" = "Joins letters that would collide, such as fi and fl, into one shape.";
+        fu_liga: "fontLibrary.fuLiga" = "Leave on for text. Turn off for letter-spaced text, or where each character must stay separate.";
+        fa_clig: "fontLibrary.faClig" = "Joins letters into one shape only where the letters around them call for it.";
+        fu_clig: "fontLibrary.fuClig" = "Leave on for text. Turn off where a join looks wrong in a word.";
+        fa_dlig: "fontLibrary.faDlig" = "Joins letters into decorative ligatures, such as ct or st, that the font offers as an extra.";
+        fu_dlig: "fontLibrary.fuDlig" = "Display type, invitations and period styles, used sparingly.";
+        fa_hlig: "fontLibrary.faHlig" = "Joins letters into ligatures from older printing.";
+        fu_hlig: "fontLibrary.fuHlig" = "Period settings and reproductions of historical texts.";
+        fa_calt: "fontLibrary.faCalt" = "Swaps a shape for another depending on the letters around it: joining script letters, or building arrows from -> and =>.";
+        fu_calt: "fontLibrary.fuCalt" = "Leave on in most cases. Turn off where every character must show as typed, as in source code.";
+        fa_salt: "fontLibrary.faSalt" = "Swaps in alternate shapes the designer drew for some characters.";
+        fu_salt: "fontLibrary.fuSalt" = "Changing the tone of a headline or a logo without changing the font.";
+        fa_swsh: "fontLibrary.faSwsh" = "Swaps in letters with long, flourished strokes.";
+        fu_swsh: "fontLibrary.fuSwsh" = "The first or last letter of a display line, an initial or a monogram.";
+        fa_cswh: "fontLibrary.faCswh" = "Swaps in flourished letters only where the letters around them leave room.";
+        fu_cswh: "fontLibrary.fuCswh" = "Script display type, where flourishes should show at word ends without colliding.";
+        fa_hist: "fontLibrary.faHist" = "Swaps in letter shapes from older printing, such as the long s.";
+        fu_hist: "fontLibrary.fuHist" = "Period settings and reproductions of historical texts.";
+        fa_nalt: "fontLibrary.faNalt" = "Swaps characters for forms in circles, boxes or other frames.";
+        fu_nalt: "fontLibrary.fuNalt" = "Numbered callouts, steps and labels in diagrams.";
+        fa_kern: "fontLibrary.faKern" = "Moves particular pairs of letters, such as AV or To, closer or apart so the spacing looks even.";
+        fu_kern: "fontLibrary.fuKern" = "Leave on for almost everything. Turn off only to check the spacing itself.";
+        fa_set: "fontLibrary.faSet" = "Swaps in a group of alternate shapes the designer made into one set.";
+        fu_set: "fontLibrary.fuSet" = "Giving text a different character, such as rounder letters or simpler figures. Tick it and compare to see what changes.";
+        fa_variant: "fontLibrary.faVariant" = "Swaps in an alternate shape for one character or a few related ones.";
+        fu_variant: "fontLibrary.fuVariant" = "Picking the form of a single letter, such as a single-storey a, without changing the rest.";
+        fa_unknown: "fontLibrary.faUnknown" = "A feature the font's designer added. Its tag doesn't say what it does here.";
+        fu_unknown: "fontLibrary.fuUnknown" = "Tick it and compare Without and With to see what it changes.";
     }
 }
 

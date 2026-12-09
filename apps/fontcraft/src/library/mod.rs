@@ -9,6 +9,7 @@ pub mod compare;
 pub mod details;
 pub mod faces;
 mod facts_cache;
+mod feature_about;
 pub mod features_ui;
 mod filters;
 #[cfg(test)]

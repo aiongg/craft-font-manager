@@ -132,27 +132,31 @@ pub enum TestLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FeaturesPrefs {
-    /// What the live sample shows.
+    /// What the sample card shows.
     pub sample: FeatureSample,
-    /// Whether the text without the features shows under the live sample.
-    pub show_default: bool,
+    /// The size of the sample card's large sample, in points.
+    pub size: f32,
 }
 
 impl Default for FeaturesPrefs {
     fn default() -> Self {
-        FeaturesPrefs { sample: FeatureSample::default(), show_default: true }
+        FeaturesPrefs { sample: FeatureSample::default(), size: FEATURE_SAMPLE_SIZE }
     }
 }
 
-/// What the Features tab's live sample shows.
+/// The size the Features tab's large sample starts at, in points.
+const FEATURE_SAMPLE_SIZE: f32 = 56.0;
+
+/// What the Features tab's sample card shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FeatureSample {
-    /// The list toolbar's sample text, with the font's examples of the features it doesn't show.
+    /// A text the selected feature changes in the face.
     #[default]
+    #[serde(alias = "examples")]
+    Feature,
+    /// The list toolbar's sample text.
     Text,
-    /// The font's examples of the features.
-    Examples,
 }
 
 /// The comparison: `[compare]`.

@@ -193,7 +193,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             DetailsTab::Glyphs => bounded(ui, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Test if tabs::test::fills_pane(library) => bounded(ui, |ui| tabs::test::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Test => tabs::test::show(ui, library, &words, &key, &mut preview),
-            DetailsTab::Features => tabs::features::show(ui, library, &words, &key, &mut preview),
+            DetailsTab::Features => bounded(ui, |ui| tabs::features::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Variable => tabs::variable::show(ui, library, &words, &key, &mut preview),
         }
     });
