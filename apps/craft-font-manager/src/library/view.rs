@@ -193,7 +193,11 @@ pub(super) fn families_id() -> Id {
 /// The filter column, when it shows, beside the families of the picked view.
 pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if !library.filter_column_shown() {
+        let rect = ui.available_rect_before_wrap();
         family_list(ui, library, words);
+        if library.filters_over_shown() {
+            super::filters::show_over(ui, rect, library, words);
+        }
         return;
     }
     let columns = super::filters::columns(ui, ui.available_width());

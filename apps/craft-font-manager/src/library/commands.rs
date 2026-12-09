@@ -143,6 +143,10 @@ pub enum LibraryCommand {
     /// the details pane while comparing takes the keys back to the families.
     #[command(label = "Close Comparison", icon = "chevron_left", default = "Escape")]
     CloseComparison,
+    /// Close the sidebar or filter column shown over the families for want of room beside them,
+    /// and take the keys back to the families.
+    #[command(label = "Close Panel", icon = "close", default = "Escape")]
+    CloseRegionOver,
     /// Put the character of the Glyphs tab's cell on the clipboard: the cell last activated or
     /// whose menu was opened.
     #[command(label = "Copy Character", icon = "copy")]
@@ -172,8 +176,10 @@ struct StatesKey {
     preview_default: bool,
     /// The script, category or standing filter is on.
     filtered: bool,
-    /// The filter column shows beside the families.
+    /// The filter column shows, beside or over the families.
     filter_column: bool,
+    /// The sidebar or the filter column shows over the families; Escape closes it first.
+    region_over: bool,
     layout: Layout,
     /// The sample size can grow, and shrink.
     zoom: (bool, bool),
@@ -231,7 +237,8 @@ impl Commands {
             details_shown: library.details_family().is_some(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
             filtered: library.view.filtered(),
-            filter_column: library.view.filter_column,
+            filter_column: library.filters_visible(),
+            region_over: library.region_over_shown(),
             layout: library.view.layout,
             zoom: (f64::from(library.view.size) < *SIZES.end(), f64::from(library.view.size) > *SIZES.start()),
             missing: library.activation_ui.has_missing(),
@@ -275,7 +282,8 @@ impl Commands {
             states.set(LibraryCommand::RenamePlace, CommandState::new().enabled(key.renamable && key.writable));
             states.set(LibraryCommand::CopyFamilyName, CommandState::new().enabled(key.selected));
             // While comparing, the details pane shows the comparison and Escape leaves compare mode.
-            states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing));
+            states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing && !key.region_over));
+            states.set(LibraryCommand::CloseRegionOver, CommandState::new().enabled(key.region_over));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
             states.set(LibraryCommand::ClearFilters, CommandState::new().enabled(key.in_library && key.filtered));
             states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
@@ -308,7 +316,7 @@ impl Commands {
             states.set(LibraryCommand::MoveEarlierInComparison, CommandState::new().enabled(sheet && compare.earlier));
             states.set(LibraryCommand::MoveLaterInComparison, CommandState::new().enabled(sheet && compare.later));
             states.set(LibraryCommand::ClearComparison, CommandState::new().enabled(compare.members > 0));
-            states.set(LibraryCommand::CloseComparison, CommandState::new().enabled(sheet));
+            states.set(LibraryCommand::CloseComparison, CommandState::new().enabled(sheet && !key.region_over));
             let copy = match key.glyph {
                 Some(true) => CommandState::new(),
                 Some(false) => CommandState::new().enabled(false).hint(words.glyphs_no_character.as_str()),
@@ -363,10 +371,8 @@ impl Library {
             LibraryCommand::RestoreActivationBackup => self.activation.request(ActivationRequest::RestoreBackup),
             LibraryCommand::Settings => self.activation_ui.settings.open = true,
             LibraryCommand::ToggleSidebar => self.toggle_sidebar(),
-            LibraryCommand::ToggleFilters => {
-                self.view.filter_column = !self.view.filter_column;
-                self.save_view();
-            }
+            LibraryCommand::ToggleFilters => self.toggle_filters(),
+            LibraryCommand::CloseRegionOver => self.close_region_over(ctx),
             LibraryCommand::ShowDetails | LibraryCommand::OpenFont => self.show_details(source == FireSource::Menu),
             LibraryCommand::SaveSearch => self.ask(Action::Smart(Ask::FromSearch(self.search.clone()))),
             LibraryCommand::RenamePlace => {
