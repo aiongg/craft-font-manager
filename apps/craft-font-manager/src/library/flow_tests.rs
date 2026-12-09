@@ -1229,6 +1229,20 @@ fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_
     let after = families(&fx).width();
     assert!(after > before && after > column, "the families take the column's room: {before} to {after}, column {column}");
     assert!(shared.borrow().as_ref().expect("open").view.filter_column, "the user's choice to show the column stays");
+    let on_list = |fx: &Fixture| fx.focused_stop().is_some_and(|(id, _)| id == view::families_id());
+    let run = |fx: &mut Fixture, command: LibraryCommand| {
+        shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), command, FireSource::Key);
+        fx.settle();
+    };
+
+    // The Filters button, not pressed now, shows the column over the families; Escape closes it.
+    assert!(!shared.borrow().as_ref().expect("open").filters_visible(), "the Filters button is not pressed");
+    run(&mut fx, LibraryCommand::ToggleFilters);
+    let over = fx.by_label("Filters").expect("the Filters button shows the column").rect;
+    assert!(over.intersect(families(&fx)).width() > 1.0, "over the families");
+    assert!(shared.borrow().as_ref().expect("open").view.filter_column, "and saves nothing");
+    run(&mut fx, LibraryCommand::CloseRegionOver);
+    assert!(fx.by_label("Filters").is_none() && on_list(&fx), "Escape closes it and takes the keys to the families");
 
     // Narrower still, the sidebar gives way; the rail's button shows it over the families.
     while fx.by_label("Library sidebar").is_some() {
@@ -1237,11 +1251,17 @@ fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_
         fx.room(vec2(width, height)).settle();
     }
     assert!(families(&fx).width() > 0.0, "the families still show");
-    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSidebar, FireSource::Key);
-    fx.settle();
+    run(&mut fx, LibraryCommand::ToggleSidebar);
     let sidebar = fx.by_label("Library sidebar").expect("the rail's button shows the sidebar").rect;
     assert!(sidebar.intersect(families(&fx)).width() > 1.0, "over the families");
     assert!(prefs.lock().get().sidebar.shown, "the saved choice to show the sidebar stays");
+    run(&mut fx, LibraryCommand::ToggleFilters);
+    assert!(
+        fx.by_label("Filters").is_some() && fx.by_label("Library sidebar").is_none(),
+        "the filter column takes the sidebar's place over the families"
+    );
+    run(&mut fx, LibraryCommand::CloseRegionOver);
+    assert!(fx.by_label("Filters").is_none() && on_list(&fx), "Escape closes it");
 
     // A wide window shows every region again beside the families.
     fx.room(vec2(1120.0, height)).settle();

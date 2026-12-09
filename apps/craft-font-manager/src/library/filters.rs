@@ -1,20 +1,22 @@
 //! The filter column beside the families: its title with Clear, then the Source, Status,
 //! Category, Language and Properties sections, each choice with how many families ticking it
-//! would show. It sits where the Fonts panel's filter column sits beside its cards.
+//! would show. It sits where the Fonts panel's filter column sits beside its cards, or over the
+//! families' start when the window has no room for it beside them.
 
 use std::path::PathBuf;
 
-use craft::behavior::ColumnWidth;
-use craft::egui::Ui;
-use craft::i18n::Format;
+use craft::behavior::{ColumnWidth, Flow};
+use craft::egui::{Rect, Ui};
+use craft::i18n::{Direction, Format};
 use craft::ui::buttons::Link;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Gap, Props as _, Scroll, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Gap, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, clicked};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::sections::Section;
+use craft::ui::shell::ShellRegion;
 use craft::ui::style::TypeRole;
 use craft_font_library::traits::script_codes;
 use craft_font_library::{Category, FacetCounts, Property, Source, Standing};
@@ -49,6 +51,15 @@ pub(super) fn columns(ui: &Ui, room: f32) -> Vec<ColumnWidth> {
 /// The column's width in a middle `room` wide under the dock column width `column`.
 pub(super) fn width(column: f32, room: f32) -> f32 {
     if room < column * 2.5 { column * 0.6 } else { column * 0.7 }
+}
+
+/// Shows the column over the start of the families in `rect`, for want of room beside them; it
+/// takes the presses on its surface.
+pub(super) fn show_over(ui: &mut Ui, rect: Rect, library: &mut Library, words: &LibraryWords) {
+    let env = Env::of(ui);
+    let (over, _) = Flow::new(rect, env.direction == Direction::Rtl).take_start(width(env.tokens.size.dock.column, rect.width()).min(rect.width()));
+    let pane = ShellPane::new("filters").edge(PaneEdge::Start).extent(over.width()).at(over);
+    ShellRegion::chrome(pane).senses_surface().label(words.filters.clone()).show(ui, |ui, _| show(ui, library, words));
 }
 
 /// Shows the column, which scrolls when it is taller than the room.
