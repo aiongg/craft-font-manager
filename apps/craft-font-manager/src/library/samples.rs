@@ -1,4 +1,4 @@
-//! Sample text: the text a family shows, chosen from the scripts it covers, and the sample bar's
+//! Sample text: the text a family shows, chosen from the scripts it covers, and the preview toolbar's
 //! presets.
 
 use craft::i18n::{Direction, base_direction};

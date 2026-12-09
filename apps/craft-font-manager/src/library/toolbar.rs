@@ -1,28 +1,33 @@
-//! The toolbar over the families: the filter column's switch, the layout, compare mode, the sample
-//! colours and alignment, the sample size and its reset. With two or more families selected, the selection bar sits under it.
+//! The preview toolbar over the families, in two lines: the sample text, its presets, the sample
+//! size and the counts (or how far the library has read its folders); then the filter column's
+//! switch, the layout, compare mode, and the samples' alignment and colours. With two or more
+//! families selected, the selection bar sits under it.
 
 use craft::behavior::IconId;
 use craft::egui::Ui;
-use craft::ui::bars::{Bar, BarKind, StatusMessage};
+use craft::i18n::Format;
+use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, Trigger};
+use craft::ui::display::Divider;
 use craft::ui::layout_components::Row;
-use craft::ui::menu::Menu;
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
-use craft::ui::text::NumberField;
+use craft::ui::text::{NumberField, TextField};
 use craft::ui::value_drag::Slider;
 
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, Request};
 use super::view::{SIZES, faces_of};
-use super::{Action, Library};
+use super::{Action, Library, Place, samples};
 use crate::prefs::{Layout, LibraryView, SampleAlign};
 use crate::words::LibraryWords;
 
-/// Shows the toolbar over the families, and the selection bar under it.
+/// Shows the preview toolbar over the families, and the selection bar under it.
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    preview(ui, library, words);
     let view = &mut library.view;
     Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         ToggleButton::command(LibraryCommand::ToggleFilters).icon(IconId::new("funnel")).icon_only().show(ui);
@@ -37,19 +42,101 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     selection_bar(ui, library, words);
 }
 
-/// The controls of the samples' colours, alignment, direction and size, which the comparison
-/// shares. On a bar too short for them the size's slider leaves first, whole; the size's field
-/// and Reset stay, and the bar keeps one line.
-pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
-    // The closed select shows the alignment's icon alone; the list and the accessible value name it.
-    let aligns = [
-        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")).closed_label(Label::Empty),
-        Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")).closed_label(Label::Empty),
-        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new("align_edge_right")).closed_label(Label::Empty),
-    ];
-    ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
-    Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
-    ToggleButton::new(words.rtl.clone(), Bind::bound(&mut view.rtl)).show(ui);
+/// The preview line: the sample text every family shows, the Samples menu of preset texts, the
+/// sample size and its reset, and at the end how many families show, hide and are selected, or
+/// how far the library has read its folders. On a bar too short for them the size's slider
+/// leaves first, whole; the size's field and Reset stay, and the bar keeps one line.
+pub(super) fn preview(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    let progress = library.status().progress;
+    let env = Env::of(ui);
+    let format = env.format();
+    let reading = progress.map(|p| {
+        let (done, total) = (format.integer(p.done as u64), format.integer(p.total as u64));
+        let fraction = if p.total > 0 { Some(p.done as f32 / p.total as f32) } else { None };
+        (words.reading.fill(&[("done", &done), ("total", &total)]).to_string(), fraction)
+    });
+    let counts = progress.is_none().then(|| counts(library, words, format));
+    let mut picked = None;
+    let view = &mut library.view;
+    Bar::new(words.preview_bar.clone(), BarKind::Tool)
+        .tab_stops()
+        .gap(Gap::Item)
+        .trailing(|ui, _| {
+            if let Some(text) = &counts {
+                StatusMessage::new(text.clone()).show(ui);
+            }
+            if let Some((text, fraction)) = &reading {
+                StatusProgress::new(text.clone(), *fraction).show(ui);
+            }
+        })
+        .show(ui, |ui, _| {
+            TextField::new(words.sample.clone(), Bind::bound(&mut view.sample))
+                .placeholder(words.type_to_preview.clone())
+                .sizing(Sizing::FillWidth)
+                .show(ui);
+            picked = samples_menu(ui, words);
+            size_controls(ui, words, view);
+        });
+    if let Some(text) = picked {
+        library.view.sample = text;
+    }
+}
+
+/// How many families show of the place's, how many the view hides and how many are selected:
+/// "8 of 412 families · 2 selected".
+fn counts(library: &mut Library, words: &LibraryWords, format: &Format) -> String {
+    let (shown, selected) = (library.shown.0 as u64, library.shown.1 as u64);
+    let total = match &library.place {
+        Place::Library(view) => library.query.counts(&library.snapshot, &library.marks).of(view).map(u64::from),
+        Place::Catalogue { .. } | Place::Compare => None,
+    };
+    let mut text = match total {
+        Some(total) if total > shown => {
+            let families = words.shown_families.text(total, &format.integer(total));
+            words.shown_of.fill(&[("shown", &format.integer(shown)), ("families", &families)]).to_string()
+        }
+        _ => words.shown_families.text(shown, &format.integer(shown)).to_string(),
+    };
+    let hidden = library.hidden as u64;
+    if hidden > 0 {
+        text.push_str(words.detail_join.as_str());
+        text.push_str(&words.hidden_families.text(hidden, &format.integer(hidden)));
+    }
+    if selected > 0 {
+        text.push_str(words.detail_join.as_str());
+        text.push_str(&words.selected_families.text(selected, &format.integer(selected)));
+    }
+    text
+}
+
+/// The Samples button and its menu of preset texts; returns the text picked this pass, empty for
+/// each family's own sample.
+fn samples_menu(ui: &mut Ui, words: &LibraryWords) -> Option<String> {
+    let mut picked = None;
+    let opener = Button::new(words.samples.clone()).trailing_icon(IconId::new("chevron_down")).show(ui);
+    Menu::new(words.samples.clone()).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
+        for (text, label) in [(samples::PANGRAM, &words.sentence), (samples::ALPHABET, &words.alphabet), (samples::NUMERALS, &words.numerals)] {
+            if MenuItem::new(label.clone()).show(ui).ran {
+                picked = Some(text.to_owned());
+            }
+        }
+        Menu::submenu_row(ui, words.by_script.clone(), |ui, _| {
+            for code in samples::SCRIPTS {
+                if MenuItem::new(words.script_name(code)).show(ui).ran {
+                    picked = samples::for_script(code).map(str::to_owned);
+                }
+            }
+        });
+        Divider::horizontal().show(ui);
+        if MenuItem::new(words.sample_own.clone()).show(ui).ran {
+            picked = Some(String::new());
+        }
+    });
+    picked
+}
+
+/// The sample size as a slider and a number field, and Reset Preview.
+fn size_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
     let mut size = f64::from(view.size);
     Row::new().fit_rank(0).show(ui, |ui, _| {
         Slider::new(Bind::bound(&mut size), SIZES).label(words.size.clone()).show(ui);
@@ -63,6 +150,18 @@ pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut Libr
         view.size = size as f32;
     }
     IconButton::command(IconId::new("reset"), LibraryCommand::ResetPreview).show(ui);
+}
+
+/// The samples' alignment and colours, which the comparison shares.
+pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
+    // The closed select shows the alignment's icon alone; the list and the accessible value name it.
+    let aligns = [
+        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")).closed_label(Label::Empty),
+        Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")).closed_label(Label::Empty),
+        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new("align_edge_right")).closed_label(Label::Empty),
+    ];
+    Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
+    ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
 }
 
 /// The bar of what the selection can do, shown while two or more families are selected.

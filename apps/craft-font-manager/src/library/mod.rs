@@ -19,7 +19,6 @@ pub mod layout;
 pub mod marks_ui;
 pub mod preview;
 pub mod rail;
-pub mod samplebar;
 pub mod samples;
 pub mod sidebar;
 mod smart_ui;
@@ -150,9 +149,9 @@ pub struct Library {
     pub search: String,
     /// The selected families.
     pub(crate) selection: Selection<FamilyKey>,
-    /// How many families the body shows and how many of them are selected, for the sample bar.
+    /// How many families the body shows and how many of them are selected, for the preview toolbar.
     pub(crate) shown: (usize, usize),
-    /// How many symbol, maths and emoji families the view hides, for the sample bar.
+    /// How many symbol, maths and emoji families the view hides, for the preview toolbar.
     pub(crate) hidden: usize,
     /// The filters last shown, so a change to them says how many families show.
     pub(crate) announced: Option<filters::Filters>,
@@ -362,7 +361,7 @@ impl Library {
         self.shown_lead().filter(|key| self.details.closed_on.as_ref() != Some(key) && held != Some(key))
     }
 
-    /// Whether the place shown draws samples, so the sample bar and the sample size apply to it.
+    /// Whether the place shown draws samples, so the sample text and size apply to it.
     pub fn shows_samples(&self) -> bool {
         matches!(self.place, Place::Library(_) | Place::Compare)
     }
@@ -408,7 +407,7 @@ impl Library {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
             self.tree = (self.snapshot.generation, roots, nodes);
         }
-        // The sample bar reads these counts before the body runs.
+        // The preview toolbar reads these counts before the families under it count them.
         match self.place {
             Place::Library(_) => {
                 let families = self.families();

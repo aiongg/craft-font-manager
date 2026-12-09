@@ -135,18 +135,12 @@ impl ShellApp for FontManager {
         let cancel = env.words::<CommonWords>().cancel.clone();
         let focused = ui.ctx().input(|input| input.focused);
         self.views.library.sync(focused);
-        let in_library = self.views.library.shows_samples();
         self.menus.frame(ui);
         let settings = &self.settings;
         let menus = &self.menus;
         AppShell::new(WindowKey::main())
             .top(Slot::new("menu").size(SlotSize::Content).visible(menus.drawn()), |_| None, |ui, _, _: &mut Views| menus.show(ui))
             .top(Slot::new("top").size(SlotSize::OptionsBar), |_| None, |ui, _, views: &mut Views| library::topbar::show(ui, &mut views.library))
-            .bottom(
-                Slot::new("sample").size(SlotSize::OptionsBar).visible(in_library).label(words.sample_bar.clone()),
-                |views: &Views| Some(library::samplebar::version(&views.library)),
-                |ui, _, views: &mut Views| library::samplebar::show(ui, &mut views.library),
-            )
             .start(
                 Slot::new("rail").size(SlotSize::RailWidth).label(words.rail.clone()),
                 |views: &Views| Some(library::rail::version(&views.library)),

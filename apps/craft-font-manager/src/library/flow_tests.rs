@@ -74,6 +74,7 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
                     |ui, library| {
                         view::notices(ui, library, &body_words);
                         if library.place == Place::Compare {
+                            super::toolbar::preview(ui, library, &body_words);
                             compare::show(ui, library, &body_words);
                         } else {
                             view::families(ui, library, &body_words);
@@ -993,7 +994,7 @@ fn all_fonts_hides_symbol_fonts_and_counts_them_until_they_are_asked_for() {
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
         assert!(!library.families().keys().any(|key| *key == icons), "the icon font is hidden");
-        assert_eq!(library.hidden, 1, "the sample bar counts the hidden font");
+        assert_eq!(library.hidden, 1, "the preview toolbar counts the hidden font");
     }
 
     shared.borrow_mut().as_mut().expect("open").view.show_non_text = true;
@@ -1091,4 +1092,21 @@ fn a_feature_checked_in_the_features_tab_shows_in_the_waterfall_tab_with_a_line_
     let clear = fx.by_label("Clear").expect("the line has a link to clear the features");
     fx.click(&clear).settle();
     assert!(shared.borrow().as_ref().expect("open").details.preview.features.is_empty(), "the features are cleared");
+}
+
+#[test]
+fn text_typed_in_the_preview_toolbar_is_every_family_s_sample_and_the_counts_say_how_many_show() {
+    let (fonts, ledger) = (temp_folder("preview"), temp_folder("preview-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let field = fx.by_label("Sample text").expect("the preview toolbar has the sample text field");
+    fx.click(&field).settle();
+    fx.type_text("Wq").settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").view.sample, "Wq", "the typed text is the sample");
+    let samples = fx.texts().iter().filter(|painted| painted.text == "Wq").count();
+    assert!(samples >= 2, "both families show the typed text: {:?}", seen(&fx));
+
+    assert!(on_screen(&fx, "2 families"), "the toolbar counts the families: {:?}", seen(&fx));
+    shared.borrow_mut().as_mut().expect("open").search = "Hack".to_owned();
+    fx.settle();
+    assert!(on_screen(&fx, "1 of 2 families"), "the count says how many of the place's families show: {:?}", seen(&fx));
 }
