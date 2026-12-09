@@ -23,9 +23,9 @@ allow_attributes_without_reason = "deny"
 # Every craft-libs crate names the same revision.
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-craft = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
-craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
-craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
+craft = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
+craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
+craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
 eframe = { version = "0.37", default-features = false }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 # The version egui's text engine shapes with, so a feature sample shows what the window draws.
@@ -50,11 +50,11 @@ codegen-units = 1
 # craft-libs' own patches that this crate graph uses, which `[patch]` applies only at the workspace
 # root: its vendored crates, and the egui and winit forks at the revisions `craft::egui_fork` names.
 [patch.crates-io]
-hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
-hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
-linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
-skrifa = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
-kurbo = { git = "https://github.com/storytold/craft-libs", rev = "12650c16d6f036572bc4884e386cc24f89a01def" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
+skrifa = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
+kurbo = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 epaint = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
