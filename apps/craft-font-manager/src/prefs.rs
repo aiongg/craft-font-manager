@@ -27,8 +27,10 @@ pub struct Prefs {
     pub sidebar: SidebarPrefs,
     /// The details pane's width and tab.
     pub details: DetailsPrefs,
-    /// The Tester tab's text, size and alignment.
-    pub tester: TesterPrefs,
+    /// The Test tab's layout and its paragraph's text, size and alignment, in `[tester]`, the
+    /// section saved settings have it in.
+    #[serde(rename = "tester")]
+    pub test: TestPrefs,
     /// The families being compared.
     pub compare: ComparePrefs,
     /// The names the user gave library folders.
@@ -79,10 +81,10 @@ pub enum DetailsTab {
     /// The family's faces.
     #[default]
     Styles,
-    /// The text at a ladder of sizes.
-    Waterfall,
-    /// Text typed to try the face.
-    Tester,
+    /// The sample at a ladder of sizes, or a paragraph typed to try the face. Saved settings
+    /// may name it by either layout.
+    #[serde(alias = "waterfall", alias = "tester")]
+    Test,
     /// The face's OpenType features.
     Features,
     /// The face's glyphs.
@@ -93,22 +95,37 @@ pub enum DetailsTab {
     Info,
 }
 
-/// The details pane's Tester tab: `[tester]`.
+/// The details pane's Test tab: `[tester]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct TesterPrefs {
-    /// The text the user typed; none shows each family's sample sentence.
+pub struct TestPrefs {
+    /// How the tab shows the face.
+    pub layout: TestLayout,
+    /// The paragraph the user typed; none shows each family's sample sentence.
     pub text: Option<String>,
-    /// The size the text is drawn at, in points.
+    /// The size the paragraph is drawn at, in points.
     pub size: f32,
-    /// Where the text's lines sit across the tab, in reading order.
+    /// Where the paragraph's lines sit across the tab, in reading order.
     pub align: SampleAlign,
+    /// Whether each line shows again under it without the features and axis values.
+    pub show_default: bool,
 }
 
-impl Default for TesterPrefs {
+impl Default for TestPrefs {
     fn default() -> Self {
-        TesterPrefs { text: None, size: SAMPLE_SIZE, align: SampleAlign::default() }
+        TestPrefs { layout: TestLayout::default(), text: None, size: SAMPLE_SIZE, align: SampleAlign::default(), show_default: false }
     }
+}
+
+/// The Test tab's layouts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TestLayout {
+    /// The list toolbar's sample at a ladder of sizes, one line each.
+    #[default]
+    Waterfall,
+    /// The tab's own paragraph at one size, wrapped and editable.
+    Text,
 }
 
 /// The details pane's Features tab: `[features]`.
@@ -406,5 +423,18 @@ pub fn data_place() -> DataPlace {
             Some(dir) => DataPlace::At { library: dir.join("library"), cache },
             None => DataPlace::Nowhere,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_waterfall_or_tester_tab_opens_the_test_tab() {
+        for saved in ["waterfall", "tester", "test"] {
+            let prefs: Prefs = serde_json::from_str(&format!(r#"{{"details": {{"tab": "{saved}"}}}}"#)).expect("the settings read");
+            assert_eq!(prefs.details.tab, DetailsTab::Test, "{saved}");
+        }
     }
 }

@@ -191,8 +191,8 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             DetailsTab::Styles => styles::show(ui, library, &words, &key),
             DetailsTab::Info => info(ui, library, &snapshot, family, &words),
             DetailsTab::Glyphs => bounded(ui, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
-            DetailsTab::Waterfall => tabs::waterfall::show(ui, library, &words, &key, &mut preview),
-            DetailsTab::Tester => bounded(ui, |ui| tabs::tester::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Test if tabs::test::fills_pane(library) => bounded(ui, |ui| tabs::test::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Test => tabs::test::show(ui, library, &words, &key, &mut preview),
             DetailsTab::Features => tabs::features::show(ui, library, &words, &key, &mut preview),
             DetailsTab::Variable => tabs::variable::show(ui, library, &words, &key, &mut preview),
         }
@@ -219,8 +219,7 @@ fn tabs_for(library: &Library, snapshot: &Snapshot, family: &Family, words: &Lib
         .map(|tab| {
             let label = match tab {
                 DetailsTab::Styles => &words.details_styles_tab,
-                DetailsTab::Waterfall => &words.details_waterfall_tab,
-                DetailsTab::Tester => &words.details_tester_tab,
+                DetailsTab::Test => &words.details_test_tab,
                 DetailsTab::Features => &words.details_features_tab,
                 DetailsTab::Glyphs => &words.details_glyphs_tab,
                 DetailsTab::Variable => &words.details_variable_tab,
@@ -236,8 +235,7 @@ fn tabs_for(library: &Library, snapshot: &Snapshot, family: &Family, words: &Lib
 fn tab_list(library: &Library, snapshot: &Snapshot, family: &Family) -> Vec<DetailsTab> {
     let candidates = [
         (DetailsTab::Styles, true),
-        (DetailsTab::Waterfall, tabs::waterfall::ready(snapshot, family)),
-        (DetailsTab::Tester, tabs::tester::ready(snapshot, family)),
+        (DetailsTab::Test, tabs::test::ready(snapshot, family)),
         (DetailsTab::Features, tabs::features::ready(library, snapshot, family)),
         (DetailsTab::Glyphs, tabs::glyphs::ready(snapshot, family)),
         (DetailsTab::Variable, tabs::variable::ready(snapshot, family) && has_variable_face(snapshot, family)),

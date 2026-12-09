@@ -358,6 +358,17 @@ pub fn paint_wrapped_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: 
 pub struct Block {
     pub galley: Arc<Galley>,
     pub at: Pos2,
+    /// The stand-in for the characters the face lacks, its ink and the size it is laid out at.
+    gap: Option<char>,
+    color: DataColor,
+    size: f32,
+}
+
+/// Draws a marked empty box, inside `clip`, over each character of `block` its face lacks: the
+/// galley leaves them blank. The galley itself is painted by the caller.
+pub fn paint_block_gaps(painter: &ContentPainterCx<'_>, clip: Rect, block: &Block) {
+    let laid = Laid { galley: Arc::clone(&block.galley), first_baseline: 0.0, gap: block.gap, color: block.color, size: block.size };
+    paint_gaps(painter, clip, block.at, &laid);
 }
 
 /// `sample` at exactly its size, wrapped to the width of `rect` from its top, the lines placed
@@ -367,7 +378,7 @@ pub fn lay_out_block(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<
     let side = side_of(align, sample.text);
     let laid = lay_out(painter, &sample, sample.points, Breaks { wrap: Some(rect.width()), elide: false, side });
     let x = rect.left() + (rect.width() - laid.size().x).max(0.0) * side.share();
-    Block { galley: laid.galley, at: Pos2::new(x, rect.top()) }
+    Block { galley: laid.galley, at: Pos2::new(x, rect.top()), gap: laid.gap, color: laid.color, size: laid.size }
 }
 
 /// The side of a sample's band its lines keep to.

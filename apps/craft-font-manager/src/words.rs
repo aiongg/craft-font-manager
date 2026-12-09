@@ -412,11 +412,9 @@ craft::ui::words! {
         script_zsye: "fontLibrary.scriptZsye" = "Emoji";
         // Details preview tabs.
         details_glyphs_tab: "fontLibrary.detailsGlyphsTab" = "Glyphs";
-        details_waterfall_tab: "fontLibrary.detailsWaterfallTab" = "Waterfall";
-        details_tester_tab: "fontLibrary.detailsTesterTab" = "Tester";
         details_variable_tab: "fontLibrary.detailsVariableTab" = "Variable";
         details_features_tab: "fontLibrary.detailsFeaturesTab" = "Features";
-        // The Waterfall tab.
+        // The Test tab's Waterfall layout.
         waterfall_style: "fontLibrary.waterfallStyle" = "Style";
         waterfall_line: template "fontLibrary.waterfallLine" = "{size} pt: {text}";
         // The Variable tab.
@@ -475,8 +473,7 @@ craft::ui::words! {
         f_kern: "fontLibrary.fKern" = "Kerning";
         feature_set: template "fontLibrary.featureSet" = "Stylistic set {number}";
         feature_variant: template "fontLibrary.featureVariant" = "Character variant {number}";
-        // Details: the Tester tab.
-        tester_style: "fontLibrary.testerStyle" = "Style";
+        // Details: the Test tab's Text layout.
         tester_reset: "fontLibrary.testerReset" = "Reset Text";
         // The comparison.
         comparison: "fontLibrary.comparison" = "Comparison";
@@ -649,6 +646,12 @@ craft::ui::words! {
         f_dnom: "fontLibrary.fDnom" = "Denominators";
         f_sinf: "fontLibrary.fSinf" = "Scientific inferiors";
         feature_off: template "fontLibrary.featureOff" = "{name} off";
+        // Task B4, the Test tab: its two layouts, the sample at a ladder of sizes and an editable
+        // paragraph, and the A/B view of each line without the features and axis values.
+        details_test_tab: "fontLibrary.detailsTestTab" = "Test";
+        test_waterfall: "fontLibrary.testWaterfall" = "Waterfall";
+        test_text: "fontLibrary.testText" = "Text";
+        test_show_default: "fontLibrary.testShowDefault" = "Show default below";
     }
 }
 

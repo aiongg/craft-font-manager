@@ -12,9 +12,8 @@ use crate::library::preview::Preview;
 
 pub mod features;
 pub mod glyphs;
-pub mod tester;
+pub mod test;
 pub mod variable;
-pub mod waterfall;
 
 /// The face of `faces` the preview shows: the style the user picked, else `default`.
 fn shown_face<'a>(faces: &[&'a FaceRecord], default: &'a FaceRecord, preview: &Preview) -> &'a FaceRecord {
