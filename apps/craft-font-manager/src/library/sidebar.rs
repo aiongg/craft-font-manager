@@ -222,6 +222,8 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
 
     head(&mut rows, Head::Sources, &words.sources, true);
     let sources = &library.sources;
+    // A collection counts the families downloaded from it. The Fonts panel's source counts take
+    // any installed family of the same name, a system copy too, so they are not used here.
     for (at, collection) in sources.collections().iter().enumerate() {
         let key = Row::Catalogue(Some(collection.id.clone()));
         let (count, total) = (Some(sources.installed_from(at)), Some(u32::try_from(collection.families).unwrap_or(u32::MAX)));
