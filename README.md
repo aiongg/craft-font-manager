@@ -72,7 +72,8 @@ member. A member without a feature that is turned on says so under its name ("No
 capitals").
 
 Colour fonts draw in colour when their glyphs are COLR, sbix or CBDT. SVG glyphs are not drawn;
-such a font shows its outline glyphs, and Info names the SVG table as not shown.
+such a font shows its outline glyphs, and Info names the SVG table as not shown. A font with
+bitmap glyphs only and no outlines, as some emoji fonts are, is not listed.
 
 ## Activation
 

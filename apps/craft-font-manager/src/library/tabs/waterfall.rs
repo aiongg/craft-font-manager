@@ -3,7 +3,8 @@
 use craft::egui::Ui;
 use craft::ui::contract::{Gap, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Shade, Text};
-use craft::ui::layout_components::Grid;
+use craft::ui::layout::GridFit;
+use craft::ui::layout_components::{Grid, Row};
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::{FaceRun, PaintShape};
 use craft::ui::style::{DataColor, Span, TypeRole, UiTokens};
@@ -22,7 +23,7 @@ const SIZES: [f32; 18] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 21.0, 24
 /// A line's band, as a multiple of its size: room for the line gap of most faces.
 const LINE_HEIGHT: f32 = 1.4;
 /// The size caption's column and the sample's.
-const COLUMNS: [craft::behavior::ColumnWidth; 2] = [craft::behavior::ColumnWidth::Content, craft::behavior::ColumnWidth::fill(1.0)];
+const COLUMNS: [craft::behavior::ColumnWidth; 2] = [craft::behavior::ColumnWidth::Content, craft::behavior::ColumnWidth::fill(1.0).giving_way()];
 
 /// Whether the tab is in the pane for `family`. A tab that isn't ready is absent, not disabled.
 pub fn ready(snapshot: &Snapshot, family: &Family) -> bool {
@@ -35,8 +36,11 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let Some(family) = snapshot.family(key) else { return };
     let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
     let Some(default) = sample_face(&snapshot, family) else { return };
-    let face = super::style_select(ui, words.waterfall_style.clone(), &faces, default, preview);
-    features_ui::button(ui, library, words, key, preview);
+    let mut face = default;
+    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
+        face = super::style_select(ui, words.waterfall_style.clone(), &faces, default, preview);
+        features_ui::button(ui, library, words, key, preview);
+    });
 
     let view = &library.view;
     let (inverted, text) = (view.inverted, samples::for_family(&view.sample, family.scripts, &family.own_sample, samples::Pick::of(view)));
@@ -45,7 +49,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let coords: Vec<_> = preview.coords.iter().map(|(tag, value)| (*tag, *value)).collect();
     let largest = FaceRun::largest_size(ui.ctx());
     let width = ui.available_width();
-    Grid::new(&COLUMNS).fill_width().gap(Gap::Item).show(ui, |ui, _| {
+    Grid::new(&COLUMNS).fill_width().fit(GridFit::Fixed).gap(Gap::Item).show(ui, |ui, _| {
         for size in SIZES.into_iter().filter(|size| *size <= largest) {
             let label = format!("{size}");
             Text::styled(vec![Span::new(label.clone()).tabular()]).role(TypeRole::Caption).shade(Shade::Muted).show(ui);

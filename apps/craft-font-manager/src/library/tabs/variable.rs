@@ -5,14 +5,15 @@
 use craft::egui::Ui;
 use craft::font_manager::axes::{AxisSliders, AxisValues, FontAxis, OpticalSize};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Props as _, Show as _};
+use craft::ui::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize};
 use craft::ui::display::{Shade, Text};
+use craft::ui::layout_components::Row;
 use craft::ui::list::ThumbAspect;
 use craft::ui::style::DataColor;
 use craft_font_library::{FaceFlags, FaceRecord, Family, FamilyKey, Snapshot};
 
-use crate::library::faces::{Sample, Shown, paint_wrapped_sample};
+use crate::library::faces::{Sample, Shown, paint_wrapped_sample, sample_face};
 use crate::library::facts_cache::Facts;
 use crate::library::features_ui;
 use crate::library::preview::{Preview, Tag};
@@ -50,11 +51,16 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let snapshot = std::sync::Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(key) else { return };
     let faces: Vec<&FaceRecord> = variable_faces(&snapshot, family).collect();
-    let Some(&first) = faces.first() else { return };
-    let face = super::style_select(ui, words.variable_style.clone(), &faces, first, preview);
-    // The popover lists the features of the style this tab shows.
-    preview.face.get_or_insert(face.id);
-    features_ui::button(ui, library, words, key, preview);
+    // The family's sample face when it is variable, as the other preview tabs start with it.
+    let variable_sample = sample_face(&snapshot, family).filter(|face| face.flags.contains(FaceFlags::VARIABLE));
+    let Some(default) = variable_sample.or_else(|| faces.first().copied()) else { return };
+    let mut face = default;
+    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
+        face = super::style_select(ui, words.variable_style.clone(), &faces, default, preview);
+        // The popover lists the features of the style this tab shows.
+        preview.face.get_or_insert(face.id);
+        features_ui::button(ui, library, words, key, preview);
+    });
     match library.facts.get(&snapshot, face) {
         Facts::Loading => {
             Text::new(words.variable_loading.clone()).shade(Shade::Muted).show(ui);
