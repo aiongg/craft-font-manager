@@ -99,16 +99,16 @@ To deactivate everything without opening the app, for example in an uninstaller,
 
 ## Network use
 
-No font is installed or downloaded until you allow it. Downloads are off by default; the first
-Install or Preview asks first. The setting belongs to the suite's font store, so it holds for
-every Craft app. Files come from each collection's repositories at the commit its index records,
-through jsDelivr (raw GitHub as the fallback), and each is checked against the index's size and
-sha256 before it is used.
+Font downloads are allowed by default, and nothing is downloaded at startup. Turn off "Allow font
+downloads" to stop them. The setting belongs to the suite's font store, so it holds for every
+Craft app, and a choice you make is kept. Files come from the preview service below, else from
+each collection's repositories at the commit its index records, through jsDelivr (raw GitHub as
+the fallback), and each is checked against the index's size and sha256 before it is used.
 
-A font preview service draws samples of fonts you haven't installed. The app has no service of its
-own: set one with `CRAFT_FONT_PREVIEW_URL=https://…` or in another Craft app's settings. With a
-service set and previews on, the app fetches small preview subsets of the fonts on screen without
-asking.
+A font preview service draws samples of fonts you haven't installed. The app uses the suite's font
+mirror, `https://fonts.artcraft.build`, unless `CRAFT_FONT_PREVIEW_URL=https://…` or the setting in
+a Craft app names another service. The app fetches small preview subsets of the fonts on screen
+without asking, unless the suite's font store settings turn previews off.
 
 ## Building
 
