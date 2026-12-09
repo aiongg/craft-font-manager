@@ -12,10 +12,11 @@ use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::{Key, Modifiers, vec2};
 use craft::host::{AppInfo, Host};
 use craft::settings::{Location, SettingsStore, SharedSettings};
-use craft::ui::contract::Role;
+use craft::ui::contract::{CommandSet as _, Role};
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::egui::access::NodeKey;
 use craft::ui::runtime::env::{Env, WindowKey};
+use craft::ui::runtime::frame;
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::{AppShell, WindowDialogs};
 use craft::ui::testing::{Fixture, Room, pointer};
@@ -372,6 +373,50 @@ fn show_details_takes_the_keys_into_the_details_pane() {
     shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ShowDetails, FireSource::Key);
     fx.settle();
     assert!(focus_in_pane(&fx), "Show Details moves the keys into the pane");
+}
+
+/// Runs the library commands the window fired since the last call, as the app does with its
+/// frame output, then lets the window settle.
+fn run_fired(fx: &mut Fixture, shared: &Shared) {
+    let fired = frame::take_output(fx.ctx()).fired;
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        for fired in fired {
+            if let Some(command) = LibraryCommand::from_ref(&fired.command) {
+                library.run(fx.ctx(), command, fired.source);
+            }
+        }
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+}
+
+#[test]
+fn a_double_click_on_a_family_toggles_its_activation_and_enter_shows_its_details() {
+    let (fonts, ledger) = (temp_folder("double-click"), temp_folder("double-click-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    // The tile's name starts with the family's and goes on with its description.
+    let tile = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("Hack, ")));
+        node.and_then(|node| fx.target(node)).expect("Hack's tile is on screen")
+    };
+    fx.press(&tile).release(&tile).press(&tile).release(&tile).settle();
+    run_fired(&mut fx, &shared);
+    assert!(!fake.registered().is_empty(), "the double click activated Hack");
+
+    let pane = fx.by_label("Details").expect("the details pane shows the selected family").rect;
+    let focus_in_pane = |fx: &Fixture| {
+        let tree = fx.tree();
+        fx.focused_stop().and_then(|(id, _)| tree.bounds_of(NodeKey::of(id))).is_some_and(|rect| pane.contains_rect(rect))
+    };
+    assert!(!focus_in_pane(&fx), "the keys stay on the families after the double click");
+    fx.key(Key::Enter, Modifiers::NONE).settle();
+    run_fired(&mut fx, &shared);
+    assert!(focus_in_pane(&fx), "Enter takes the keys into the details pane");
+    assert!(!fake.registered().is_empty(), "Enter leaves Hack active");
 }
 
 /// `font` with one byte of its glyph data changed: a different face with the same names.

@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, ItemSource};
-use craft::egui::{PointerButton, Ui};
+use craft::egui::Ui;
 use craft::font_manager::Tab;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Link;
@@ -250,7 +250,9 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     if factor != before {
         library.view.size = (factor as f32 * SAMPLE_SIZE).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     }
-    let double_click = ui.input(|input| input.pointer.button_double_clicked(PointerButton::Primary));
+    // The grid activates on a double click's second press, before egui counts the double click on
+    // its release, so the click count comes from the grid: 0 for Enter.
+    let double_click = out.response.activation_clicks >= 2;
     for event in &out.response.events {
         // A double click toggles the family's activation; Enter takes the keys to its details.
         if let CollectionEvent::Activate(key) = event {
