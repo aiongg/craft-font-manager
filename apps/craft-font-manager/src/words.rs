@@ -598,6 +598,19 @@ craft::ui::words! {
         // the window.
         widen: "fontLibrary.widen" = "Widen";
         back_to_list: "fontLibrary.backToList" = "Back to list";
+        // Task B5, the Glyphs tab's count, card and copy menu.
+        glyphs_count: count "fontLibrary.glyphsCount" = "{n} character" | "{n} characters";
+        glyphs_count_unencoded: count "fontLibrary.glyphsCountUnencoded" = "{n} glyph without a character" | "{n} glyphs without a character";
+        /// `{gid}` the glyph's number in the font.
+        glyphs_card_id: template "fontLibrary.glyphsCardId" = "Glyph {gid}";
+        glyphs_card: "fontLibrary.glyphsCard" = "Selected glyph";
+        glyphs_style: "fontLibrary.glyphsStyle" = "Style";
+        glyphs_show: "fontLibrary.glyphsShow" = "Show";
+        glyphs_copy: "fontLibrary.glyphsCopy" = "Copy";
+        glyphs_copy_character: "fontLibrary.glyphsCopyCharacter" = "Copy Character";
+        glyphs_copy_code_point: "fontLibrary.glyphsCopyCodePoint" = "Copy Code Point";
+        glyphs_copy_entity: "fontLibrary.glyphsCopyEntity" = "Copy HTML Entity";
+        glyphs_copy_name: "fontLibrary.glyphsCopyName" = "Copy Glyph Name";
     }
 }
 
