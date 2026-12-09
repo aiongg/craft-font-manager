@@ -50,6 +50,84 @@ impl fmt::Debug for FaceFlags {
     }
 }
 
+/// Where an installed font came from: files the library reads besides its own folders'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Origin {
+    /// Installed in the system's font folders.
+    System,
+    /// Installed by a font store.
+    Store,
+}
+
+/// Where the copies of a face, or the faces of a family, are: a set of places.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Origins(pub u8);
+
+impl Origins {
+    /// In one of the library's folders.
+    pub const LIBRARY: Origins = Origins(1);
+    /// Installed in the system ([`Origin::System`]).
+    pub const SYSTEM: Origins = Origins(1 << 1);
+    /// Installed by a font store ([`Origin::Store`]).
+    pub const STORE: Origins = Origins(1 << 2);
+
+    /// The place of a file: installed from `origin`, else in the library.
+    pub fn of(origin: Option<Origin>) -> Origins {
+        match origin {
+            None => Origins::LIBRARY,
+            Some(Origin::System) => Origins::SYSTEM,
+            Some(Origin::Store) => Origins::STORE,
+        }
+    }
+
+    /// Whether every place of `other` is in the set.
+    pub fn contains(self, other: Origins) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Whether some place of `other` is in the set.
+    pub fn intersects(self, other: Origins) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    /// Both sets together.
+    #[must_use]
+    pub fn union(self, other: Origins) -> Origins {
+        Origins(self.0 | other.0)
+    }
+
+    /// Something is in one of the library's folders.
+    pub fn in_library(self) -> bool {
+        self.contains(Origins::LIBRARY)
+    }
+
+    /// Something is installed, by the system or a font store.
+    pub fn installed(self) -> bool {
+        self.intersects(Origins::SYSTEM.union(Origins::STORE))
+    }
+
+    /// The place to name when nothing is in the library: [`Origin::Store`] when a font store
+    /// installed something, else [`Origin::System`]; `None` when something is in the library or
+    /// nothing is installed.
+    pub fn label(self) -> Option<Origin> {
+        if self.in_library() {
+            None
+        } else if self.contains(Origins::STORE) {
+            Some(Origin::Store)
+        } else if self.contains(Origins::SYSTEM) {
+            Some(Origin::System)
+        } else {
+            None
+        }
+    }
+}
+
+impl fmt::Debug for Origins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Origins({:#05b})", self.0)
+    }
+}
+
 /// One face of a font file as a scan read it: what a [`crate::Snapshot`] is built from, kept per
 /// file so an unchanged file is not read again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,4 +258,18 @@ pub struct FaceRecord {
     pub width: u16,
     /// What else is true of it.
     pub flags: FaceFlags,
+    /// Where its copies are.
+    pub origins: Origins,
+}
+
+impl FaceRecord {
+    /// Some copy is in one of the library's folders, so activation can change it.
+    pub fn in_library(&self) -> bool {
+        self.origins.in_library()
+    }
+
+    /// Where it is installed from when it has no copy in the library; `None` when it has one.
+    pub fn installed_origin(&self) -> Option<Origin> {
+        self.origins.label()
+    }
 }

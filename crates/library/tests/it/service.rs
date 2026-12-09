@@ -11,7 +11,7 @@ use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 use crate::{TempDir, edited, hack_id};
 
 /// A library over `roots` that polls its folders often, with its wakes on the returned channel.
-fn start(roots: Vec<PathBuf>, cache: Option<&Path>) -> (LibraryService, Receiver<()>) {
+pub(crate) fn start(roots: Vec<PathBuf>, cache: Option<&Path>) -> (LibraryService, Receiver<()>) {
     let (send, wakes) = mpsc::channel();
     let wake: Wake = Arc::new(move || {
         let _ = send.send(());
@@ -22,7 +22,7 @@ fn start(roots: Vec<PathBuf>, cache: Option<&Path>) -> (LibraryService, Receiver
 }
 
 /// The first published snapshot that `done` accepts, waiting at most 20 s.
-fn wait_for(library: &LibraryService, wakes: &Receiver<()>, done: impl Fn(&Snapshot) -> bool) -> Arc<Snapshot> {
+pub(crate) fn wait_for(library: &LibraryService, wakes: &Receiver<()>, done: impl Fn(&Snapshot) -> bool) -> Arc<Snapshot> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let snapshot = library.snapshot();
@@ -36,7 +36,7 @@ fn wait_for(library: &LibraryService, wakes: &Receiver<()>, done: impl Fn(&Snaps
     }
 }
 
-fn has_hack(snapshot: &Snapshot) -> bool {
+pub(crate) fn has_hack(snapshot: &Snapshot) -> bool {
     snapshot.families.iter().any(|f| f.name.contains("Hack"))
 }
 

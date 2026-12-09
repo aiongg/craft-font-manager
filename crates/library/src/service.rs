@@ -7,6 +7,11 @@
 //! tags of new fonts arrive in later snapshots. The UI thread never waits on the
 //! worker: [`LibraryService::snapshot`] holds a lock only to clone an `Arc`, and the worker calls
 //! the app's [`Wake`] after each publish or change of [`Status`].
+//!
+//! Besides its folders, the library reads the installed fonts the app lists
+//! ([`LibraryService::set_installed`]) the same way, with the same cache, into the same snapshot;
+//! its own files are read and analyzed first. [`LibraryService::library_snapshot`] leaves them
+//! out, and changes only when the library's own files do.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -18,10 +23,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 
-use crate::cache::{self, IndexRef, PlacedFace};
+use crate::cache::{self, IndexRef, InstalledFile, PlacedFace};
+use crate::face::Origin;
 use crate::id::{FaceId, Stamp};
 use crate::scan::{self, FileEntry};
-use crate::snapshot::{Replaced, Snapshot};
+use crate::snapshot::{Installed, Replaced, Snapshot};
 use crate::watch::{FolderTimes, Hint, Hints, WatchMode};
 
 /// Called from the worker thread when there is something new to read: the app asks for a frame.
@@ -98,6 +104,7 @@ pub struct Progress {
 
 enum Message {
     Roots(Vec<PathBuf>),
+    Installed(Vec<(PathBuf, Origin)>),
     Rescan,
     Hint(Hint),
     /// The app confirmed some replacements: the cache is behind.
@@ -108,6 +115,8 @@ enum Message {
 #[derive(Default)]
 struct Shared {
     snapshot: Mutex<Arc<Snapshot>>,
+    /// `snapshot` without the installed fonts.
+    library: Mutex<Arc<Snapshot>>,
     /// Replacements found and not yet confirmed by the app ([`LibraryService::ack_replaced`]).
     replaced: Mutex<Vec<Replaced>>,
     status: Mutex<Status>,
@@ -155,15 +164,31 @@ impl LibraryService {
         let _ = self.send.send(Message::Roots(roots));
     }
 
+    /// The installed font files from now on, each with where it came from: the library reads
+    /// them besides its folders' (a file in one of them stays the library's) and shows them in
+    /// [`LibraryService::snapshot`], never in [`LibraryService::library_snapshot`]. Each call
+    /// looks at every file listed, reads those that are new or changed and drops the ones no
+    /// longer listed; send it when the installed fonts change.
+    pub fn set_installed(&self, files: Vec<(PathBuf, Origin)>) {
+        let _ = self.send.send(Message::Installed(files));
+    }
+
     /// Looks at every file now, for changes the system may not have reported (the app calls it
     /// when its window becomes active).
     pub fn rescan(&self) {
         let _ = self.send.send(Message::Rescan);
     }
 
-    /// The library as last published.
+    /// The library as last published, with the installed fonts.
     pub fn snapshot(&self) -> Arc<Snapshot> {
         Arc::clone(&lock(&self.shared.snapshot))
+    }
+
+    /// The library as last published, without the installed fonts
+    /// ([`Snapshot::library_only`]). It is published again, under a new generation, only when the
+    /// library's own files or folders change.
+    pub fn library_snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(&lock(&self.shared.library))
     }
 
     /// The faces replaced in place that the app has not confirmed yet, oldest first: move the
@@ -217,7 +242,14 @@ struct Worker {
     roots: Vec<PathBuf>,
     /// The roots' real paths, for change reports that name them so (macOS).
     real_roots: Vec<Option<PathBuf>>,
+    /// The files read: the library's and the installed ones.
     files: HashMap<PathBuf, Arc<FileEntry>>,
+    /// The installed files as the app listed them.
+    installed_list: Vec<InstalledFile>,
+    /// Those of them not in a root: the files of `files` that are not the library's.
+    installed: Arc<Installed>,
+    /// The library snapshot last published.
+    library: Arc<Snapshot>,
     first_seen: HashMap<FaceId, u32>,
     /// The last face seen at each place, by file, as `(index, PostScript name, id)`. Kept when a
     /// file goes or reads as no font for a while (a slow copy over it, a delete then a copy), so
@@ -230,8 +262,10 @@ struct Worker {
     unavailable: HashSet<PathBuf>,
     /// Files read lately, and when: polls look at them again until they stop changing.
     settling: HashMap<PathBuf, Instant>,
-    /// Files read but not yet analyzed, in the order read.
+    /// Library files read but not yet analyzed, in the order read.
     to_analyze: VecDeque<PathBuf>,
+    /// The same for installed files: analyzed once the library's are.
+    to_analyze_installed: VecDeque<PathBuf>,
     published_at: Instant,
     /// `files` or `roots` changed since the last publish.
     changed: bool,
@@ -256,6 +290,9 @@ impl Worker {
             roots: Vec::new(),
             real_roots: Vec::new(),
             files: HashMap::new(),
+            installed_list: Vec::new(),
+            installed: Arc::default(),
+            library: Arc::default(),
             first_seen: HashMap::new(),
             placed: HashMap::new(),
             saved_replaced: Vec::new(),
@@ -264,6 +301,7 @@ impl Worker {
             unavailable: HashSet::new(),
             settling: HashMap::new(),
             to_analyze: VecDeque::new(),
+            to_analyze_installed: VecDeque::new(),
             published_at: Instant::now(),
             changed: false,
             published: false,
@@ -283,11 +321,12 @@ impl Worker {
         let all = self.roots.clone();
         self.refresh(&all);
         loop {
-            let analyze = (!self.to_analyze.is_empty()).then(Instant::now);
+            let analyze = self.analyzing().then(Instant::now);
             let deadline = [analyze, self.hint_at, self.save_at, Some(self.next_poll)].into_iter().flatten().min().unwrap_or(self.next_poll);
             match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(Message::Roots(roots)) => self.set_roots(roots),
+                Ok(Message::Installed(files)) => self.set_installed(files),
                 Ok(Message::Rescan) => {
                     let all = self.roots.clone();
                     self.refresh(&all);
@@ -322,12 +361,12 @@ impl Worker {
     /// Analyzes the files waiting for it, for one slice of time; publishes what it found once a
     /// second and when the last one is done.
     fn analyze_some(&mut self) {
-        if self.to_analyze.is_empty() {
+        if !self.analyzing() {
             return;
         }
         let start = Instant::now();
         while start.elapsed() < ANALYZE_SLICE && !self.stopping() {
-            let Some(path) = self.to_analyze.pop_front() else { break };
+            let Some(path) = self.to_analyze.pop_front().or_else(|| self.to_analyze_installed.pop_front()) else { break };
             let Some(entry) = self.files.get(&path).filter(|e| !e.analyzed).cloned() else { continue };
             // A file that changed since it was read is read again, and queued again, by the
             // report or poll that sees the change.
@@ -337,8 +376,21 @@ impl Worker {
                 self.cache_behind();
             }
         }
-        if self.to_analyze.is_empty() || self.published_at.elapsed() >= PARTIAL_PUBLISH {
+        if !self.analyzing() || self.published_at.elapsed() >= PARTIAL_PUBLISH {
             self.publish();
+        }
+    }
+
+    fn analyzing(&self) -> bool {
+        !self.to_analyze.is_empty() || !self.to_analyze_installed.is_empty()
+    }
+
+    /// Queues the file at `path` for analysis, after the library's files when it is installed.
+    fn queue_analysis(&mut self, path: PathBuf) {
+        if self.installed.contains_key(&path) {
+            self.to_analyze_installed.push_back(path);
+        } else {
+            self.to_analyze.push_back(path);
         }
     }
 
@@ -355,17 +407,19 @@ impl Worker {
             return;
         };
         self.first_seen = index.first_seen;
+        self.installed_list = index.installed;
+        self.adopt_installed();
         for face in index.placed {
-            if self.in_roots(&face.path) {
+            if self.keeps(&face.path) {
                 self.placed.entry(face.path).or_default().push((face.index, face.postscript_name, face.id));
             }
         }
         self.saved_replaced.clone_from(&index.replaced);
         *lock(&self.shared.replaced) = index.replaced;
         for entry in index.files {
-            if self.in_roots(&entry.key.path) {
+            if self.keeps(&entry.key.path) {
                 if !entry.analyzed {
-                    self.to_analyze.push_back(entry.key.path.clone());
+                    self.queue_analysis(entry.key.path.clone());
                 }
                 self.files.insert(entry.key.path.clone(), Arc::new(entry));
             }
@@ -380,6 +434,50 @@ impl Worker {
         self.roots.iter().any(|r| path.starts_with(r))
     }
 
+    /// Whether the file at `path` is one to keep: in a root, or installed.
+    fn keeps(&self, path: &Path) -> bool {
+        self.in_roots(path) || self.installed.contains_key(path)
+    }
+
+    /// Takes the installed files not in a root from `installed_list`.
+    fn adopt_installed(&mut self) {
+        let installed: Installed = self.installed_list.iter().filter(|f| !self.in_roots(&f.path)).map(|f| (f.path.clone(), f.origin)).collect();
+        self.installed = Arc::new(installed);
+    }
+
+    /// Drops the files and places neither in a root nor installed.
+    fn drop_unkept(&mut self) {
+        let (files, placed) = (self.files.len(), self.placed.len());
+        let (roots, installed) = (&self.roots, &self.installed);
+        let keeps = |path: &PathBuf| roots.iter().any(|r| path.starts_with(r)) || installed.contains_key(path);
+        self.files.retain(|path, _| keeps(path));
+        self.placed.retain(|path, _| keeps(path));
+        if self.files.len() != files {
+            self.changed = true;
+        }
+        if self.files.len() != files || self.placed.len() != placed {
+            self.cache_behind();
+        }
+    }
+
+    fn set_installed(&mut self, files: Vec<(PathBuf, Origin)>) {
+        let list: Vec<InstalledFile> = files.into_iter().map(|(path, origin)| InstalledFile { path, origin }).collect();
+        if list != self.installed_list {
+            self.installed_list = list;
+            let before = Arc::clone(&self.installed);
+            self.adopt_installed();
+            if *before != *self.installed {
+                self.changed = true;
+            }
+            self.cache_behind();
+            self.drop_unkept();
+        }
+        // The same list still asks for a look: a file may have changed in place.
+        let mut paths: Vec<PathBuf> = self.installed.keys().cloned().collect();
+        paths.sort();
+        self.recheck(paths);
+    }
+
     fn adopt_roots(&mut self, roots: Vec<PathBuf>) {
         self.real_roots = roots.iter().map(|r| std::fs::canonicalize(r).ok()).collect();
         self.roots = roots;
@@ -391,19 +489,20 @@ impl Worker {
             return;
         }
         self.adopt_roots(roots);
-        let before = self.files.len();
+        self.adopt_installed();
+        self.drop_unkept();
         let roots = self.roots.clone();
-        self.files.retain(|path, _| roots.iter().any(|r| path.starts_with(r)));
-        let placed_before = self.placed.len();
-        self.placed.retain(|path, _| roots.iter().any(|r| path.starts_with(r)));
-        if self.files.len() != before || self.placed.len() != placed_before {
-            self.cache_behind();
-        }
         self.unavailable.retain(|r| roots.contains(r));
         self.folders.retain(|r, _| roots.contains(r));
         self.hinted.clear();
         // The order of the folders decides each face's preferred copy.
         self.changed = true;
+        // An installed file that was in a removed folder is read as an installed one.
+        let mut missing: Vec<PathBuf> = self.installed.keys().filter(|p| !self.files.contains_key(*p)).cloned().collect();
+        if !missing.is_empty() {
+            missing.sort();
+            self.recheck(missing);
+        }
         self.refresh(&roots);
     }
 
@@ -451,10 +550,14 @@ impl Worker {
         self.polls = self.polls.wrapping_add(1);
         // A rewrite in place changes no folder's time; only the system's reports tell of it.
         let restamp = !self.hints.watching() && self.polls.is_multiple_of(RESTAMP_EVERY);
-        let unavailable = &self.unavailable;
+        let (unavailable, installed) = (&self.unavailable, &self.installed);
         let look = |p: &&PathBuf| !stale.iter().chain(unavailable).any(|r| p.starts_with(r));
-        let again: Vec<PathBuf> =
-            if restamp { self.files.keys().filter(look).cloned().collect() } else { self.settling.keys().filter(look).cloned().collect() };
+        // Installed files are looked at again when the app lists them again.
+        let again: Vec<PathBuf> = if restamp {
+            self.files.keys().filter(|p| !installed.contains_key(*p)).filter(look).cloned().collect()
+        } else {
+            self.settling.keys().filter(look).cloned().collect()
+        };
         self.recheck(again);
     }
 
@@ -533,7 +636,7 @@ impl Worker {
             match scan::read_file(path) {
                 Some(entry) => {
                     if !entry.analyzed {
-                        self.to_analyze.push_back(path.clone());
+                        self.queue_analysis(path.clone());
                     }
                     self.files.insert(path.clone(), Arc::new(entry));
                     self.settling.insert(path.clone(), Instant::now());
@@ -562,7 +665,7 @@ impl Worker {
             return;
         }
         let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut snapshot = Snapshot::build(generation, &self.roots, self.files.values().cloned());
+        let mut snapshot = Snapshot::build(generation, &self.roots, Arc::clone(&self.installed), self.files.values().cloned());
         let today = day_of(SystemTime::now()).unwrap_or(0);
         let mut added = false;
         let days: Vec<u32> = snapshot
@@ -592,6 +695,17 @@ impl Worker {
             }
             drop(pending);
             self.cache_behind();
+        }
+        // The library alone is published again only when its own files or folders changed, so
+        // changes to the installed fonts don't reach what reads it.
+        let mut own = (0u32..).zip(&snapshot.files).filter(|(i, _)| snapshot.file_origin(*i).is_none()).map(|(_, f)| f);
+        let same = self.published
+            && self.library.roots == snapshot.roots
+            && self.library.files.len() == own.clone().count()
+            && self.library.files.iter().all(|f| own.next().is_some_and(|o| Arc::ptr_eq(f, o)));
+        if !same {
+            self.library = Arc::new(snapshot.library_only(GENERATION.fetch_add(1, Ordering::Relaxed) + 1));
+            *lock(&self.shared.library) = Arc::clone(&self.library);
         }
         *lock(&self.shared.snapshot) = Arc::new(snapshot);
         self.changed = false;
@@ -684,7 +798,7 @@ impl Worker {
                 slots.iter().map(|(index, name, id)| PlacedFace { path: path.clone(), index: *index, postscript_name: name.clone(), id: *id })
             })
             .collect();
-        let index = IndexRef { files: &files, first_seen: &self.first_seen, placed: &placed, replaced: &replaced };
+        let index = IndexRef { files: &files, installed: &self.installed_list, first_seen: &self.first_seen, placed: &placed, replaced: &replaced };
         match cache::write_parts(path, &index) {
             Ok(()) => {
                 self.dirty = false;

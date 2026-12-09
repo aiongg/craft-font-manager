@@ -50,7 +50,7 @@ impl Synthetic {
                 files.push(Arc::new(copy));
             }
         }
-        let built = Arc::new(Snapshot::build(snapshot.generation, &snapshot.roots, files));
+        let built = Arc::new(Snapshot::build(snapshot.generation, &snapshot.roots, Arc::clone(&snapshot.installed), files));
         self.built = Some((snapshot.generation, Arc::clone(&built)));
         built
     }

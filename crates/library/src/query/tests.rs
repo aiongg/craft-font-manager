@@ -156,7 +156,7 @@ impl Synthetic {
     /// on a day within 90 days of [`TODAY`].
     fn snapshot(&self, generation: u64, mut keep: impl FnMut(usize) -> bool) -> Snapshot {
         let files = self.files.iter().enumerate().filter(|(i, _)| keep(*i)).map(|(_, f)| Arc::clone(f));
-        let mut snapshot = Snapshot::build(generation, &self.roots, files);
+        let mut snapshot = Snapshot::build(generation, &self.roots, Arc::default(), files);
         for face in &mut snapshot.faces {
             face.added_day = TODAY - (face.id.0 % 90) as u32;
         }

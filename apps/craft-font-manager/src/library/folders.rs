@@ -94,7 +94,7 @@ mod tests {
                 Arc::new(read_file(&at).expect("a font"))
             })
             .collect();
-        Snapshot::build(1, &[root.to_path_buf()], entries)
+        Snapshot::build(1, &[root.to_path_buf()], Arc::default(), entries)
     }
 
     #[test]

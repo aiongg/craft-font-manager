@@ -132,7 +132,8 @@ pub struct ActivationIndex {
 }
 
 impl ActivationIndex {
-    /// The index of `snapshot`, with each face's state from `state`.
+    /// The index of `snapshot`, with each face's state from `state`. A face with no copy in the
+    /// library is [`FaceActivity::Installed`]: activation never changes it.
     pub fn build(snapshot: &Snapshot, state: impl Fn(FaceId) -> FaceActivity) -> ActivationIndex {
         let families = snapshot
             .families
@@ -140,7 +141,7 @@ impl ActivationIndex {
             .map(|family| {
                 let mut counts = FamilyActivity::default();
                 for face in snapshot.faces_of(family) {
-                    counts.add(state(face.id));
+                    counts.add(if face.in_library() { state(face.id) } else { FaceActivity::Installed });
                 }
                 counts
             })
@@ -158,11 +159,15 @@ impl ActivationIndex {
         self.generation
     }
 
-    /// The family at `index` in [`Snapshot::families`] of `snapshot`; all inactive when the index
-    /// belongs to another generation.
+    /// The family at `index` in [`Snapshot::families`] of `snapshot`; when the index belongs to
+    /// another generation, its library faces are inactive and the others installed.
     pub fn family(&self, snapshot: &Snapshot, index: u32) -> FamilyActivity {
         if snapshot.generation != self.generation {
-            return FamilyActivity { faces: snapshot.families.get(index as usize).map_or(0, |f| f.faces.end - f.faces.start), ..Default::default() };
+            let mut counts = FamilyActivity::default();
+            for face in snapshot.families.get(index as usize).map(|f| snapshot.faces_of(f)).unwrap_or_default() {
+                counts.add(if face.in_library() { FaceActivity::Inactive } else { FaceActivity::Installed });
+            }
+            return counts;
         }
         self.families.get(index as usize).copied().unwrap_or_default()
     }

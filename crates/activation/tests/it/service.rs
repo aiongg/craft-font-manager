@@ -51,7 +51,7 @@ impl Setup {
     }
 
     fn snapshot(&self, files: Vec<FileEntry>) -> Arc<Snapshot> {
-        Arc::new(Snapshot::build(1, std::slice::from_ref(&self.library), files.into_iter().map(Arc::new)))
+        Arc::new(Snapshot::build(1, std::slice::from_ref(&self.library), Arc::default(), files.into_iter().map(Arc::new)))
     }
 
     /// The library's status with the library folder unavailable or not.
