@@ -162,6 +162,11 @@ impl Laid {
     }
 }
 
+/// The width of `sample` on one line at its size, in points.
+pub fn text_width(painter: &ContentPainterCx<'_>, sample: Sample<'_>) -> f32 {
+    lay_out(painter, &sample, sample.points, Breaks::LINE).size().x
+}
+
 /// The one layout of a sample's text: `sample` at `size` points, broken by `breaks`. Each
 /// sample's direction is its own text's, whatever the interface's.
 fn lay_out(painter: &ContentPainterCx<'_>, sample: &Sample<'_>, size: f32, breaks: Breaks) -> Laid {
