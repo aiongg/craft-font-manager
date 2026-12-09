@@ -71,9 +71,9 @@ Status: **Done** works today and stays in 1.0 (its screens are being redesigned)
 | Search names, styles, designers, foundries, tags (several words) | Done |
 | Search also lists matching collections, tags and folders | Done |
 | Filter column beside the list | Done |
-| Filter by source | In progress |
+| Filter by source | Done |
 | Filter by activation status | Done |
-| Filter by category (several at once) | In progress |
+| Filter by category (several at once) | Done |
 | One Language filter (languages and scripts): fonts that can draw it; the sample text switches to it | In progress |
 | Properties: variable, monospaced, has italics, number of styles | In progress |
 | Properties: small capitals, stylistic sets, oldstyle figures, tabular figures, fractions, discretionary ligatures, swashes | 1.0 |
@@ -113,7 +113,7 @@ Status: **Done** works today and stays in 1.0 (its screens are being redesigned)
 | Facts: designer, foundry, version, scripts, added, looks | Done |
 | Styles list with a sample and activation per style | Done |
 | File details: path, size, format, PostScript name | Done |
-| Show file in folder; copy family name | 1.0 |
+| Show file in folder; copy family name | In progress |
 | Copies of the same font, each with its folder | In progress |
 | Licence text and URL from the font | 1.x |
 | Language support list | 1.x |
