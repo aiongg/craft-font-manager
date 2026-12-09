@@ -1,9 +1,15 @@
 //! The window's body as three panes: the sidebar at the reading start, the families in the
 //! middle and the details pane at the reading end, each at the width the user drags it to.
+//!
+//! In a body too narrow for all of them, regions give way in this order: the filter column, the
+//! details pane, then the sidebar, so the families keep at least a dock column's width. A region
+//! that gave way comes back when the body widens; the user's own show and hide choices stay as
+//! they were. The rail's sidebar button then shows the sidebar over the families' start.
 
-use craft::behavior::Axis;
 use craft::behavior::dock::SplitSize;
+use craft::behavior::{Axis, Flow};
 use craft::egui::{Id, Rect, Ui, vec2};
+use craft::i18n::Direction;
 use craft::settings::SharedSettings;
 use craft::ui::contract::{PaneEdge, Props as _, ShellPane, ShowContainer as _, SizeLimits, Sizing};
 use craft::ui::docking::SplitArea;
@@ -14,16 +20,110 @@ use craft::ui::runtime::env::Env;
 use craft::ui::shell::ShellRegion;
 use craft::ui::style::SurfaceKind;
 
+use super::{Library, Place};
 use crate::prefs::Prefs;
 use crate::words::LibraryWords;
 
 /// Which of the side panes show this frame; the middle always does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
     pub sidebar: bool,
+    /// The sidebar shows over the families' start, for want of room beside them.
+    pub sidebar_over: bool,
+    /// The filter column shows beside the families.
+    pub filters: bool,
     pub details: bool,
     /// The details pane shows the comparison.
     pub comparing: bool,
+}
+
+/// What the body's width left room for in the last frame.
+#[derive(Debug)]
+pub struct Room {
+    shown: Shown,
+    /// The body has room for the sidebar beside the families.
+    sidebar_fits: bool,
+    /// The place the rail's button opened the sidebar over the families in; it closes when the
+    /// place changes or the sidebar fits beside them again.
+    over: Option<Place>,
+}
+
+impl Room {
+    /// Whether the rail's button opened the sidebar over the families.
+    pub(super) fn opened_over(&self) -> bool {
+        self.over.is_some()
+    }
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Room { shown: Shown::default(), sidebar_fits: true, over: None }
+    }
+}
+
+impl Library {
+    /// Fits the panes the user shows into the body `ui` lays out, and keeps what fits for this
+    /// frame's commands and families. Call once per frame, before [`panes`].
+    pub fn fit_panes(&mut self, ui: &Ui) -> Shown {
+        if self.room.over.as_ref().is_some_and(|place| *place != self.place) {
+            self.room.over = None;
+        }
+        let (shown, sidebar_fits) = fit(ui, &self.settings, self.panes_shown());
+        if sidebar_fits {
+            self.room.over = None;
+        }
+        self.room.shown = shown;
+        self.room.sidebar_fits = sidebar_fits;
+        shown
+    }
+
+    /// Whether the filter column shows beside the families: the user shows it and it fits.
+    pub(crate) fn filter_column_shown(&self) -> bool {
+        self.room.shown.filters
+    }
+
+    /// Whether the sidebar shows, beside or over the families.
+    pub fn sidebar_shown(&self) -> bool {
+        self.room.shown.sidebar || self.room.shown.sidebar_over
+    }
+
+    /// The rail's sidebar button: shows or hides the sidebar beside the families, saved; in a body
+    /// with no room for it there, shows or hides it over them instead, and saves nothing.
+    pub(crate) fn toggle_sidebar(&mut self) {
+        if self.room.sidebar_fits {
+            self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
+        } else {
+            self.room.over = if self.room.over.is_some() { None } else { Some(self.place.clone()) };
+        }
+    }
+}
+
+/// What of `want` fits in the body `ui` lays out, and whether the sidebar would fit beside the
+/// families. The filter column gives way first, then the details pane, then the sidebar, each
+/// when the families would be narrower than a dock column beside it.
+fn fit(ui: &Ui, settings: &SharedSettings<Prefs>, want: Shown) -> (Shown, bool) {
+    let column = Env::of(ui).tokens.size.dock.column;
+    let room = ui.available_width();
+    let (sidebar, details) = {
+        let prefs = settings.lock();
+        let prefs = prefs.get();
+        let (start, least, most) = sidebar_widths(column);
+        let sidebar = prefs.sidebar.width.unwrap_or(start).clamp(least, most);
+        let (start, least, most) = details_widths(column, room);
+        (sidebar, prefs.details.width.unwrap_or(start).clamp(least, most))
+    };
+    let sidebar_fits = room >= sidebar + column;
+    let middle = |shown: &Shown| room - if shown.sidebar { sidebar } else { 0.0 } - if shown.details { details } else { 0.0 };
+    let mut shown = want;
+    if shown.filters && middle(&shown) < column + super::filters::width(column, middle(&shown)) {
+        shown.filters = false;
+    }
+    if shown.details && middle(&shown) < column {
+        shown.details = false;
+    }
+    shown.sidebar &= sidebar_fits;
+    shown.sidebar_over = want.sidebar_over && !sidebar_fits;
+    (shown, sidebar_fits)
 }
 
 /// The bodies of the two splits: the outer one puts the details pane after the rest, the inner
@@ -74,7 +174,7 @@ pub fn panes<S>(
     mut details: impl FnMut(&mut Ui, &mut S),
 ) {
     if !shown.details {
-        rest(ui, settings, shown.sidebar, state, &mut sidebar, &mut middle);
+        rest(ui, settings, shown, state, &mut sidebar, &mut middle);
         return;
     }
     let env = Env::of(ui);
@@ -112,7 +212,7 @@ pub fn panes<S>(
                         .show(ui, |ui, _| details(ui, state));
                 }
                 _ => {
-                    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| rest(ui, settings, shown.sidebar, state, &mut sidebar, &mut middle));
+                    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| rest(ui, settings, shown, state, &mut sidebar, &mut middle));
                 }
             }
         }
@@ -131,25 +231,31 @@ pub fn panes<S>(
     }
 }
 
-/// The sidebar, when it shows, beside the middle.
+/// The sidebar, when it shows, beside the middle or over its start.
 fn rest<S>(
     ui: &mut Ui,
     settings: &SharedSettings<Prefs>,
-    with_sidebar: bool,
+    shown: Shown,
     state: &mut S,
     sidebar: &mut impl FnMut(&mut Ui, &mut S),
     middle: &mut impl FnMut(&mut Ui, &mut S),
 ) {
-    if !with_sidebar {
-        let rect = ui.available_rect_before_wrap();
-        show_middle(ui, rect, state, middle);
-        return;
-    }
     let env = Env::of(ui);
     let words = env.words::<LibraryWords>().clone();
     let column = env.tokens.size.dock.column;
     let (start, least, most) = sidebar_widths(column);
     let width = settings.lock().get().sidebar.width.unwrap_or(start).clamp(least, most);
+    if !shown.sidebar {
+        let rect = ui.available_rect_before_wrap();
+        show_middle(ui, rect, state, middle);
+        if shown.sidebar_over {
+            // Drawn after the families, so it lies on them and takes the presses on its surface.
+            let (over, _) = Flow::new(rect, env.direction == Direction::Rtl).take_start(width.min(rect.width()));
+            let pane = ShellPane::new("library").edge(PaneEdge::Start).extent(over.width()).at(over);
+            ShellRegion::chrome(pane).senses_surface().label(words.sidebar.clone()).show(ui, |ui, _| sidebar(ui, state));
+        }
+        return;
+    }
     let limits = move |pane: &Pane| match pane {
         Pane::Sidebar => SizeLimits::new(vec2(least, 0.0), vec2(most, SizeLimits::BOUND)),
         _ => SizeLimits::at_least(vec2(column, 0.0)),

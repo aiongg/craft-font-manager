@@ -1,26 +1,28 @@
 //! The preview toolbar over the families, in two lines: the sample text, its presets, the sample
 //! size and the counts (or how far the library has read its folders); then the filter column's
-//! switch, the layout, compare mode, and the samples' alignment and colours. With two or more
-//! families selected, the selection bar sits under it.
+//! switch, the layout, compare mode, and the samples' alignment and colours. While a filter is
+//! set, a chip for each of its choices and Clear All sit under it; with two or more families
+//! selected, the selection bar sits under those.
 
 use craft::behavior::IconId;
 use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
-use craft::ui::buttons::{Button, IconButton, ToggleButton};
+use craft::ui::buttons::{Button, IconButton, Link, ToggleButton};
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, Trigger};
+use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, Trigger, clicked};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Row;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
+use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
 use craft::ui::text::{NumberField, TextField};
 use craft::ui::value_drag::Slider;
 
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, Request};
-use super::view::{SIZES, faces_of};
+use super::view::{SIZES, faces_of, families_id};
 use super::{Action, Library, Place, samples};
 use crate::prefs::{Layout, LibraryView, SampleAlign};
 use crate::words::LibraryWords;
@@ -39,7 +41,44 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         ToggleButton::command(LibraryCommand::Compare).icon(IconId::new("font_similar")).show(ui);
         sample_controls(ui, words, view);
     });
+    filter_chips(ui, library, words);
     selection_bar(ui, library, words);
+}
+
+/// The chips of the filters set, one per choice, each taking its choice out, then Clear All;
+/// nothing while no filter is set. Focus moves from a chip that goes to the next one, or to Clear
+/// All after the last, and to the families when the row goes.
+fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    if !library.view.filtered() {
+        return;
+    }
+    let chosen = super::filters::chosen(library, words);
+    let mut removed = None;
+    let mut clear = false;
+    Bar::new(words.filter_chips.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+        for (at, (choice, name)) in chosen.iter().enumerate() {
+            let chip = Button::new(name.clone())
+                .trailing_icon(IconId::new("close"))
+                .description(words.remove_filter.as_str())
+                .id_salt(("filter-chip", format!("{choice:?}")));
+            let chip = if removed.is_some_and(|gone| gone + 1 == at) { chip.request_focus(FocusRequest::Take) } else { chip };
+            if chip.show(ui).clicked() {
+                removed = Some(at);
+            }
+        }
+        let all = Link::new(words.clear_all.clone());
+        let all = if removed.is_some_and(|gone| gone + 1 == chosen.len()) { all.request_focus(FocusRequest::Take) } else { all };
+        clear = clicked(&all.show(ui));
+    });
+    if let Some(at) = removed {
+        chosen[at].0.remove(&mut library.view.filters);
+    }
+    if clear {
+        library.clear_filters();
+    }
+    if !library.view.filtered() {
+        focus::request(ui.ctx(), FocusTarget::Id(families_id()));
+    }
 }
 
 /// The preview line: the sample text every family shows, the Samples menu of preset texts, the

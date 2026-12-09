@@ -544,8 +544,6 @@ craft::ui::words! {
         main_chinese: "fontLibrary.mainChinese" = "Chinese";
         main_korean: "fontLibrary.mainKorean" = "Korean";
         no_main_script: "fontLibrary.noMainScript" = "No main script";
-        /// `{filters}` the script and category shown, such as "Greek · Serif".
-        filter_notice: template "fontLibrary.filterNotice" = "Showing {filters} fonts";
         clear_filters: "fontLibrary.clearFilters" = "Clear Filters";
         hidden_families: count "fontLibrary.hiddenFamilies" = "{n} symbol, maths or emoji font hidden" | "{n} symbol, maths and emoji fonts hidden";
         shown_now: count "fontLibrary.shownNow" = "{n} family shown" | "{n} families shown";
@@ -583,6 +581,11 @@ craft::ui::words! {
         property_variable: "fontLibrary.propertyVariable" = "Variable";
         property_monospaced: "fontLibrary.propertyMonospaced" = "Monospaced";
         property_italics: "fontLibrary.propertyItalics" = "Has italics";
+        // Task A3, the chips of the filters set, above the families.
+        filter_chips: "fontLibrary.filterChips" = "Filters set";
+        /// A filter chip's description; its name is the filter's.
+        remove_filter: "fontLibrary.removeFilter" = "Remove this filter";
+        clear_all: "fontLibrary.clearAll" = "Clear All";
     }
 }
 
