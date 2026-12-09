@@ -12,7 +12,8 @@ use craft::font_manager::Tab;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Link;
 use craft::ui::contract::{
-    Bind, CollectionEvent, Gap, ListDrag, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction, announce,
+    Bind, CollectionEvent, Gap, LeadSource, ListDrag, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction,
+    announce,
 };
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
@@ -234,6 +235,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
     let comparing = library.comparing();
     let compared: Vec<FamilyKey> = if comparing { library.compare.members().iter().map(|m| m.family.clone()).collect() } else { Vec::new() };
+    let pane_closed = !comparing && library.details_family().is_none();
     let dragged = Arc::clone(&snapshot);
     let shape = Shape::of(&StyleCx::of_env(ui.ctx(), &env), view.layout, ui.available_width(), view.size);
     let grid = TileGrid::new(words.families.clone())
@@ -287,6 +289,15 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     // The grid activates on a double click's second press, before egui counts the double click on
     // its release, so the click count comes from the grid: 0 for Enter.
     let double_click = out.response.activation_clicks >= 2;
+    // A click that would open the closed details pane holds it back for the double-click time:
+    // the pane takes room from the families, and would move them from under the second click.
+    let clicked = out.response.events.iter().any(|event| matches!(event, CollectionEvent::Selection { by: LeadSource::Pointer, .. }));
+    if pane_closed
+        && clicked
+        && let Some(key) = library.details_family()
+    {
+        library.hold_details(ui.ctx(), key);
+    }
     super::compare::follow_families(ui.ctx(), library, &out.response.events);
     for event in &out.response.events {
         // A double click toggles the family's activation, and leaves the comparison as it was
@@ -294,6 +305,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         if let CollectionEvent::Activate(key) = event {
             if double_click {
                 library.undo_click(key);
+                library.details.held = None;
                 library.change_activation(&Target::Families(vec![key.clone()]), Change::Toggle);
             } else if comparing {
                 focus::request(ui.ctx(), FocusTarget::Id(super::compare::members_id()));

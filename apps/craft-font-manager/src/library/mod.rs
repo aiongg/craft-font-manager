@@ -336,9 +336,11 @@ impl Library {
         }
     }
 
-    /// The family the details pane shows: the place's lead, unless the user closed the pane on it.
+    /// The family the details pane shows: the place's lead, unless the user closed the pane on it or
+    /// a click on it holds the pane back.
     pub(crate) fn details_family(&self) -> Option<FamilyKey> {
-        self.shown_lead().filter(|key| self.details.closed_on.as_ref() != Some(key))
+        let held = self.details.held.as_ref().map(|(key, _)| key);
+        self.shown_lead().filter(|key| self.details.closed_on.as_ref() != Some(key) && held != Some(key))
     }
 
     /// Whether the place shown draws samples, so the sample bar and the sample size apply to it.
