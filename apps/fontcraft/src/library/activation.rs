@@ -59,7 +59,7 @@ impl Setup {
     /// Activation that changes nothing, with its ledger in a scratch folder that goes when the
     /// worker does.
     fn disabled(places: Places, installed: Arc<Catalog>, store_dir: Option<PathBuf>) -> Setup {
-        let scratch = Scratch(std::env::temp_dir().join(format!("craft-font-manager-activation-{}", std::process::id())));
+        let scratch = Scratch(std::env::temp_dir().join(format!("fontcraft-activation-{}", std::process::id())));
         Setup {
             os: Box::new(Disabled),
             dir: scratch.0.clone(),

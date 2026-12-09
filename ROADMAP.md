@@ -1,6 +1,6 @@
-# Craft Font Manager roadmap
+# FontCraft roadmap
 
-Craft Font Manager is a font manager for designers and typographers who want to find fonts, understand what is in a font, and compare fonts, including with OpenType features on and off. You keep fonts in your own folders, preview them in your own text, sort them into collections and tags, and switch them on only when you need them. It targets macOS, Windows and Linux.
+FontCraft is a font manager for designers and typographers who want to find fonts, understand what is in a font, and compare fonts, including with OpenType features on and off. You keep fonts in your own folders, preview them in your own text, sort them into collections and tags, and switch them on only when you need them. It targets macOS, Windows and Linux.
 
 **Stage:** pre-1.0.
 

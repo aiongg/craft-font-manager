@@ -3,8 +3,8 @@
 //! with the CJK interface faces cut to the characters those catalogs use. Either one unset gives
 //! an empty table: the interface then shows in English, drawn with egui's and the system's fonts.
 
-/// The app's catalog name in craft-i18n (`locales/<locale>/craft-font-manager.tsv`).
-const CATALOG: &str = "craft-font-manager";
+/// The app's catalog name in craft-i18n (`locales/<locale>/fontcraft.tsv`).
+const CATALOG: &str = "fontcraft";
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");

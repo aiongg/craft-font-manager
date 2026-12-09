@@ -63,11 +63,11 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119
 ## This repository
 <!-- craft-agents:end -->
 
-Craft Font Manager is the Craft App Suite's font app: a native Rust app on the craft-libs
+FontCraft is the Craft App Suite's font app: a native Rust app on the craft-libs
 framework (egui). It lists the fonts the suite's apps see (the system's and the suite's font
 store), and installs and removes fonts from the Google Fonts and Noto collections in the font
-store. The product name is **Craft Font Manager** in user-facing text; machine names are the
-binary, the settings folder `craft-font-manager` and the app id `ai.storyteller.craft-font-manager`.
+store. The product name is **FontCraft** in user-facing text; machine names are the
+binary, the settings folder `fontcraft` and the app id `ai.storyteller.fontcraft`.
 No Tauri, Electron or webview shells.
 
 Shared code lives in [craft-libs](https://github.com/storytold/craft-libs); its
@@ -77,10 +77,10 @@ also shows. Changes to the panel, its strings, the download consent or its tests
 craft-libs (`crates/font-manager`).
 
 ```text
-apps/craft-font-manager    package craft-font-manager-app, binary craft-font-manager
+apps/fontcraft             package fontcraft, binary fontcraft
   build.rs                 craft-i18n catalogs (CRAFT_I18N_DIR), craft-fonts faces (CRAFT_FONTS_DIR)
   src/main.rs              --version, --deactivate-all, window spec and placement, app runner
-  src/app.rs               FontManager (ShellApp): the Host, settings, appearance, and the AppShell
+  src/app.rs               FontCraft (ShellApp): the Host, settings, appearance, and the AppShell
                            over the Views
   src/fonts.rs             FontsView: FontsPanel over the font catalog and the suite's font store
   src/library/             the library in the window: state and actions (mod.rs), commands,
@@ -105,7 +105,7 @@ crates/os-macos            craft-font-os-macos-shim: the CoreText calls
   `ShellApp::output` runs them. Their labels come from the catalogs through the Host.
 - A new view is a field of `Views` with its own module, shown by the `AppShell` in `app.rs`;
   `layout::panes` splits its body into three panes. App settings are fields of `Prefs`, one
-  `config.toml` section each. Strings go in the app's catalog, `craft-font-manager.tsv`.
+  `config.toml` section each. Strings go in the app's catalog, `fontcraft.tsv`.
 - `unsafe` is allowed only in crates/os-macos; the workspace forbids it.
 - Nothing is downloaded at startup, and downloads need the user's consent; craft-font-store and
   the panel enforce this. The app adds no network use of its own and names no preview service.

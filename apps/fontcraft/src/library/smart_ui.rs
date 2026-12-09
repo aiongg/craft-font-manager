@@ -632,7 +632,7 @@ mod tests {
         assert_eq!(draft.rules(), filter.rules);
         assert_eq!(draft.rules()[1].field, Field::Other("optical-size".to_owned()));
 
-        let dir = std::env::temp_dir().join(format!("craft-font-manager-smart-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fontcraft-smart-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut store = MarksStore::open(&dir);
         let id = store.create_filter(&filter.name, filter.all, filter.rules.clone()).expect("the filter is created");

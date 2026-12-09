@@ -66,7 +66,7 @@ impl SuiteLook {
     /// Follows the suite folder on a worker thread, which repaints `ctx` when the selection changes.
     pub fn open(ctx: &Context) -> Self {
         let wake = ctx.clone();
-        let options = StoreOptions::new(format!("craft-font-manager {}", env!("CARGO_PKG_VERSION")));
+        let options = StoreOptions::new(format!("fontcraft {}", env!("CARGO_PKG_VERSION")));
         let watch = SuiteWatch::open(&SuiteDir::resolve(false), options, move || wake.request_repaint());
         SuiteLook { client: SuiteClient::new(watch), defaults: defaults(), built_for: None, root: RootEnv::new() }
     }

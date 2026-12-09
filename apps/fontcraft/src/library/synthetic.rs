@@ -1,5 +1,5 @@
 //! A debug build's stand-in for a large library, for checking how the views scale: with
-//! `CRAFT_FONT_MANAGER_SYNTHETIC_FACES=<n>` the library's faces are repeated, under new ids and
+//! `FONTCRAFT_SYNTHETIC_FACES=<n>` the library's faces are repeated, under new ids and
 //! numbered family names, until it holds about `n` faces. The copies point at the real files, so
 //! their samples load.
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use craft_font_library::{FaceId, FileEntry, Snapshot};
 
 /// The environment variable that asks for the stand-in.
-const VARIABLE: &str = "CRAFT_FONT_MANAGER_SYNTHETIC_FACES";
+const VARIABLE: &str = "FONTCRAFT_SYNTHETIC_FACES";
 
 /// An odd constant that spreads the round number over every bit of a copy's id.
 const MIX: u128 = 0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835;

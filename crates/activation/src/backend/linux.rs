@@ -9,7 +9,7 @@ use craft::font_catalog::{FontEnv, fontconfig_dirs};
 use crate::backend::{Artifact, FileJob, OsError, OsFonts};
 
 /// The folder of our links, under the user's `fonts` folder.
-const FOLDER: &str = "craft-font-manager";
+const FOLDER: &str = "fontcraft";
 /// Longest file name part of a link name; link names must stay below the 255-byte limit.
 const MAX_NAME: usize = 200;
 
@@ -26,7 +26,7 @@ impl Linux {
         Self::new(FontEnv::from_process())
     }
 
-    /// The backend for `env`: its link folder is `$XDG_DATA_HOME/fonts/craft-font-manager`, with
+    /// The backend for `env`: its link folder is `$XDG_DATA_HOME/fonts/fontcraft`, with
     /// `~/.local/share` when `XDG_DATA_HOME` is unset or relative.
     pub fn new(env: FontEnv) -> Self {
         let data = env.xdg_data_home.clone().filter(|p| p.is_absolute()).or_else(|| env.home.as_ref().map(|h| h.join(".local/share")));
@@ -227,7 +227,7 @@ mod tests {
         let j = job(&t.0, "Hack Regular?.ttf");
         let a = b.artifact(&j).unwrap();
         assert_eq!(a, b.artifact(&j).unwrap());
-        assert_eq!(link_of(&a), t.0.join("data/fonts/craft-font-manager/0123456789abcdef-Hack_Regular_.ttf"));
+        assert_eq!(link_of(&a), t.0.join("data/fonts/fontcraft/0123456789abcdef-Hack_Regular_.ttf"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::ids::MarkId;
 use crate::FaceId;
 
 /// The settings folder name of the library data, beside the app's own.
-pub const LIBRARY_ID: &str = "craft-font-manager-library";
+pub const LIBRARY_ID: &str = "fontcraft-library";
 
 /// Unix seconds.
 pub type Time = u64;
