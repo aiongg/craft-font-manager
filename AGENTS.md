@@ -86,8 +86,10 @@ apps/craft-font-manager    package craft-font-manager-app, binary craft-font-man
   src/library/             the library in the window: state and actions (mod.rs), commands,
                            shell bars (topbar.rs, rail.rs, samplebar.rs), panes (layout.rs),
                            sidebar, body (view.rs), rows and cards (cards.rs), toolbar,
-                           details pane, marks_ui.rs,
-                           smart_ui.rs, faces.rs, samples.rs, activation(_ui).rs, styles.rs
+                           details pane (details.rs; preview tabs in tabs/, their shared
+                           state in preview.rs), glyphs.rs, compare.rs, features_ui.rs,
+                           facts_cache.rs, marks_ui.rs, smart_ui.rs, faces.rs, samples.rs,
+                           activation(_ui).rs, styles.rs
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/menus.rs             the menu bar: craft-menu's model over the commands, native on macOS
   src/prefs.rs             Prefs: config.toml through craft-settings
