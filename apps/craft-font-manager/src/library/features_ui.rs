@@ -1,23 +1,24 @@
-//! The Features button and its popover: the OpenType features the face of a preview has, grouped,
-//! each a switch that writes into the preview state's `features`, beside a sample of what the
-//! feature changes in the face, drawn without and with it. The details tabs that draw samples
-//! place the button in their header with [`button`].
+//! The OpenType features of a face, grouped, each a checkbox that writes into the preview state's
+//! `features`, beside a sample of what the feature changes in the face, drawn without and with it.
+//! The Features tab lists them; compare mode has them in a popover; the other preview tabs
+//! summarise the ones on with [`on_line`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft::behavior::ColumnWidth;
 use craft::egui::{Id, Pos2, Rect, Ui};
-use craft::ui::buttons::Button;
-use craft::ui::choice::Switch;
+use craft::ui::buttons::{Button, Link};
+use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Gap, PopupKind, Props as _, Scroll, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::fonts::FontRef;
 use craft::ui::layout::{GridFit, empty_cell};
-use craft::ui::layout_components::{Grid, Stack};
+use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Label;
+use craft::ui::sections::Section;
 use craft::ui::style::{DataColor, TypeRole};
 use craft_font_library::{FaceFacts, FaceId, FamilyKey, Snapshot};
 
@@ -204,20 +205,77 @@ fn group_title(words: &LibraryWords, group: Group) -> Label {
     .clone()
 }
 
-/// Places the Features button in the header of a tab that draws samples of the family `key`. Its
-/// popover lists the features of the style the preview shows and writes the choices into
-/// `preview.features`. The button is disabled while the face's tables are being read and when it
-/// has no feature to turn on.
-pub fn button(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
+/// The features the face `preview` shows of the family `key` has, by group and tag; none while
+/// the face's tables are being read.
+pub fn face_entries(library: &Library, key: &FamilyKey, preview: &Preview) -> Vec<Entry> {
     let snapshot = &library.snapshot;
     let face = snapshot.family(key).and_then(|family| preview.face.and_then(|id| snapshot.face(id)).or_else(|| sample_face(snapshot, family)));
-    let list = match face.map(|face| (face.id, library.facts.get(snapshot, face))) {
+    match face.map(|face| (face.id, library.facts.get(snapshot, face))) {
         Some((face, Facts::Ready(facts))) => entries(face, &facts),
         _ => Vec::new(),
-    };
-    let id = ui.scope_id().with(("features-popover", key));
-    let faces = SampleFaces { snapshot, loader: &library.faces };
-    control(ui, words, id, &list, &mut preview.features, &faces);
+    }
+}
+
+/// Under the header of a tab that draws samples: "Features on: Fractions, Small capitals" and a
+/// Clear link, when any feature is on. Nothing when none is.
+pub fn on_line(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &FamilyKey, preview: &mut Preview) {
+    let on: Vec<Tag> = preview.features.iter().filter(|&(_, &value)| value != 0).map(|(&tag, _)| tag).collect();
+    if on.is_empty() {
+        return;
+    }
+    let list = face_entries(library, key, preview);
+    let names: Vec<String> = on
+        .iter()
+        .map(|&tag| match list.iter().find(|entry| entry.tag == tag) {
+            Some(entry) => name_of(words, entry).as_str().to_owned(),
+            None => String::from_utf8_lossy(&tag).into_owned(),
+        })
+        .collect();
+    let mut clear = false;
+    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
+        Text::new(words.features_on.fill(&[("names", &names.join(", "))])).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        clear = Link::new(words.clear_selection.clone()).show(ui).clicked();
+    });
+    if clear {
+        preview.features.clear();
+    }
+}
+
+/// The Features tab's columns: the checkbox with its name, the tag, the sample.
+const TAB_COLUMNS: [ColumnWidth; 3] = [ColumnWidth::Content, ColumnWidth::Content, ColumnWidth::Content];
+
+/// The Features tab's body: each group of `list` under its title, a row to a feature, writing the
+/// choices into `features`. The samples are drawn in `faces`.
+pub fn tab_body(ui: &mut Ui, words: &LibraryWords, list: &[Entry], features: &mut BTreeMap<Tag, u32>, faces: &SampleFaces<'_>) {
+    let mut start = 0;
+    while start < list.len() {
+        let group = list[start].group;
+        let end = start + list[start..].iter().take_while(|entry| entry.group == group).count();
+        Section::new(group_title(words, group)).initially_open(true).id_salt(group as u8).show(ui, |ui, _| {
+            Grid::new(&TAB_COLUMNS).fit(GridFit::Fixed).gap(Gap::Item).show(ui, |ui, _| {
+                for entry in &list[start..end] {
+                    let on = is_on(features, entry.tag);
+                    if let Some(&now) = Checkbox::new(Bind::given(on)).label(name_of(words, entry)).show(ui).value() {
+                        set(features, entry.tag, now);
+                    }
+                    Text::new(String::from_utf8_lossy(&entry.tag).into_owned()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                    match &entry.sample {
+                        Some(sample) => sample_picture(ui, faces, sample, entry.tag, ThumbSize::Medium),
+                        None => empty_cell(ui),
+                    }
+                }
+            });
+        });
+        start = end;
+    }
+}
+
+/// A feature's sample as a picture of `size`.
+fn sample_picture(ui: &mut Ui, faces: &SampleFaces<'_>, sample: &(String, FaceId), tag: Tag, size: ThumbSize) {
+    // Decorative: the checkbox or switch beside it carries the name.
+    Picture::painter("", ThumbAspect::from_ratio(SAMPLE_ASPECT), |cx, rect| paint_sample(cx, rect, faces, sample, tag))
+        .extent(PictureSize::Thumb(size))
+        .show(ui);
 }
 
 /// The library's faces, which the popover draws its samples in.
@@ -226,7 +284,7 @@ pub struct SampleFaces<'a> {
     pub loader: &'a FaceLoader,
 }
 
-/// The popover's columns: the switches with their names, and the samples.
+/// The popover's columns: the checkboxes with their names, and the samples.
 const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::Content];
 /// A sample's width, as a multiple of its height: room for a short sample twice and the arrow
 /// between them.
@@ -292,19 +350,12 @@ pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], featur
                             previous = Some(entry.group);
                         }
                         let on = is_on(features, entry.tag);
-                        let switch = Switch::new(Bind::given(on)).label(name_of(words, entry)).description(String::from_utf8_lossy(&entry.tag));
-                        if let Some(&now) = switch.show(ui).value() {
+                        let check = Checkbox::new(Bind::given(on)).label(name_of(words, entry)).description(String::from_utf8_lossy(&entry.tag));
+                        if let Some(&now) = check.show(ui).value() {
                             set(features, entry.tag, now);
                         }
                         match &entry.sample {
-                            // Decorative: the switch beside it carries the name.
-                            Some(sample) => {
-                                Picture::painter("", ThumbAspect::from_ratio(SAMPLE_ASPECT), |cx, rect| {
-                                    paint_sample(cx, rect, faces, sample, entry.tag)
-                                })
-                                .extent(PictureSize::Thumb(ThumbSize::Small))
-                                .show(ui);
-                            }
+                            Some(sample) => sample_picture(ui, faces, sample, entry.tag, ThumbSize::Small),
                             None => empty_cell(ui),
                         }
                     }

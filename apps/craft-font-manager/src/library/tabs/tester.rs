@@ -63,7 +63,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let mut back_to = None;
     Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
         face = super::style_select(ui, words.tester_style.clone(), &faces, first, preview);
-        features_ui::button(ui, library, words, key, preview);
         SliderField::new(words.size.clone(), Bind::bound(&mut size), SIZES).unit_kind(UnitKind::Points).show(ui);
         // The closed select shows the alignment's icon alone; the list and the accessible value name it.
         let aligns = [
@@ -78,6 +77,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         let shown = Select::new(words.align.clone(), Bind::bound(&mut align), &aligns).look(SelectLook::Fitted).show(ui);
         back_to = Some(shown.response().id);
     });
+    features_ui::on_line(ui, library, words, key, preview);
     let size = (size as f32).clamp(*SIZES.start() as f32, *SIZES.end() as f32);
     if size != prefs.size || align != prefs.align {
         library.settings.lock().update(|all| {

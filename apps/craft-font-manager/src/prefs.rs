@@ -84,6 +84,8 @@ pub enum DetailsTab {
     Waterfall,
     /// Text typed to try the face.
     Tester,
+    /// The face's OpenType features.
+    Features,
     /// A variable family's axes.
     Variable,
 }
