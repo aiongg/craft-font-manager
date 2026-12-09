@@ -110,41 +110,28 @@ pub enum Sort {
     Styles,
 }
 
-/// How results are grouped: into runs of one category or one main script, each in the request's
-/// order ([`Results::groups`]).
+/// Which families a request keeps by where they stand in activation, as the families' badges
+/// say it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Grouping {
-    /// One run, no groups.
+pub enum Standing {
+    /// Every family.
     #[default]
-    None,
-    /// By [`Family::category`], in [`Category::ALL`] order.
-    Category,
-    /// By [`Family::primary_script`], in script-set order; families without one last.
-    Script,
+    Any,
+    /// Families with an active face ([`FamilyActivity::is_active`]).
+    Active,
+    /// Families with no active face that are not wholly installed ([`FamilyActivity::is_inactive`]).
+    Inactive,
+    /// Families with an installed copy of a face ([`View::Installed`]).
+    Installed,
 }
 
-/// What a group of results holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GroupKey {
-    /// Families of a category.
-    Category(Category),
-    /// Families whose main script is this ISO 15924 code; an empty code for those without one.
-    Script(&'static str),
+impl Standing {
+    /// Every standing, in the order a filter lists them.
+    pub const ALL: [Standing; 4] = [Standing::Any, Standing::Active, Standing::Inactive, Standing::Installed];
 }
 
-/// A run of results that share a [`GroupKey`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Group {
-    /// What the run's families share.
-    pub key: GroupKey,
-    /// Where it starts in [`Results::indices`].
-    pub start: usize,
-    /// How many families it holds; never 0.
-    pub count: usize,
-}
-
-/// What to show: a view, narrowed by a search, a script, a category and hiding the fonts not for
-/// text, in an order, maybe grouped. The default narrows nothing and shows every family.
+/// What to show: a view, narrowed by a search, a script, a category, a standing and hiding the
+/// fonts not for text, in an order. The default narrows nothing and shows every family.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Request {
     /// Which families to look at.
@@ -166,8 +153,8 @@ pub struct Request {
     /// Symbol, maths and emoji families show in the views that can hide them
     /// ([`View::can_hide_non_text`]). Asking for one of their categories shows them anyway.
     pub show_non_text: bool,
-    /// How results are grouped.
-    pub group: Grouping,
+    /// Only families of this standing in activation.
+    pub standing: Standing,
 }
 
 impl Default for Request {
@@ -180,7 +167,7 @@ impl Default for Request {
             script_covers: true,
             category: None,
             show_non_text: true,
-            group: Grouping::None,
+            standing: Standing::Any,
         }
     }
 }
@@ -194,6 +181,7 @@ struct Narrowing {
     category: Option<Category>,
     /// The view hides the families not for text, unless a category is asked for.
     hide: bool,
+    standing: Standing,
 }
 
 impl Narrowing {
@@ -206,6 +194,7 @@ impl Narrowing {
             covers: request.script_covers,
             category: request.category,
             hide: !request.show_non_text && request.view.can_hide_non_text(),
+            standing: request.standing,
         }
     }
 
@@ -248,6 +237,9 @@ pub struct FacetCounts {
     pub any_script: u32,
     /// Symbol, maths and emoji families the request hides ([`Request::show_non_text`]).
     pub hidden: u32,
+    /// Families of each standing, in [`Standing::ALL`] order, in the view, search, script and
+    /// category filters (hidden families left out): what choosing the standing shows.
+    pub standings: [u32; Standing::ALL.len()],
 }
 
 impl FacetCounts {
@@ -260,6 +252,11 @@ impl FacetCounts {
     pub fn script(&self, code: &str) -> u32 {
         self.scripts.iter().find(|(c, _)| c.eq_ignore_ascii_case(code)).map_or(0, |(_, n)| *n)
     }
+
+    /// The families of `standing`.
+    pub fn standing(&self, standing: Standing) -> u32 {
+        self.standings.get(standing as usize).copied().unwrap_or(0)
+    }
 }
 
 /// The families a [`Request`] found, as indices into [`Snapshot::families`] of the snapshot with
@@ -268,7 +265,6 @@ impl FacetCounts {
 pub struct Results {
     generation: u64,
     families: Arc<[u32]>,
-    groups: Arc<[Group]>,
 }
 
 impl Results {
@@ -280,12 +276,6 @@ impl Results {
     /// The indices into [`Snapshot::families`], in order; valid only for [`Results::generation`].
     pub fn indices(&self) -> &[u32] {
         &self.families
-    }
-
-    /// The runs of [`Results::indices`] that share a category or a main script, in order, when
-    /// the request grouped them; empty otherwise.
-    pub fn groups(&self) -> &[Group] {
-        &self.groups
     }
 
     /// How many families were found.
@@ -455,7 +445,7 @@ impl QueryEngine {
         let data = marks.data();
         self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         let bits = self.state.view(snapshot, data, view);
-        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into(), groups: Arc::from([]) }
+        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into() }
     }
 
     /// The families `request` finds in `snapshot` with `marks`.
@@ -463,15 +453,14 @@ impl QueryEngine {
         let data = marks.data();
         let marked_key = self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         let narrowing = Narrowing::of(request);
-        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort, narrowing, group: request.group };
+        let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort, narrowing };
         let words = words(&self.state.folder, &request.query);
         let last = self.last.take();
         let results = match last {
             Some(last) if last.key == key && last.words == words => last.results,
             Some(last) if last.key == key && narrows(&last.words, &words) => {
                 let found = self.state.narrow(&words, &last.results.families);
-                let groups = self.state.runs(&found, request.group);
-                Results { generation: snapshot.generation, families: found.into(), groups }
+                Results { generation: snapshot.generation, families: found.into() }
             }
             _ => self.state.evaluate(snapshot, data, request, &words),
         };
@@ -550,7 +539,6 @@ struct ResultKey {
     view: View,
     sort: Sort,
     narrowing: Narrowing,
-    group: Grouping,
 }
 
 /// What [`FacetCounts`] were counted for, besides the search.
@@ -612,48 +600,38 @@ impl State {
     }
 
     /// The families `request`'s view holds, matched by `words` and kept by its narrowing, in its
-    /// order within each of its groups.
+    /// order.
     fn evaluate(&mut self, snapshot: &Snapshot, data: &LibraryData, request: &Request, words: &[String]) -> Results {
-        let (generation, narrowing, sort, group) = (snapshot.generation, Narrowing::of(request), request.sort, request.group);
+        let (generation, narrowing, sort) = (snapshot.generation, Narrowing::of(request), request.sort);
         let mut found = self.searched(snapshot, data, &request.view, words);
-        let Some(library) = &self.library else { return Results { generation, families: Arc::from([]), groups: Arc::from([]) } };
-        found.retain(|&i| narrowing.keeps(&library.facet(i)));
+        let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return Results { generation, families: Arc::from([]) } };
+        found.retain(|&i| narrowing.keeps(&library.facet(i)) && stands(library, marked, narrowing.standing, i));
         match sort {
             Sort::Name => {}
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
             Sort::Styles => found.sort_by_key(|&i| (Reverse(library.facet(i).styles), i)),
         }
-        // A stable sort keeps the order within each group.
-        if group != Grouping::None {
-            found.sort_by_key(|&i| group_rank(group_key(group, &library.facet(i))));
-        }
-        let groups = self.runs(&found, group);
-        Results { generation, families: found.into(), groups }
-    }
-
-    /// The groups of `found`, which is in group order.
-    fn runs(&self, found: &[u32], group: Grouping) -> Arc<[Group]> {
-        let Some(library) = self.library.as_ref().filter(|_| group != Grouping::None) else { return Arc::from([]) };
-        let mut runs: Vec<Group> = Vec::new();
-        for (at, &i) in found.iter().enumerate() {
-            let key = group_key(group, &library.facet(i));
-            match runs.last_mut() {
-                Some(run) if run.key == key => run.count += 1,
-                _ => runs.push(Group { key, start: at, count: 1 }),
-            }
-        }
-        runs.into()
+        Results { generation, families: found.into() }
     }
 
     /// The [`FacetCounts`] of the families `view` holds that `words` match.
     fn facet_counts(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], narrowing: Narrowing) -> FacetCounts {
         let found = self.searched(snapshot, data, view, words);
-        let Some(library) = &self.library else { return FacetCounts::default() };
+        let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return FacetCounts::default() };
         let mut counts = FacetCounts::default();
         let mut scripts = [0u32; 128];
         // Families the view hides when no category is chosen.
         let mut hidden = 0;
-        for facet in found.iter().map(|&i| library.facet(i)) {
+        for &i in &found {
+            let facet = library.facet(i);
+            if narrowing.keeps(&facet) {
+                for (n, standing) in counts.standings.iter_mut().zip(Standing::ALL) {
+                    *n += u32::from(stands(library, marked, standing, i));
+                }
+            }
+            if !stands(library, marked, narrowing.standing, i) {
+                continue;
+            }
             if narrowing.script_keeps(&facet) {
                 if let Some(n) = counts.categories.get_mut(facet.category as usize) {
                     *n += 1;
@@ -778,20 +756,13 @@ impl State {
     }
 }
 
-/// The group a family with `facet` falls in.
-fn group_key(group: Grouping, facet: &Facets) -> GroupKey {
-    match group {
-        Grouping::Script => GroupKey::Script(script_codes().find(|(_, bit)| *bit == facet.primary_script).map_or("", |(code, _)| code)),
-        Grouping::Category | Grouping::None => GroupKey::Category(facet.category),
-    }
-}
-
-/// Where a group goes: categories in [`Category::ALL`] order, scripts in script-set order and
-/// families without a main script last.
-fn group_rank(key: GroupKey) -> u32 {
-    match key {
-        GroupKey::Category(category) => category as u32,
-        GroupKey::Script(code) => script_codes().position(|(c, _)| c == code).map_or(u32::MAX, |at| at as u32),
+/// Whether family `i` is of `standing`.
+fn stands(library: &Library, marked: &Marked, standing: Standing, i: u32) -> bool {
+    match standing {
+        Standing::Any => true,
+        Standing::Active => marked.active.get(i),
+        Standing::Inactive => marked.inactive.get(i),
+        Standing::Installed => library.installed.get(i),
     }
 }
 

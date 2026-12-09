@@ -532,8 +532,8 @@ craft::ui::words! {
         collection_count: template "fontLibrary.collectionCount" = "{installed}/{total}";
         /// The accessible name of `collection_count`.
         collection_count_name: template "fontLibrary.collectionCountName" = "{installed} of {total} families installed";
-        // Categories and main scripts: the toolbar's category select, the filter popover's
-        // grouping and hiding, the filter notice, group headers, details facts and smart filters.
+        // Categories and main scripts: the filter column's category and script filters and hiding,
+        // the filter notice, details facts and smart filters.
         category_filter: "fontLibrary.categoryFilter" = "Category";
         all_categories: "fontLibrary.allCategories" = "All categories";
         category_sans: "fontLibrary.categorySans" = "Sans serif";
@@ -550,10 +550,6 @@ craft::ui::words! {
         main_chinese: "fontLibrary.mainChinese" = "Chinese";
         main_korean: "fontLibrary.mainKorean" = "Korean";
         no_main_script: "fontLibrary.noMainScript" = "No main script";
-        group_by: "fontLibrary.groupBy" = "Group by";
-        group_none: "fontLibrary.groupNone" = "None";
-        group_category: "fontLibrary.groupCategory" = "Category";
-        group_script: "fontLibrary.groupScript" = "Main script";
         show_non_text: "fontLibrary.showNonText" = "Show symbol, maths and emoji fonts";
         script_covers: "fontLibrary.scriptCovers" = "Also fonts that support the script";
         /// `{filters}` the script and category shown, such as "Greek · Serif".
@@ -571,6 +567,12 @@ craft::ui::words! {
         compare_empty: "fontLibrary.compareEmpty" = "Click families in the list to compare them.";
         /// A family's place among the compared ones, in its tile's description; `{at}` and `{total}` numbers.
         compare_place: template "fontLibrary.comparePlace" = "In the comparison, {at} of {total}";
+        // The filter column beside the families: its sections, the standing filter's first row and
+        // its Clear filters link.
+        filters: "fontLibrary.filters" = "Filters";
+        show_section: "fontLibrary.showSection" = "Show";
+        show_all: "fontLibrary.showAll" = "All fonts";
+        clear_filters_link: "fontLibrary.clearFiltersLink" = "Clear filters";
     }
 }
 

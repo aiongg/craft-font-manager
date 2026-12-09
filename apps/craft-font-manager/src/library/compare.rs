@@ -662,7 +662,7 @@ fn sheet(ui: &mut Ui, library: &mut Library, words: &LibraryWords, pane: bool) {
     let layouts = [Entry::new(CompareLayout::Rows, words.compare_rows.clone()), Entry::new(CompareLayout::Columns, words.compare_columns.clone())];
     Bar::new(words.compare_controls.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         if !pane {
-            super::toolbar::sample_controls(ui, words, &mut library.view, None);
+            super::toolbar::sample_controls(ui, words, &mut library.view);
         }
         let id = ui.scope_id().with("compare-features");
         features_ui::control(ui, words, id, &list, &mut library.compare.features);

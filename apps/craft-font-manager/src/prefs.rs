@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use craft::settings::paths::{self, Portable, Probe, Rule};
 use craft::settings::{Location, Settings, SettingsStore, SharedSettings};
-use craft_font_library::{Category, Grouping, Sort};
+use craft_font_library::{Category, Sort, Standing};
 use serde::{Deserialize, Serialize};
 
 /// The settings folder's name, and the app's id in the Host.
@@ -167,8 +167,10 @@ pub struct LibraryView {
     pub category: String,
     /// Symbol, maths and emoji families show in All Fonts, the installed fonts and Recently Added.
     pub show_non_text: bool,
-    /// How the families are grouped under headers.
-    pub group: GroupBy,
+    /// Only families of this standing in activation show.
+    pub show: ShowFonts,
+    /// The filter column shows beside the families.
+    pub filter_column: bool,
 }
 
 impl LibraryView {
@@ -177,9 +179,9 @@ impl LibraryView {
         Category::from_id(&self.category)
     }
 
-    /// Whether the script or the category filter narrows the families.
+    /// Whether the script, category or standing filter narrows the families.
     pub fn filtered(&self) -> bool {
-        !self.script.trim().is_empty() || self.category().is_some()
+        !self.script.trim().is_empty() || self.category().is_some() || self.show != ShowFonts::All
     }
 }
 
@@ -197,7 +199,8 @@ impl Default for LibraryView {
             script_covers: false,
             category: String::new(),
             show_non_text: false,
-            group: GroupBy::default(),
+            show: ShowFonts::default(),
+            filter_column: true,
         }
     }
 }
@@ -239,25 +242,29 @@ pub enum SortBy {
     Styles,
 }
 
-/// How the library's families are grouped, as `config.toml` spells it.
+/// Which of the library's families show by where they stand in activation, as `config.toml`
+/// spells it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum GroupBy {
-    /// One list, no headers.
-    None,
-    /// Under a header per category.
+pub enum ShowFonts {
+    /// Every family.
     #[default]
-    Category,
-    /// Under a header per main script.
-    Script,
+    All,
+    /// Families with an active face.
+    Active,
+    /// Families with no active face that are not wholly installed.
+    Inactive,
+    /// Families installed on the computer.
+    Installed,
 }
 
-impl From<GroupBy> for Grouping {
-    fn from(group: GroupBy) -> Grouping {
-        match group {
-            GroupBy::None => Grouping::None,
-            GroupBy::Category => Grouping::Category,
-            GroupBy::Script => Grouping::Script,
+impl From<ShowFonts> for Standing {
+    fn from(show: ShowFonts) -> Standing {
+        match show {
+            ShowFonts::All => Standing::Any,
+            ShowFonts::Active => Standing::Active,
+            ShowFonts::Inactive => Standing::Inactive,
+            ShowFonts::Installed => Standing::Installed,
         }
     }
 }
