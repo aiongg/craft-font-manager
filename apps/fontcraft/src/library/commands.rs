@@ -94,7 +94,7 @@ pub enum LibraryCommand {
     OpenFont,
     /// Fold the filter column and the families away so the details pane fills the window beside
     /// the sidebar, or fold them back.
-    #[command(label = "Widen Details", icon = "maximize_2", default = "Cmd+Enter")]
+    #[command(label = "Widen Details", icon = "app_window", default = "Cmd+Enter")]
     WidenDetails,
     /// While the details pane is widened, show the family before the shown one in the list.
     #[command(label = "Previous Family", icon = "chevron_left", default = "Cmd+Up")]
