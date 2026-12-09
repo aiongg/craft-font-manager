@@ -599,16 +599,16 @@ fn face_of<'a>(snapshot: &'a Snapshot, family: &Family, member: &Member) -> Opti
     picked.or_else(|| sample_face(snapshot, family))
 }
 
-/// The text each member shows, as the view picks it ([`samples::Pick`]): the sample bar's when it
+/// The text each member shows, as the view picks it ([`samples::Pick`]): the preview toolbar's text when it
 /// has one; else a sentence in a script every member covers; else each member's own sample. A
 /// picked script, or a right-to-left script every member covers with right to left on, gives its
-/// sentence in place of the sample bar's.
+/// sentence in place of the toolbar's text.
 fn texts<'a>(view: &'a LibraryView, families: &[Option<&'a Family>]) -> Vec<&'a str> {
     let pick = Pick::of(view);
     let known = families.iter().flatten().map(|f| f.scripts).filter(|&scripts| scripts != 0);
     let common = known.reduce(|a, b| a & b).unwrap_or(0);
     if !view.sample.is_empty() {
-        // Counted as Latin, the sample bar's text stands unless the pick asks for a sentence.
+        // Counted as Latin, the toolbar's text stands unless the pick asks for a sentence.
         return vec![samples::for_family(&view.sample, common | SCRIPT_LATIN, "", pick); families.len()];
     }
     if common != 0 {
