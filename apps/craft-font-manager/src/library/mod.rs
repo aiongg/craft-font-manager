@@ -13,6 +13,7 @@ pub mod features_ui;
 #[cfg(test)]
 mod flow_tests;
 pub mod folders;
+mod glyphs;
 pub mod layout;
 pub mod marks_ui;
 pub mod preview;
@@ -95,6 +96,8 @@ pub enum Action {
     Marks(marks_ui::Request),
     /// Show the About dialog.
     About,
+    /// Put text from the Glyphs tab on the clipboard and say so.
+    CopyGlyph(String),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -184,6 +187,8 @@ pub struct Library {
     pub(crate) topbar: topbar::State,
     /// The families compared, and what the comparison's sheet keeps between frames.
     pub(crate) compare: compare::State,
+    /// What the details pane's Glyphs tab keeps between frames.
+    pub(crate) glyphs: glyphs::Glyphs,
 }
 
 impl Library {
@@ -223,6 +228,8 @@ impl Library {
         let faces = faces::FaceLoader::default();
         let wake = ctx.clone();
         let facts = facts_cache::FactsCache::new(faces.clone(), Arc::new(move || wake.request_repaint()));
+        let wake = ctx.clone();
+        let glyphs = glyphs::Glyphs::new(faces.clone(), Arc::new(move || wake.request_repaint()));
         Library {
             service,
             marks,
@@ -256,6 +263,7 @@ impl Library {
             details: details::State::default(),
             topbar: topbar::State::default(),
             compare,
+            glyphs,
         }
     }
 
@@ -415,6 +423,7 @@ impl Library {
                     // An About dialog that is open already stays as it is.
                     let _ = dialogs.open_unless_open(HostedAbout::new(info, Credits::new(Vec::new(), Vec::new(), 0)));
                 }
+                Action::CopyGlyph(text) => glyphs::copy(&self.repaint, words, &text),
             }
         }
     }

@@ -45,6 +45,8 @@ craft-font-activation = { path = "../../crates/activation" }
 craft-font-library = { path = "../../crates/library" }
 log = { workspace = true }
 serde = { workspace = true }
+# The Glyphs tab's character maps and glyph names.
+skrifa = { workspace = true }
 
 [dev-dependencies]
 # The headless window of the flow test.
