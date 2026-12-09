@@ -5,9 +5,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use craft::font_catalog::is_private_family;
 use serde::{Deserialize, Serialize};
 
-use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, ScannedFace, fold};
+use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, ScannedFace, fold};
 use crate::id::FaceId;
 use crate::scan::FileEntry;
 use crate::traits::{Traits, family_tags};
@@ -29,7 +30,25 @@ pub struct Family {
     pub scripts: u128,
     /// The own-character sample of its first face that has one ([`Traits::own_sample`]); empty when none.
     pub own_sample: Arc<str>,
+    /// Where the copies of its faces are.
+    pub origins: Origins,
 }
+
+impl Family {
+    /// Some face has a copy in one of the library's folders.
+    pub fn in_library(&self) -> bool {
+        self.origins.in_library()
+    }
+
+    /// Where it is installed from when none of its faces is in the library; `None` when one is.
+    pub fn installed_origin(&self) -> Option<Origin> {
+        self.origins.label()
+    }
+}
+
+/// The installed font files a snapshot reads besides the library's folders, each with where it
+/// came from.
+pub type Installed = HashMap<PathBuf, Origin>;
 
 /// A face whose file changed under it: the same path, index and PostScript name now has a new id.
 /// The user's marks on `old` move to `new`.
@@ -49,6 +68,9 @@ pub struct Snapshot {
     pub generation: u64,
     /// The library's folders in the user's order, which decides each face's preferred copy.
     pub roots: Vec<PathBuf>,
+    /// The installed files it was built with; those of [`Snapshot::files`] not in a root are
+    /// installed fonts, not the library's.
+    pub installed: Arc<Installed>,
     /// The scanned files, by path.
     pub files: Vec<Arc<FileEntry>>,
     /// Every face once, grouped by family ([`Family::faces`]).
@@ -58,15 +80,29 @@ pub struct Snapshot {
     /// The families by key.
     pub families: Vec<Family>,
     by_id: HashMap<FaceId, u32>,
+    /// Where each of `files` is.
+    file_origins: Vec<Origins>,
 }
 
 impl Snapshot {
-    /// The library of `files` found in `roots`. A face's preferred copy is in the first of `roots`
-    /// that holds one, then at the shortest path.
-    pub fn build(generation: u64, roots: &[PathBuf], files: impl IntoIterator<Item = Arc<FileEntry>>) -> Snapshot {
+    /// The library of `files` found in `roots`, with the installed fonts among them: a file in
+    /// `installed` and not in a root. A face's preferred copy is in the library when it has one
+    /// there: in the first of `roots` that holds one, then at the shortest path. Installed faces
+    /// with no copy in the library are left out when their family is a private system one
+    /// ([`is_private_family`]).
+    pub fn build(generation: u64, roots: &[PathBuf], installed: Arc<Installed>, files: impl IntoIterator<Item = Arc<FileEntry>>) -> Snapshot {
         let mut files: Vec<Arc<FileEntry>> = files.into_iter().collect();
         files.sort_by(|a, b| a.key.path.cmp(&b.key.path));
         let root_of = |path: &Path| roots.iter().position(|r| path.starts_with(r)).unwrap_or(roots.len());
+        let file_origins: Vec<Origins> = files
+            .iter()
+            .map(|f| {
+                let path = &f.key.path;
+                let origin = if root_of(path) < roots.len() { None } else { installed.get(path).copied() };
+                Origins::of(origin)
+            })
+            .collect();
+        let origin_of = |c: &FaceCopy| file_origins.get(c.file as usize).copied().unwrap_or_default();
 
         let mut groups: HashMap<FaceId, Vec<FaceCopy>> = HashMap::new();
         for (file, entry) in (0u32..).zip(&files) {
@@ -83,6 +119,7 @@ impl Snapshot {
         struct Draft<'a> {
             id: FaceId,
             copies: Vec<FaceCopy>,
+            origins: Origins,
             face: &'a ScannedFace,
             /// The traits of the first copy that has them.
             traits: Option<Traits>,
@@ -93,11 +130,15 @@ impl Snapshot {
             .filter_map(|(id, mut copies)| {
                 copies.sort_by_cached_key(|c| {
                     let path = files.get(c.file as usize).map(|f| f.key.path.as_path()).unwrap_or(Path::new(""));
-                    (root_of(path), path.as_os_str().len(), path.to_path_buf(), c.face)
+                    (!origin_of(c).in_library(), root_of(path), path.as_os_str().len(), path.to_path_buf(), c.face)
                 });
+                let origins = copies.iter().fold(Origins::default(), |o, c| o.union(origin_of(c)));
                 let face = scanned(copies.first()?)?.1;
+                if !origins.in_library() && is_private_family(&face.family) {
+                    return None;
+                }
                 let traits = copies.iter().find_map(|c| scanned(c)?.1.traits.clone());
-                Some(Draft { id, copies, face, traits, family: fold(&face.family) })
+                Some(Draft { id, copies, origins, face, traits, family: fold(&face.family) })
             })
             .collect();
         drafts.sort_by(|a, b| {
@@ -120,7 +161,7 @@ impl Snapshot {
             strings.insert(Arc::clone(&held));
             held
         };
-        let mut snapshot = Snapshot { generation, roots: roots.to_vec(), ..Snapshot::default() };
+        let mut snapshot = Snapshot { generation, roots: roots.to_vec(), installed, ..Snapshot::default() };
         for draft in &drafts {
             let at = u32::try_from(snapshot.faces.len()).unwrap_or(u32::MAX);
             if snapshot.families.last().is_none_or(|f| *f.key.0 != *draft.family) {
@@ -133,11 +174,13 @@ impl Snapshot {
                     auto_tags: 0,
                     scripts: 0,
                     own_sample: intern(""),
+                    origins: Origins::default(),
                 });
             }
             let family = u32::try_from(snapshot.families.len() - 1).unwrap_or(u32::MAX);
             if let Some(f) = snapshot.families.last_mut() {
                 f.faces.end = at + 1;
+                f.origins = f.origins.union(draft.origins);
             }
             snapshot.by_id.insert(draft.id, at);
             snapshot.faces.push(FaceRecord {
@@ -152,6 +195,7 @@ impl Snapshot {
                 weight: draft.face.weight.round().clamp(1.0, 1000.0) as u16,
                 width: (draft.face.width * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16,
                 flags: draft.face.flags,
+                origins: draft.origins,
             });
             snapshot.copies.extend_from_slice(&draft.copies);
         }
@@ -181,7 +225,29 @@ impl Snapshot {
             }
         }
         snapshot.files = files;
+        snapshot.file_origins = file_origins;
         snapshot
+    }
+
+    /// The library alone, as generation `generation`: the files in the library's folders, without
+    /// the installed fonts. Each face keeps its [`FaceRecord::added_day`].
+    pub fn library_only(&self, generation: u64) -> Snapshot {
+        let files = self.files.iter().zip(&self.file_origins).filter(|(_, o)| o.in_library()).map(|(f, _)| Arc::clone(f));
+        let mut library = Snapshot::build(generation, &self.roots, Arc::default(), files);
+        for face in &mut library.faces {
+            face.added_day = self.face(face.id).map_or(0, |f| f.added_day);
+        }
+        library
+    }
+
+    /// Where the file at `file` in [`Snapshot::files`] is: installed from an [`Origin`], or in the
+    /// library (`None`).
+    pub fn file_origin(&self, file: u32) -> Option<Origin> {
+        match self.file_origins.get(file as usize).copied().unwrap_or_default() {
+            o if o.contains(Origins::STORE) => Some(Origin::Store),
+            o if o.contains(Origins::SYSTEM) => Some(Origin::System),
+            _ => None,
+        }
     }
 
     /// The face with id `id`.

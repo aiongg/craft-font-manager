@@ -24,7 +24,7 @@ use chrono::{DateTime, NaiveDate};
 use craft::i18n::Folder;
 
 use crate::activity::{ActivationIndex, FamilyActivity};
-use crate::face::{FaceFlags, FamilyKey};
+use crate::face::{FaceFlags, FamilyKey, Origin, Origins};
 use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule, SmartFilter};
 use crate::service::day_of;
 use crate::snapshot::{Family, Snapshot};
@@ -58,11 +58,12 @@ pub const ACTIVATION: [(&str, ActivationTest); 7] = [
 /// Which families to look at.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum View {
-    /// Every family.
+    /// Every family: the library's and the installed fonts.
     #[default]
     All,
     /// Families with a face the library first saw in the last [`RECENT_DAYS`] days (or what
-    /// [`QueryEngine::set_recent_days`] set).
+    /// [`QueryEngine::set_recent_days`] set). Faces installed only in the system don't count, so
+    /// a system update doesn't fill it.
     Recent,
     /// Families with a favourite face.
     Favourites,
@@ -80,6 +81,10 @@ pub enum View {
     Inactive,
     /// Families with a wanted face that is waiting, held back or refused.
     NeedsAttention,
+    /// Families with an installed copy of a face: from anywhere, or from one [`Origin`].
+    Installed(Option<Origin>),
+    /// Families with a face in the library's folders.
+    Folders,
 }
 
 /// The order of results. Ties are in name order.
@@ -169,6 +174,14 @@ pub struct Counts {
     pub inactive: u32,
     /// [`View::NeedsAttention`].
     pub attention: u32,
+    /// [`View::Installed`] from anywhere.
+    pub installed: u32,
+    /// [`View::Installed`] from the system.
+    pub system: u32,
+    /// [`View::Installed`] from a font store.
+    pub store: u32,
+    /// [`View::Folders`].
+    pub library: u32,
 }
 
 impl Counts {
@@ -183,6 +196,10 @@ impl Counts {
             View::Active => Some(self.active),
             View::Inactive => Some(self.inactive),
             View::NeedsAttention => Some(self.attention),
+            View::Installed(None) => Some(self.installed),
+            View::Installed(Some(Origin::System)) => Some(self.system),
+            View::Installed(Some(Origin::Store)) => Some(self.store),
+            View::Folders => Some(self.library),
         }
     }
 }
@@ -443,6 +460,10 @@ impl State {
             View::Active => Arc::clone(&marked.active),
             View::Inactive => Arc::clone(&marked.inactive),
             View::NeedsAttention => Arc::clone(&marked.attention),
+            View::Installed(None) => Arc::clone(&library.installed),
+            View::Installed(Some(Origin::System)) => Arc::clone(&library.system),
+            View::Installed(Some(Origin::Store)) => Arc::clone(&library.store),
+            View::Folders => Arc::clone(&library.in_library),
         }
     }
 
@@ -500,6 +521,10 @@ impl State {
                     active: marked.active.count(),
                     inactive: marked.inactive.count(),
                     attention: marked.attention.count(),
+                    installed: library.installed.count(),
+                    system: library.system.count(),
+                    store: library.store.count(),
+                    library: library.in_library.count(),
                 });
             }
         }
@@ -615,6 +640,10 @@ struct Facets {
     styles: u32,
     /// The day the library first saw its newest face.
     added: u32,
+    /// The same, among its faces with a copy in the library or from a font store.
+    added_own: u32,
+    /// Where its faces' copies are.
+    origins: Origins,
 }
 
 /// What a query needs to know of one snapshot generation.
@@ -623,6 +652,12 @@ struct Library {
     text: Vec<FamilyText>,
     facets: Vec<Facets>,
     all: Arc<Bits>,
+    /// [`View::Installed`], from anywhere, the system and a font store.
+    installed: Arc<Bits>,
+    system: Arc<Bits>,
+    store: Arc<Bits>,
+    /// [`View::Folders`].
+    in_library: Arc<Bits>,
     /// The families under each folder asked about.
     folders: HashMap<PathBuf, Arc<Bits>>,
 }
@@ -641,10 +676,13 @@ impl Library {
             };
             let (mut names, mut styles, mut designers, mut foundries) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             push(&mut names, memo.fold(folder, &family.name));
-            let mut facet = Facets { auto_tags: family.auto_tags, scripts: family.scripts, ..Facets::default() };
+            let mut facet = Facets { auto_tags: family.auto_tags, scripts: family.scripts, origins: family.origins, ..Facets::default() };
             for face in snapshot.faces_of(family) {
                 facet.styles += 1;
                 facet.added = facet.added.max(face.added_day);
+                if face.origins != Origins::SYSTEM {
+                    facet.added_own = facet.added_own.max(face.added_day);
+                }
                 facet.variable |= face.flags.contains(FaceFlags::VARIABLE);
                 facet.italic |= face.flags.contains(FaceFlags::ITALIC);
                 facet.scripts |= face.scripts;
@@ -675,8 +713,14 @@ impl Library {
             facets.push(facet);
         }
         memo.finish();
-        let all = Arc::new(Bits::full(facets.len()));
-        Library { generation: snapshot.generation, text, facets, all, folders: HashMap::new() }
+        let n = facets.len();
+        let by_origin = |keep: &dyn Fn(Origins) -> bool| Arc::new(Bits::from_fn(n, |i| facets.get(i).is_some_and(|f| keep(f.origins))));
+        let installed = by_origin(&Origins::installed);
+        let system = by_origin(&|o| o.contains(Origins::SYSTEM));
+        let store = by_origin(&|o| o.contains(Origins::STORE));
+        let in_library = by_origin(&Origins::in_library);
+        let all = Arc::new(Bits::full(n));
+        Library { generation: snapshot.generation, text, facets, all, installed, system, store, in_library, folders: HashMap::new() }
     }
 
     fn len(&self) -> usize {
@@ -747,7 +791,10 @@ impl Marked {
             .chain(data.tags.iter().map(|t| (t.id, families_of(&t.members))))
             .collect();
         let since = key.today.saturating_sub(key.recent_days);
-        let recent = Arc::new(Bits::from_fn(n, |i| library.facet(i as u32).added >= since));
+        let recent = Arc::new(Bits::from_fn(n, |i| {
+            let facet = library.facet(i as u32);
+            facet.origins != Origins::SYSTEM && facet.added_own >= since
+        }));
         let activity: Vec<FamilyActivity> = (0..n as u32).map(|i| activation.family(snapshot, i)).collect();
         let by_activity = |keep: fn(&FamilyActivity) -> bool| Arc::new(Bits::from_fn(n, |i| activity.get(i).is_some_and(keep)));
         let (active, inactive, attention) =

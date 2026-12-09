@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
+use crate::face::Origin;
 use crate::id::{FaceId, path_bytes};
 use crate::scan::FileEntry;
 use crate::snapshot::Replaced;
@@ -20,14 +21,17 @@ use crate::snapshot::Replaced;
 pub const FILE_NAME: &str = "library-index.v1.bin";
 
 const MAGIC: &[u8; 8] = b"CFLIBIDX";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 const HEADER: usize = 20;
 
 /// What the cache holds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Index {
-    /// Every file as it was last read, each with the stamp it had then.
+    /// Every file as it was last read, each with the stamp it had then: the library's and the
+    /// installed ones.
     pub files: Vec<FileEntry>,
+    /// The installed font files as the app last listed them.
+    pub installed: Vec<InstalledFile>,
     /// The day the library first saw each face, in days since 1970-01-01.
     pub first_seen: HashMap<FaceId, u32>,
     /// The last face seen at each place, kept after its file goes or stops reading as a font, so
@@ -46,6 +50,14 @@ pub struct PlacedFace {
     pub index: u32,
     pub postscript_name: Option<String>,
     pub id: FaceId,
+}
+
+/// An installed font file and where it came from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledFile {
+    #[serde(with = "path_bytes")]
+    pub path: PathBuf,
+    pub origin: Origin,
 }
 
 /// Why a cache file can't be used.
@@ -95,13 +107,17 @@ pub fn read(path: &Path) -> Result<Index, CacheError> {
 /// Writes `index` to the cache file at `path`, replacing it whole or not at all.
 pub fn write(path: &Path, index: &Index) -> io::Result<()> {
     let files: Vec<&FileEntry> = index.files.iter().collect();
-    write_parts(path, &IndexRef { files: &files, first_seen: &index.first_seen, placed: &index.placed, replaced: &index.replaced })
+    write_parts(
+        path,
+        &IndexRef { files: &files, installed: &index.installed, first_seen: &index.first_seen, placed: &index.placed, replaced: &index.replaced },
+    )
 }
 
 /// [`Index`] as borrowed parts: the same encoding, without copying the entries.
 #[derive(Serialize)]
 pub(crate) struct IndexRef<'a> {
     pub(crate) files: &'a [&'a FileEntry],
+    pub(crate) installed: &'a [InstalledFile],
     pub(crate) first_seen: &'a HashMap<FaceId, u32>,
     pub(crate) placed: &'a [PlacedFace],
     pub(crate) replaced: &'a [Replaced],

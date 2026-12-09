@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use craft_font_library::{FaceId, Snapshot, scan};
 use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
+mod installed;
 mod service;
 
 /// A folder of its own under the system's temporary folder, removed when dropped.
@@ -38,7 +39,7 @@ impl Drop for TempDir {
 }
 
 fn build(roots: &[PathBuf]) -> Snapshot {
-    Snapshot::build(1, roots, scan(roots).into_iter().map(Arc::new))
+    Snapshot::build(1, roots, Arc::default(), scan(roots).into_iter().map(Arc::new))
 }
 
 /// `font` with one byte of its `glyf` table changed and that table's checksum updated, as a font
