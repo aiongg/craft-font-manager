@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, ItemSource};
@@ -33,7 +34,7 @@ use super::activation::{Change, Target};
 use super::cards::{Card, Shape};
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, FamilyMarks, Request};
-use super::{Action, DraggedFaces, Library, Place, Problem, Why, sidebar};
+use super::{Action, DraggedFaces, Library, Place, Problem, Why};
 use crate::fonts::FontsView;
 use crate::prefs::{Layout, SAMPLE_SIZE, ShowFonts};
 use crate::words::LibraryWords;
@@ -414,6 +415,8 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
     let items = library.query.sidebar_matches(&library.marks, &library.search).to_vec();
     let data = library.marks.data();
+    let roots: Vec<PathBuf> = data.folders.iter().map(|f| f.path.clone()).collect();
+    let labels = library.sources.folder_labels(&roots, words);
     let named = |template: &craft::ui::runtime::env::WordTemplate, name: &str| template.fill(&[("name", name)]);
     let links: Vec<(String, View)> = items
         .iter()
@@ -428,8 +431,9 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             SidebarItem::Folder(id) => data
                 .folders
                 .iter()
-                .find(|f| f.id == *id)
-                .map(|f| (named(&words.match_folder, &sidebar::folder_name(&f.path)), View::Folder(f.path.clone()))),
+                .zip(&labels)
+                .find(|(f, _)| f.id == *id)
+                .map(|(f, label)| (named(&words.match_folder, label), View::Folder(f.path.clone()))),
         })
         .take(MOST_MATCHES)
         .collect();

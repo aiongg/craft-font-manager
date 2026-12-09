@@ -33,7 +33,7 @@ pub mod topbar;
 pub mod view;
 
 use std::hash::Hash;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -295,7 +295,26 @@ impl Library {
 
     /// Works out the source names of the families shown, once per snapshot.
     pub(crate) fn refresh_sources(&mut self, words: &LibraryWords) {
+        self.sources.set_folder_names(&self.settings.lock().get().folders.names);
         self.sources.refresh(&self.snapshot, words);
+    }
+
+    /// Names the library folder at `path` `name` in the settings, so it shows by that name; an
+    /// empty name gives it its own label back.
+    pub(crate) fn rename_folder(&mut self, path: &Path, name: &str) {
+        let name = name.trim();
+        let mut settings = self.settings.lock();
+        let keep = !name.is_empty();
+        if settings.get().folders.names.get(path).map(String::as_str) == keep.then_some(name) {
+            return;
+        }
+        settings.update(|prefs| {
+            if keep {
+                prefs.folders.names.insert(path.to_path_buf(), name.to_owned());
+            } else {
+                prefs.folders.names.remove(path);
+            }
+        });
     }
 
     /// Saves how the families show in the settings, when it changed. Call once per frame after the

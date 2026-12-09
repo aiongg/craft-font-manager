@@ -3,14 +3,16 @@
 //! catalogue the Fonts panel shows, the system's fonts and the library's own.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger};
+use craft::ui::contract::{
+    Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger, request_rename,
+};
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
@@ -207,8 +209,13 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
     let tree = library.folder_tree();
     head(&mut rows, Head::Folders, &words.folders, true);
     let unavailable = &library.status().unavailable;
+    // A library folder shows by its label, a folder in it by its own name.
+    let roots: Vec<PathBuf> = tree.iter().filter(|node| node.depth == 0).map(|node| node.path.clone()).collect();
+    let mut labels = library.sources.folder_labels(&roots, words).into_iter();
     for node in tree {
-        let mut entry = view(View::Folder(node.path.clone()), Label::from(folder_name(&node.path)), node.depth + 1);
+        let label = if node.depth == 0 { labels.next() } else { None };
+        let label = label.unwrap_or_else(|| folder_name(&node.path));
+        let mut entry = view(View::Folder(node.path.clone()), Label::from(label), node.depth + 1);
         entry.group = node.has_children;
         if node.depth > 0 {
             entry.count = Some(node.families);
@@ -272,11 +279,18 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         marks_ui::start_rename(ui.ctx(), library);
         let colours = marks_ui::palette(ui.ctx());
         let writable = library.marks().read_only().is_none();
+        // A library folder's name is the app's setting, so it can be renamed while the user data
+        // is read only.
+        let roots: Vec<&Path> = library.folder_tree().iter().filter(|node| node.depth == 0).map(|node| node.path.as_path()).collect();
         let out = List::new(words.places.clone())
             .id(marks_ui::sidebar_list())
             .tree(true)
             .rename(true)
-            .can_rename(|key: &Row| writable && matches!(key, Row::View(View::Collection(_) | View::Tag(_))))
+            .can_rename(|key: &Row| match key {
+                Row::View(View::Collection(_) | View::Tag(_)) => writable,
+                Row::View(View::Folder(path)) => roots.contains(&path.as_path()),
+                _ => false,
+            })
             .takes_drop(marks_ui::drop_kind(writable))
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
@@ -332,7 +346,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                     }
                 }
                 CollectionEvent::Rename(EditEvent::Commit { after, .. }) => {
-                    if let Some(mark) = marks_ui::mark_of(&after.key) {
+                    if let Row::View(View::Folder(path)) = &after.key {
+                        library.rename_folder(path, &after.name);
+                    } else if let Some(mark) = marks_ui::mark_of(&after.key) {
                         library.ask(Action::Marks(marks_ui::Request::Rename(mark, after.name.clone())));
                     }
                 }
@@ -356,6 +372,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                     activation_items(ui, library, &words, target.clone());
                     if let Some(id) = root {
                         Divider::horizontal().show(ui);
+                        if MenuItem::new(words.rename.clone()).show(ui).ran {
+                            request_rename(ui.ctx(), marks_ui::sidebar_list(), &Row::View(View::Folder(path.clone())));
+                        }
                         let item = MenuItem::new(words.remove_folder.clone()).enabled(!read_only);
                         let item = if read_only { item.tooltip(words.marks_read_only.clone()) } else { item };
                         if item.show(ui).ran {

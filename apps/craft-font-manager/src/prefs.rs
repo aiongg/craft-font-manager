@@ -31,6 +31,16 @@ pub struct Prefs {
     pub tester: TesterPrefs,
     /// The families being compared.
     pub compare: ComparePrefs,
+    /// The names the user gave library folders.
+    pub folders: FolderPrefs,
+}
+
+/// The library folders: `[folders]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderPrefs {
+    /// The name each renamed folder shows instead of its own, by the folder's path.
+    pub names: BTreeMap<PathBuf, String>,
 }
 
 /// The library sidebar: `[sidebar]`.
