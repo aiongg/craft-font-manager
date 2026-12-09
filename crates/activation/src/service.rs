@@ -67,6 +67,10 @@ pub enum Request {
     ForgetMissing,
     /// Try the wanted faces the system refused ([`FaceState::Failed`]) again.
     RetryActivation,
+    /// Look at the fonts installed in the system again, for fonts installed or removed since (the
+    /// app sends it when its window becomes active): library faces show as
+    /// [`FaceState::Installed`] while a copy is installed, and can be activated once it is gone.
+    CheckInstalled,
     /// Put the ledger's backup in place of an unusable ledger ([`ReadOnly::Ledger`]); nothing
     /// happens while the journal is read-only for another reason.
     RestoreBackup,
@@ -322,6 +326,7 @@ impl ActivationService {
             | Request::LibraryChanged(..)
             | Request::ForgetMissing
             | Request::RetryActivation
+            | Request::CheckInstalled
             | Request::RestoreBackup => Vec::new(),
         };
         push(&mut queue.requests, request);
@@ -716,6 +721,7 @@ impl Worker {
                 }
             }
             Request::RestoreBackup => self.restore_backup(),
+            Request::CheckInstalled => self.update_installed(),
             _ if !self.writable() => log::info!("activation is refused: {:?}", self.refused),
             Request::Activate(faces) => self.not_found = self.activate(faces, Vec::new()),
             Request::Deactivate(faces) => {
@@ -762,6 +768,7 @@ impl Worker {
     /// Activates `faces`, and registers `extra` (files read again) for their wanted faces. Returns
     /// the faces of `faces` that aren't in the library.
     fn activate(&mut self, faces: Vec<FaceId>, extra: Vec<Candidate>) -> Vec<FaceId> {
+        self.update_installed();
         let ledger = self.journal.ledger();
         let registered = registered_faces(ledger);
         let mut seen = HashSet::new();
@@ -863,7 +870,7 @@ impl Worker {
     /// shadow a font the system ships leave them, and the rest either go ahead or wait for the user.
     fn sort(&mut self, mut candidates: Vec<Candidate>) -> Sorted {
         let mut sorted = Sorted::default();
-        self.index.refresh(&self.catalog);
+        self.update_installed();
         let found = classify(candidates.iter().map(|c| &*c.entry), &mut self.index, self.journal.ledger(), self.link_dir.as_deref());
 
         let mut out: HashSet<PathBuf> = HashSet::new();
@@ -1275,11 +1282,14 @@ impl Worker {
     }
 
     /// Finds the library faces that are installed in the system, looking up only faces not looked
-    /// up since the installed fonts last changed.
+    /// up since the installed fonts last changed. Every refresh of the index goes through here:
+    /// a change it reports is what clears the faces found installed before.
     fn update_installed(&mut self) {
         if self.index.refresh(&self.catalog) {
             self.installed.clear();
             self.looked_up.clear();
+            // A face a conflict check found installed is looked up again with the others.
+            self.notes.retain(|_, state| *state != FaceState::Installed);
         }
         let snapshot = Arc::clone(&self.snapshot);
         self.installed.retain(|id| snapshot.face(*id).is_some());

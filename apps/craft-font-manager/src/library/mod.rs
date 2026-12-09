@@ -315,10 +315,12 @@ impl Library {
 
     /// Reads what the service published since the last frame and moves the user's marks of
     /// faces whose files changed. Call once per frame before the window shows; `focused` is
-    /// whether the window has the focus, and its return looks at the folders again.
+    /// whether the window has the focus, and its return looks at the folders and the installed
+    /// fonts again.
     pub fn sync(&mut self, focused: bool) {
         if focused && !self.focused {
             self.service.rescan();
+            self.activation.request(craft_font_activation::Request::CheckInstalled);
         }
         self.focused = focused;
         // Applied every frame (a repeat moves nothing) and confirmed once the move is saved, so a
