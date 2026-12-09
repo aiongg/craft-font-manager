@@ -387,7 +387,7 @@ pub(super) fn family_menu_over(
     let favourite = favourite_edit(&library.marks, faces.clone());
     let viewing = match &library.place {
         Place::Library(view) => Mark::of_view(view).filter(|mark| *mark != Mark::Favourite),
-        Place::Source(_) => None,
+        Place::Source(_) | Place::Compare => None,
     };
     let mut asks: Vec<Request> = Vec::new();
     let mut activation = false;
@@ -395,6 +395,13 @@ pub(super) fn family_menu_over(
         activation = super::sidebar::activation_items(ui);
         if MenuItem::command(LibraryCommand::ShowDetails).show(ui).ran {
             library.menu_target = Some(Target::Families(vec![lead.clone()]));
+        }
+        let compare = if keys.len() >= 2 { Some(LibraryCommand::Compare) } else { None };
+        let add = (!library.compare.members().is_empty()).then_some(LibraryCommand::AddToComparison);
+        for command in compare.into_iter().chain(add) {
+            if MenuItem::command(command).show(ui).ran {
+                library.menu_target = Some(Target::Families(keys.clone()));
+            }
         }
         Divider::horizontal().show(ui);
         let sections =

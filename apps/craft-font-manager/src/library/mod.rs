@@ -5,6 +5,7 @@ pub mod activation;
 pub(crate) mod activation_ui;
 mod cards;
 pub mod commands;
+pub mod compare;
 pub mod details;
 pub mod faces;
 mod facts_cache;
@@ -60,6 +61,8 @@ pub enum Place {
     Library(View),
     /// A source of fonts the Fonts panel shows.
     Source(Source),
+    /// The comparison of a few families in one text.
+    Compare,
 }
 
 /// A source of fonts outside the library, shown by the Fonts panel.
@@ -103,6 +106,8 @@ pub enum Problem {
     Change(Why),
     /// A recovery of the user data failed.
     Recovery(Why),
+    /// The comparison has no room for the families asked to join it.
+    ComparisonFull,
 }
 
 /// Why a change to the user data failed, for the notice to word.
@@ -177,6 +182,8 @@ pub struct Library {
     pub(crate) details: details::State,
     /// What the top bar keeps between frames.
     pub(crate) topbar: topbar::State,
+    /// The families compared, and what the comparison's sheet keeps between frames.
+    pub(crate) compare: compare::State,
 }
 
 impl Library {
@@ -209,7 +216,10 @@ impl Library {
         let snapshot = service.snapshot();
         let wake = ctx.clone();
         let activation = activation::Activation::start(setup, Arc::clone(&snapshot), Arc::new(move || wake.request_repaint()));
-        let view = settings.lock().get().library_view.clone();
+        let (view, compare) = {
+            let settings = settings.lock();
+            (settings.get().library_view.clone(), compare::State::from_prefs(&settings.get().compare))
+        };
         let faces = faces::FaceLoader::default();
         let wake = ctx.clone();
         let facts = facts_cache::FactsCache::new(faces.clone(), Arc::new(move || wake.request_repaint()));
@@ -245,6 +255,7 @@ impl Library {
             activation_ui: activation_ui::State::default(),
             details: details::State::default(),
             topbar: topbar::State::default(),
+            compare,
         }
     }
 
@@ -274,13 +285,24 @@ impl Library {
         lead.or_else(|| self.selection.items.last()).cloned()
     }
 
-    /// The family the details pane shows: the selection's lead in a library place, unless the
-    /// user closed the pane on it.
-    pub(crate) fn details_family(&self) -> Option<FamilyKey> {
-        if !matches!(self.place, Place::Library(_)) {
-            return None;
+    /// The family the details pane is about in the place shown: the selection's lead in a library
+    /// place, the lead member in the comparison.
+    pub(crate) fn shown_lead(&self) -> Option<FamilyKey> {
+        match self.place {
+            Place::Library(_) => self.selection_lead(),
+            Place::Compare => self.compare.lead(),
+            Place::Source(_) => None,
         }
-        self.selection_lead().filter(|key| self.details.closed_on.as_ref() != Some(key))
+    }
+
+    /// The family the details pane shows: the place's lead, unless the user closed the pane on it.
+    pub(crate) fn details_family(&self) -> Option<FamilyKey> {
+        self.shown_lead().filter(|key| self.details.closed_on.as_ref() != Some(key))
+    }
+
+    /// Whether the place shown draws samples, so the sample bar and the sample size apply to it.
+    pub fn shows_samples(&self) -> bool {
+        matches!(self.place, Place::Library(_) | Place::Compare)
     }
 
     /// Reads what the service published since the last frame and moves the user's marks of
@@ -316,10 +338,15 @@ impl Library {
             self.tree = (self.snapshot.generation, roots, nodes);
         }
         // The sample bar reads these counts before the body runs.
-        if matches!(self.place, Place::Library(_)) {
-            let families = self.families();
-            self.shown = (families.len(), self.selection.items.len());
+        match self.place {
+            Place::Library(_) => {
+                let families = self.families();
+                self.shown = (families.len(), self.selection.items.len());
+            }
+            Place::Compare => self.shown = (self.compare.members().len(), self.compare.selection.items.len()),
+            Place::Source(_) => {}
         }
+        compare::follow_place(self);
     }
 
     /// Saves the user data once its changes pause; returns when to call again.
@@ -363,6 +390,7 @@ impl Library {
         }
         smart_ui::pump(self, dialogs);
         activation_ui::pump(self, dialogs, words);
+        compare::say(self, words, format);
         let actions = std::mem::take(&mut self.actions);
         if !actions.is_empty() {
             self.repaint.request_repaint();
@@ -474,7 +502,7 @@ impl Library {
     pub(crate) fn families(&mut self) -> view::Families {
         let view = match &self.place {
             Place::Library(view) => view.clone(),
-            Place::Source(_) => View::All,
+            Place::Source(_) | Place::Compare => View::All,
         };
         let request = Request { view, query: self.search.clone(), sort: self.view.sort.into(), script: self.view.script.clone() };
         let results = self.query.results(&self.snapshot, &self.marks, &request);

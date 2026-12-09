@@ -28,42 +28,46 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let scripts = script_entries(&library.snapshot, &library.view.script, words);
     let view = &mut library.view;
     Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        let mut size = f64::from(view.size);
-        controls(ui, words, view, &scripts, &mut size);
-        if size != f64::from(view.size) {
-            view.size = size as f32;
-        }
+        let layouts = [
+            Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
+            Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
+        ];
+        Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
+        sample_controls(ui, words, view, Some(&scripts));
     });
     selection_bar(ui, library, words);
 }
 
-/// The bar's controls. On a bar too short for them the size's slider leaves first, whole; its
-/// field and Reset stay, and the bar keeps one line.
-fn controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, scripts: &[Entry<String>], size: &mut f64) {
-    let layouts = [
-        Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
-        Entry::new(Layout::Tiles, words.layout_tiles.clone()).icon(IconId::new("grid")),
-    ];
+/// The controls of the samples' colours, alignment, direction and size, which the comparison
+/// shares, and the script filter for a library view when `scripts` are given. On a bar too short
+/// for them the size's slider leaves first, whole, then the script filter; the size's field and
+/// Reset stay, and the bar keeps one line.
+pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView, scripts: Option<&[Entry<String>]>) {
     // The closed select shows the alignment's icon alone; the list and the accessible value name it.
     let aligns = [
         Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")).closed_label(Label::Empty),
         Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")).closed_label(Label::Empty),
         Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new("align_edge_right")).closed_label(Label::Empty),
     ];
-    Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
     ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
     Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
     ToggleButton::new(words.rtl.clone(), Bind::bound(&mut view.rtl)).show(ui);
-    Row::new().fit_rank(1).show(ui, |ui, _| {
-        Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), scripts).look(SelectLook::Fitted).show(ui);
-    });
+    if let Some(scripts) = scripts {
+        Row::new().fit_rank(1).show(ui, |ui, _| {
+            Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), scripts).look(SelectLook::Fitted).show(ui);
+        });
+    }
+    let mut size = f64::from(view.size);
     Row::new().fit_rank(0).show(ui, |ui, _| {
-        Slider::new(Bind::bound(size), SIZES).label(words.size.clone()).show(ui);
+        Slider::new(Bind::bound(&mut size), SIZES).label(words.size.clone()).show(ui);
     });
-    let mut value = Some(*size);
+    let mut value = Some(size);
     NumberField::new(words.size.clone(), Bind::bound(&mut value)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
     if let Some(value) = value {
-        *size = value;
+        size = value;
+    }
+    if size != f64::from(view.size) {
+        view.size = size as f32;
     }
     IconButton::command(IconId::new("reset"), LibraryCommand::ResetPreview).show(ui);
 }
@@ -104,6 +108,7 @@ fn selection_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         StatusMessage::new(text.clone()).show(ui);
         Button::command(LibraryCommand::Activate).show(ui);
         Button::command(LibraryCommand::Deactivate).show(ui);
+        Button::command(LibraryCommand::Compare).show(ui);
         let menus =
             [(&words.add_to_collection, &collections, true, &words.new_collection_dots), (&words.add_to_tag, &tags, false, &words.new_tag_dots)];
         for (label, marks, collection, new) in menus {

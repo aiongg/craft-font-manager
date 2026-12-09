@@ -21,12 +21,12 @@ use craft::ui::shell::{AppShell, WindowDialogs};
 use craft::ui::testing::{Fixture, Room};
 use craft_font_activation::Fake;
 use craft_font_library::{FamilyKey, MarksStore, View};
-use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
+use epaint_default_fonts::{EGUI_ICONS, HACK_REGULAR, UBUNTU_LIGHT};
 
 use super::activation::{Setup, Target};
 use super::commands::LibraryCommand;
 use super::marks_ui::{Edit, Mark, Request};
-use super::{Action, Library, Place, details, layout, sidebar, view};
+use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
 use crate::prefs::{DetailsTab, Prefs};
 use crate::words::LibraryWords;
 
@@ -68,7 +68,11 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
                     sidebar::show,
                     |ui, library| {
                         view::notices(ui, library, &body_words);
-                        view::families(ui, library, &body_words);
+                        if library.place == Place::Compare {
+                            compare::show(ui, library, &body_words);
+                        } else {
+                            view::families(ui, library, &body_words);
+                        }
                     },
                     details::show,
                 );
@@ -125,6 +129,8 @@ fn open_library_with(
 ) -> (Fixture, Shared) {
     std::fs::write(fonts.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
     std::fs::write(fonts.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
+    // A test may have put more fonts in the folder; each is a family of its own.
+    let fonts_in = std::fs::read_dir(&fonts.0).map_or(2, Iterator::count);
     let mut marks = MarksStore::in_memory();
     marks.add_folder(&fonts.0).expect("the folder is added");
     let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
@@ -137,7 +143,7 @@ fn open_library_with(
     let started = Instant::now();
     loop {
         fx.settle();
-        if shared.borrow().as_ref().is_some_and(|library| library.snapshot.families.len() == 2) || started.elapsed() > READ_WAIT {
+        if shared.borrow().as_ref().is_some_and(|library| library.snapshot.families.len() == fonts_in) || started.elapsed() > READ_WAIT {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -554,4 +560,62 @@ fn typing_in_the_tester_edits_its_text_in_the_face_and_widens_its_line() {
     let saved = shared.borrow().as_ref().expect("open").settings.lock().get().tester.text.clone();
     assert_eq!(saved.as_deref(), Some("iWW"), "the typed letters are saved after the text");
     assert!(line_width(&fx) > before, "the line grew with the letters: {before} before");
+}
+
+#[test]
+fn compared_families_fill_their_place_up_to_the_limit_and_escape_goes_back() {
+    let (fonts, ledger) = (temp_folder("compare"), temp_folder("compare-ledger"));
+    std::fs::write(fonts.0.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let before = Place::Library(View::Folder(fonts.0.clone()));
+    let names = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.place = before.clone();
+        let listed = names(library);
+        assert_eq!(listed.len(), 3, "the folder lists three families: {listed:?}");
+        let keys = listed.iter().map(|name| family(library, name)).collect();
+        library.selection = Selection::new(keys, None, None);
+        listed
+    };
+    fx.settle();
+
+    // Compare: the comparison's place shows each of the three.
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Compare, FireSource::Menu);
+    fx.settle();
+    {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        assert_eq!(library.place, Place::Compare);
+        assert_eq!(library.compare.members().len(), 3);
+    }
+    for name in &names {
+        assert!(on_screen(&fx, name), "{name} is in the comparison: {:?}", seen(&fx));
+    }
+
+    // Three more fill it; a seventh is refused with a notice, and the six stay saved.
+    let ghost = |name: &str| FamilyKey::of(name);
+    let add = |fx: &mut Fixture, keys: Vec<FamilyKey>| {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.menu_target = Some(Target::Families(keys));
+        library.run(fx.ctx(), LibraryCommand::AddToComparison, FireSource::Menu);
+    };
+    add(&mut fx, vec![ghost("Fourth"), ghost("Fifth"), ghost("Sixth")]);
+    fx.settle();
+    add(&mut fx, vec![ghost("Seventh")]);
+    fx.settle();
+    {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        assert_eq!(library.compare.members().len(), compare::MOST);
+        assert!(!library.compare.members().iter().any(|m| m.family == ghost("Seventh")), "the seventh is not added");
+        assert_eq!(library.problem(), Some(&Problem::ComparisonFull));
+        assert_eq!(library.settings.lock().get().compare.members.len(), compare::MOST);
+    }
+
+    // Escape closes the comparison onto the place shown before it.
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseComparison, FireSource::Key);
+    fx.settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").place, before);
 }
