@@ -22,7 +22,7 @@ pub struct Feature {
     pub gpos: bool,
     /// A few characters that show what the feature changes in this face: from the characters its
     /// lookups cover, else a fixed sample for its tag cut to what the face can draw. None when
-    /// neither gives one.
+    /// neither gives one, and when the lookups cover no glyph: the feature changes nothing.
     pub sample: Option<String>,
 }
 

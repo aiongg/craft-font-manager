@@ -33,6 +33,9 @@ pub struct Prefs {
     pub compare: ComparePrefs,
     /// The names the user gave library folders.
     pub folders: FolderPrefs,
+    // Task C1.
+    /// The Features tab's live sample.
+    pub features: FeaturesPrefs,
 }
 
 /// The library folders: `[folders]`.
@@ -106,6 +109,33 @@ impl Default for TesterPrefs {
     fn default() -> Self {
         TesterPrefs { text: None, size: SAMPLE_SIZE, align: SampleAlign::default() }
     }
+}
+
+/// The details pane's Features tab: `[features]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeaturesPrefs {
+    /// What the live sample shows.
+    pub sample: FeatureSample,
+    /// Whether the text without the features shows under the live sample.
+    pub show_default: bool,
+}
+
+impl Default for FeaturesPrefs {
+    fn default() -> Self {
+        FeaturesPrefs { sample: FeatureSample::default(), show_default: true }
+    }
+}
+
+/// What the Features tab's live sample shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FeatureSample {
+    /// The list toolbar's sample text, with the font's examples of the features it doesn't show.
+    #[default]
+    Text,
+    /// The font's examples of the features.
+    Examples,
 }
 
 /// The comparison: `[compare]`.

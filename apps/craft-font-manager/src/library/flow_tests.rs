@@ -1548,3 +1548,47 @@ fn copy_postscript_name_in_the_info_tab_puts_the_style_s_name_on_the_clipboard()
     }
     assert!(copied.iter().any(|text| text.starts_with("Hack-")), "the PostScript name of a Hack style is copied: {copied:?}");
 }
+
+#[test]
+fn ticking_a_feature_in_the_features_tab_reshapes_its_live_sample_and_leaves_the_default_line_alone() {
+    let (fonts, ledger) = (temp_folder("live-sample"), temp_folder("live-sample-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let text = "Pay 1/4 now";
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Ubuntu"));
+        library.view.sample = text.to_owned();
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
+    }
+    let started = Instant::now();
+    while fx.by_label("Fractions").is_none() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The live sample draws the text with the features over the text without them, in the
+    // details pane: under its tabs, beside the list's rows of the same text.
+    let widths = |fx: &Fixture| -> Vec<f32> {
+        let tabs = fx.by_label("Styles").expect("the details pane's tabs").rect;
+        let mut lines: Vec<_> = fx
+            .texts()
+            .iter()
+            .filter(|painted| painted.text == text && painted.rect.right() > tabs.left() && painted.rect.top() > tabs.bottom())
+            .map(|painted| (painted.rect.top(), painted.rect.width()))
+            .collect();
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        lines.into_iter().map(|(_, width)| width).collect()
+    };
+    let before = widths(&fx);
+    assert_eq!(before.len(), 2, "the live sample and its default line: {:?}", seen(&fx));
+    assert!((before[0] - before[1]).abs() < 0.5, "with no feature ticked the two lines match: {before:?}");
+
+    let check = fx.by_label("Fractions").expect("listed");
+    fx.click(&check).settle();
+    let after = widths(&fx);
+    assert_eq!(after.len(), 2, "both lines stay: {:?}", seen(&fx));
+    assert!((after[0] - after[1]).abs() >= 0.5, "the ticked feature reshapes the live sample: {after:?}");
+    assert!((after[1] - before[1]).abs() < 0.5, "the default line stays as it was: {before:?} then {after:?}");
+}
