@@ -41,6 +41,9 @@ pub struct Prefs {
     // Task var.
     /// The Variable tab's sample.
     pub variable: VariablePrefs,
+    // Task empty.
+    /// The first-run notice over the families.
+    pub first_run: FirstRunPrefs,
 }
 
 /// The library folders: `[folders]`.
@@ -458,6 +461,16 @@ pub fn data_place() -> DataPlace {
             None => DataPlace::Nowhere,
         },
     }
+}
+
+// Task empty.
+/// The first-run notice: `[first_run]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FirstRunPrefs {
+    /// The notice was closed, or the user added a folder or opened the free fonts; it never shows
+    /// again.
+    pub done: bool,
 }
 
 #[cfg(test)]
