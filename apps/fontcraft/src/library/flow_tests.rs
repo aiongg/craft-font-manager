@@ -1307,10 +1307,12 @@ fn japanese_text_hides_the_latin_fonts_and_show_them_brings_them_back_dimmed_wit
     // Hack and Ubuntu draw Latin, Greek and Cyrillic, and none of these eight characters.
     fx.type_text("日本語のテキスト").settle();
     assert!(names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "neither font can show the text");
-    assert!(on_screen(&fx, "2 fonts can't show this text"), "the line over the list counts them: {:?}", seen(&fx));
+    // With every font hidden, the empty list says why in place of the line over it.
+    assert!(on_screen(&fx, "No font can draw this text"), "the empty list says why: {:?}", seen(&fx));
 
-    let show = fx.by_label("Show them").expect("the line offers to show them");
+    let show = fx.by_label("Show Them").expect("the message offers to show them");
     fx.click(&show).settle();
+    run_fired(&mut fx, &shared);
     {
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
