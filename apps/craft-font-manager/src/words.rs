@@ -52,7 +52,6 @@ craft::ui::words! {
         folders: "fontLibrary.folders" = "Folders";
         sources: "fontLibrary.sources" = "Sources";
         catalogue: "fontLibrary.catalogue" = "Google Fonts and Noto";
-        installed: "fontLibrary.installed" = "Installed";
         add_folder: "fontLibrary.addFolder" = "Add Folder…";
         pick_folder: "fontLibrary.pickFolder" = "Add a Folder of Fonts";
         folder_menu: "fontLibrary.folderMenu" = "Folder";
@@ -522,11 +521,18 @@ craft::ui::words! {
         // and why activation leaves them alone.
         source_system: "fontLibrary.sourceSystem" = "System";
         source_download: "fontLibrary.sourceDownload" = "Web Download";
-        source_downloads: "fontLibrary.sourceDownloads" = "Web Downloads";
         your_folders: "fontLibrary.yourFolders" = "Your Folders";
         installed_always: "fontLibrary.installedAlways" = "Installed fonts are always available";
         empty_installed_title: "fontLibrary.emptyInstalledTitle" = "No installed fonts here";
         empty_installed_text: "fontLibrary.emptyInstalledText" = "Fonts installed on this computer show here.";
+        // Source labels: a library folder told apart from others of its name, and a collection's
+        // installed families out of its total in the sidebar.
+        /// `{folder}` the folder's name; `{parent}` the folders above it that tell it apart, such as "…/Clients".
+        folder_in: template "fontLibrary.folderIn" = "{folder} ({parent})";
+        /// `{installed}` and `{total}` numbers of families.
+        collection_count: template "fontLibrary.collectionCount" = "{installed}/{total}";
+        /// The accessible name of `collection_count`.
+        collection_count_name: template "fontLibrary.collectionCountName" = "{installed} of {total} families installed";
     }
 }
 

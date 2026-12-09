@@ -26,9 +26,10 @@ collections to add to them. A native Rust app on the craft-libs framework, MIT O
   and searching work offline. Search by name, and filter by category, language (by its English
   name or its own name), script, source and install state. Set the sample text and size.
 - **Installed**: the fonts installed on the computer show in the library beside your folders'
-  fonts. All Fonts lists them, and the sidebar's Installed lists them by where they came from:
-  the system, or web downloads from the Google Fonts and Noto collections. Installed fonts are
-  always available, so activation leaves them alone; Your Folders lists your folders' fonts alone.
+  fonts, and every family names where it comes from: its folder, the system, or the collection
+  it was downloaded from. The sidebar's Sources list each collection with how many of its
+  families are installed, the system's fonts, and Your Folders. Installed fonts are always
+  available, so activation leaves them alone.
 - **Details**: every style of a family in its own face, its designer, licence, scripts and
   languages, with Install and Remove for each style.
 - **Install and remove** with progress. Installed fonts go to the suite's font store, a folder

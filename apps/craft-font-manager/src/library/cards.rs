@@ -16,12 +16,13 @@ use craft::ui::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth,
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{BadgeKind, Tile};
-use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Origin, Snapshot};
+use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Snapshot};
 
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_line, paint_wrapped_sample, sample_face};
 use super::marks_ui::FamilyMarks;
 use super::samples;
+use super::sources::Sources;
 use super::view::tag_words;
 use crate::prefs::{Layout, LibraryView};
 use crate::words::LibraryWords;
@@ -123,6 +124,8 @@ pub(super) struct Card<'a> {
     pub user_tags: &'a [(MarkId, String)],
     /// Which faces the user's tags hold.
     pub index: &'a MarksIndex,
+    /// Where each family comes from.
+    pub sources: &'a Sources,
 }
 
 impl<'a> Card<'a> {
@@ -154,10 +157,10 @@ impl<'a> Card<'a> {
         } else {
             activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format)
         };
-        let source = installed.map(|origin| source_label(origin, words).as_str());
+        let source = self.sources.family(&family.key);
         let mut detail = vec![styles.clone()];
         detail.extend(file.clone());
-        detail.extend(source.map(str::to_owned));
+        detail.extend(self.sources.family_path(&family.key).or(source).map(str::to_owned));
         detail.extend(chips.iter().cloned());
         detail.extend(auto.iter().map(|word| (*word).to_owned()));
         detail.extend(partly.map(str::to_owned));
@@ -224,7 +227,7 @@ struct Caption<'a> {
     name: &'a str,
     file: Option<String>,
     styles: String,
-    /// Where an installed family comes from, in muted words.
+    /// Where the family comes from, in muted words.
     source: Option<&'a str>,
     partly: Option<&'a str>,
     /// The user's tags, as chips.
@@ -425,14 +428,6 @@ fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &For
         words.badge_attention.as_str().to_owned()
     };
     Mark { kind, tone: Tone::Warn, quiet: false, tip: Label::from(tip) }
-}
-
-/// The short name of where an installed font comes from.
-pub(super) fn source_label(origin: Origin, words: &LibraryWords) -> &Label {
-    match origin {
-        Origin::System => &words.source_system,
-        Origin::Store => &words.source_download,
-    }
 }
 
 /// The family name in the interface's face over a `note`, for a family whose own face isn't

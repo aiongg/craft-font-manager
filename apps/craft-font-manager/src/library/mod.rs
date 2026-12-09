@@ -22,6 +22,7 @@ pub mod samplebar;
 pub mod samples;
 pub mod sidebar;
 mod smart_ui;
+pub mod sources;
 pub mod styles;
 #[cfg(debug_assertions)]
 mod synthetic;
@@ -65,8 +66,9 @@ const INSTALLED_QUICK: Duration = Duration::from_secs(10);
 pub enum Place {
     /// The families of a library view.
     Library(View),
-    /// The downloadable collections, Google Fonts and Noto, in the Fonts panel.
-    Catalogue,
+    /// The downloadable collections, Google Fonts and Noto, in the Fonts panel; `source` is the
+    /// ID of the collection the sidebar picked, when it picked one.
+    Catalogue { source: Option<String> },
     /// The comparison of a few families in one text.
     Compare,
 }
@@ -173,8 +175,8 @@ pub struct Library {
     pub(crate) activation: activation::Activation,
     /// The fonts installed on the system, which the service lists beside the library's.
     installed: activation::InstalledFonts,
-    /// The collections web downloads came from, for the details pane.
-    pub(crate) collections: details::Collections,
+    /// Where each family comes from, by name, and the collections web downloads came from.
+    pub(crate) sources: sources::Sources,
     /// What the activation command a context menu ran acts on.
     pub(crate) menu_target: Option<activation::Target>,
     /// What the details pane's Styles tab keeps between frames.
@@ -220,7 +222,7 @@ impl Library {
         let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
         let installed = setup.installed_fonts();
-        let collections = details::Collections::new(setup.store_dir());
+        let sources = sources::Sources::new(setup.store_dir());
         let wake = ctx.clone();
         // The worker sees the library's own files alone, so it never touches an installed font.
         let activation = activation::Activation::start(setup, service.library_snapshot(), Arc::new(move || wake.request_repaint()));
@@ -261,7 +263,7 @@ impl Library {
             focused: true,
             activation,
             installed,
-            collections,
+            sources,
             menu_target: None,
             styles: styles::State::default(),
             activation_ui: activation_ui::State::default(),
@@ -272,9 +274,14 @@ impl Library {
         }
     }
 
-    /// Names the collections web downloads came from by `names`, each source ID's display name.
-    pub fn set_collections(&mut self, names: Arc<std::collections::HashMap<String, String>>) {
-        self.collections.names = names;
+    /// The collections of the index fonts are downloaded from, in its order.
+    pub fn set_collections(&mut self, collections: Arc<[sources::Collection]>) {
+        self.sources.set_collections(collections);
+    }
+
+    /// Works out the source names of the families shown, once per snapshot.
+    pub(crate) fn refresh_sources(&mut self, words: &LibraryWords) {
+        self.sources.refresh(&self.snapshot, words);
     }
 
     /// Saves how the families show in the settings, when it changed. Call once per frame after the
@@ -309,7 +316,7 @@ impl Library {
         match self.place {
             Place::Library(_) => self.selection_lead(),
             Place::Compare => self.compare.lead(),
-            Place::Catalogue => None,
+            Place::Catalogue { .. } => None,
         }
     }
 
@@ -371,7 +378,7 @@ impl Library {
                 self.shown = (families.len(), self.selection.items.len());
             }
             Place::Compare => self.shown = (self.compare.members().len(), self.compare.selection.items.len()),
-            Place::Catalogue => {}
+            Place::Catalogue { .. } => {}
         }
         compare::follow_place(self);
     }
@@ -530,7 +537,7 @@ impl Library {
     pub(crate) fn families(&mut self) -> view::Families {
         let view = match &self.place {
             Place::Library(view) => view.clone(),
-            Place::Catalogue | Place::Compare => View::All,
+            Place::Catalogue { .. } | Place::Compare => View::All,
         };
         let request = Request { view, query: self.search.clone(), sort: self.view.sort.into(), script: self.view.script.clone() };
         let results = self.query.results(&self.snapshot, &self.marks, &request);
