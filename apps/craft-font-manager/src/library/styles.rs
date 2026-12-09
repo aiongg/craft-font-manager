@@ -13,7 +13,7 @@ use craft::ui::list::{List, ListRow, RowEvent, ThumbAspect, ThumbSize, TrailingF
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::style::DataColor;
 use craft_font_activation::{ActivationState, Blocked, FaceState, Waiting};
-use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Origin, Snapshot};
+use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Snapshot};
 
 use super::Library;
 use super::activation::{Change, Target};
@@ -70,6 +70,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
     if library.styles.family.as_ref() != Some(key) {
         library.styles = State { family: Some(key.clone()), selection: Selection::default() };
     }
+    library.refresh_sources(words);
     let faces: Vec<&FaceRecord> = snapshot.faces_of(family).iter().collect();
     let name = family.name.to_string();
 
@@ -79,6 +80,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
 
     let mut selection = std::mem::take(&mut library.styles.selection);
     let state = library.activation.state();
+    let sources = &library.sources;
     let refused = library.activation.refused(words);
     let loader = library.faces.clone();
     let view = library.view.clone();
@@ -104,8 +106,8 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
             let face_state = face_state(&snapshot, state, face.id);
             let mut line = describe(&snapshot, face, face_state, state, unavailable, words);
             let installed = face.installed_origin();
-            if let Some(origin) = installed {
-                line.state = installed_words(origin, words).as_str().to_owned();
+            if installed.is_some() {
+                line.state = words.badge_installed_tip.as_str().to_owned();
             }
             let full = format!("{name} {}", face.style);
             let change = toggle_for(face_state);
@@ -114,6 +116,9 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                 _ => (&words.style_activate, &words.activate_family),
             };
             let mut detail = line.state.clone();
+            if let Some(source) = sources.face(face.id) {
+                detail = format!("{detail}{}{source}", words.detail_join.as_str());
+            }
             if let Some(why) = refused.as_ref().filter(|_| installed.is_none()) {
                 detail = format!("{detail}{}{}", words.detail_join.as_str(), why.as_str());
             }
@@ -175,14 +180,6 @@ fn face_state<'a>(snapshot: &Snapshot, state: &'a ActivationState, face: FaceId)
     match snapshot.face(face) {
         Some(record) if !record.in_library() => &INSTALLED,
         _ => state.face(face),
-    }
-}
-
-/// What a Styles row says of a face with no copy in the library, by where it is installed from.
-fn installed_words(origin: Origin, words: &LibraryWords) -> &craft::ui::runtime::env::Label {
-    match origin {
-        Origin::System => &words.badge_installed_tip,
-        Origin::Store => &words.source_download,
     }
 }
 

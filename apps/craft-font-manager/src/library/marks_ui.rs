@@ -381,7 +381,7 @@ pub(super) fn family_menu_over(
     let favourite = favourite_edit(&library.marks, faces.clone());
     let viewing = match &library.place {
         Place::Library(view) => Mark::of_view(view).filter(|mark| *mark != Mark::Favourite),
-        Place::Catalogue | Place::Compare => None,
+        Place::Catalogue { .. } | Place::Compare => None,
     };
     let mut asks: Vec<Request> = Vec::new();
     menu.show(ui, |ui, _| {

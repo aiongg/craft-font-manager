@@ -46,7 +46,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
         }
         notices(ui, library, &words);
         match library.place.clone() {
-            Place::Catalogue => {
+            Place::Catalogue { .. } => {
                 fonts.set_tab(Tab::Catalogue);
                 fonts.show(ui);
             }
@@ -189,6 +189,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
     script_notice(ui, library, words);
     let families = library.families();
+    library.refresh_sources(words);
     let snapshot = Arc::clone(&families.snapshot);
     let view = library.view.clone();
     let loader = library.faces.clone();
@@ -198,7 +199,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     let mut factor = before;
     let shown = match &library.place {
         Place::Library(shown) => shown.clone(),
-        Place::Catalogue | Place::Compare => View::All,
+        Place::Catalogue { .. } | Place::Compare => View::All,
     };
     if families.is_empty() {
         if library.shown != (0, 0) {
@@ -240,6 +241,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
         activation: &activation,
         user_tags: &user_tags,
         index,
+        sources: &library.sources,
     };
     let out = grid.show_items(ui, &families, &mut |_, item| match families.family(item.at) {
         Some(family) => card.tile(family),

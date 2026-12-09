@@ -286,7 +286,7 @@ impl Library {
         match command {
             LibraryCommand::Find => match self.place {
                 // The Fonts panel focuses its own search field.
-                Place::Catalogue => {
+                Place::Catalogue { .. } => {
                     fire(ctx, FontsCommand::Find, source);
                 }
                 Place::Library(_) => {
