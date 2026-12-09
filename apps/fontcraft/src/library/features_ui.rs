@@ -1,7 +1,7 @@
 //! The OpenType features of a face, grouped, each a checkbox that writes into the preview state's
-//! `features`, beside a sample of what the feature changes in the face, drawn without and with it.
-//! The Features tab lists them under a live sample of the text with every feature on; compare mode
-//! has them in a popover; the details pane's applied line names the ones on ([`on_names`]).
+//! `features`. The Features tab lists them beside what the selected one does; the Test tab and
+//! compare mode have them in a popover, with a sample of what each changes drawn without and with
+//! it; the details pane's applied line names the ones on ([`on_names`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -9,35 +9,31 @@ use std::sync::Arc;
 use craft::behavior::ColumnWidth;
 use craft::egui::{Id, Pos2, Rect, Ui};
 use craft::ui::buttons::Button;
-use craft::ui::choice::{Checkbox, Radio, RadioGroup};
+use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Gap, PopupKind, Props as _, Scroll, Show as _, ShowContainer as _};
 use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::fonts::FontRef;
 use craft::ui::layout::{GridFit, empty_cell};
-use craft::ui::layout_components::{Grid, Row, Stack};
+use craft::ui::layout_components::{Grid, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::popover::Popover;
-use craft::ui::runtime::env::{Env, Label};
-use craft::ui::sections::Section;
+use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, TypeRole};
 use craft_font_library::{FaceFacts, FaceId, FamilyKey, Snapshot};
 
 use super::Library;
-use super::faces::{FaceLoader, Sample, Shown, paint_exact, paint_name, sample_face, text_width};
+use super::faces::{FaceLoader, Sample, Shown, paint_name, sample_face, text_width};
 use super::facts_cache::Facts;
 use super::preview::{Preview, Tag};
-use crate::prefs::SampleAlign;
 use crate::words::LibraryWords;
 
-/// The sections of the popover, in the order they show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// The groups of the feature lists, in the order they show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
-    Figures,
-    Case,
     Ligatures,
-    Alternates,
+    Numerals,
+    Case,
     Sets,
-    Variants,
     Other,
 }
 
@@ -56,7 +52,7 @@ pub struct Entry {
 const PAIRS: [(Tag, Tag); 2] = [(*b"lnum", *b"onum"), (*b"pnum", *b"tnum")];
 /// Features the shaper applies without being asked; they show as on until turned off.
 const DEFAULT_ON: [Tag; 4] = [*b"liga", *b"clig", *b"calt", *b"kern"];
-/// Features a script's shaping requires: not choices, so they are listed apart, read-only.
+/// Features a script's shaping requires: not choices, so they are not listed.
 const REQUIRED: [&[u8; 4]; 33] = [
     b"ccmp", b"locl", b"mark", b"mkmk", b"rlig", b"rclt", b"curs", b"dist", b"abvf", b"abvs", b"akhn", b"blwf", b"blws", b"cfar", b"cjct", b"half",
     b"haln", b"init", b"isol", b"fina", b"fin2", b"fin3", b"med2", b"medi", b"nukt", b"pref", b"pres", b"pstf", b"psts", b"rkrf", b"rphf", b"vatu",
@@ -65,14 +61,23 @@ const REQUIRED: [&[u8; 4]; 33] = [
 
 fn group_of(tag: Tag) -> Group {
     match &tag {
-        b"lnum" | b"onum" | b"pnum" | b"tnum" | b"zero" | b"frac" | b"numr" | b"dnom" | b"sups" | b"subs" | b"sinf" | b"ordn" => Group::Figures,
+        b"lnum" | b"onum" | b"pnum" | b"tnum" | b"zero" | b"frac" | b"numr" | b"dnom" | b"sups" | b"subs" | b"sinf" | b"ordn" => Group::Numerals,
         b"smcp" | b"c2sc" | b"pcap" | b"c2pc" | b"case" | b"titl" => Group::Case,
         b"liga" | b"dlig" | b"hlig" | b"calt" | b"clig" => Group::Ligatures,
-        b"salt" | b"swsh" | b"cswh" | b"hist" | b"nalt" => Group::Alternates,
-        _ if numbered(tag, *b"ss").is_some_and(|n| (1..=20).contains(&n)) => Group::Sets,
-        _ if numbered(tag, *b"cv").is_some_and(|n| (1..=99).contains(&n)) => Group::Variants,
+        b"salt" | b"swsh" | b"cswh" | b"hist" | b"nalt" => Group::Sets,
+        _ if set_number(tag).is_some() || variant_number(tag).is_some() => Group::Sets,
         _ => Group::Other,
     }
+}
+
+/// The number of a stylistic set's tag, `ss01` to `ss20`.
+pub fn set_number(tag: Tag) -> Option<u32> {
+    numbered(tag, *b"ss").filter(|n| (1..=20).contains(n))
+}
+
+/// The number of a character variant's tag, `cv01` to `cv99`.
+pub fn variant_number(tag: Tag) -> Option<u32> {
+    numbered(tag, *b"cv").filter(|n| (1..=99).contains(n))
 }
 
 /// The number of a `ssNN` or `cvNN` tag.
@@ -81,23 +86,13 @@ fn numbered(tag: Tag, prefix: [u8; 2]) -> Option<u32> {
     digits.iter().all(u8::is_ascii_digit).then(|| digits.iter().fold(0, |n, d| n * 10 + u32::from(d - b'0')))
 }
 
-/// The features the popover lists for the face `face` of `facts`, by group and tag: those that are
+/// The features the lists show for the face `face` of `facts`, by group and tag: those that are
 /// choices and change some character (have a sample).
 pub fn entries(face: FaceId, facts: &FaceFacts) -> Vec<Entry> {
-    listed(face, facts, false)
-}
-
-/// The features of the face `face` of `facts` its script's shaping requires and that change some
-/// character, by tag.
-pub fn always_on(face: FaceId, facts: &FaceFacts) -> Vec<Entry> {
-    listed(face, facts, true)
-}
-
-fn listed(face: FaceId, facts: &FaceFacts, required: bool) -> Vec<Entry> {
     let mut list: Vec<Entry> = facts
         .features
         .iter()
-        .filter(|feature| feature.sample.is_some() && REQUIRED.iter().any(|tag| **tag == feature.tag) == required)
+        .filter(|feature| feature.sample.is_some() && !REQUIRED.iter().any(|tag| **tag == feature.tag))
         .map(|feature| Entry {
             tag: feature.tag,
             group: group_of(feature.tag),
@@ -138,23 +133,25 @@ pub fn with_samples(text: &str, features: &BTreeMap<Tag, u32>, facts: &FaceFacts
     out
 }
 
-/// The font's examples of the features changed in `features`, or of every feature of `list` when
-/// none is, each once.
-pub fn examples(list: &[Entry], features: &BTreeMap<Tag, u32>) -> String {
-    let changed: Vec<&Entry> = list.iter().filter(|entry| features.contains_key(&entry.tag)).collect();
-    let shown = if changed.is_empty() { list.iter().collect() } else { changed };
-    let mut out: Vec<&str> = Vec::new();
-    for sample in shown.iter().filter_map(|entry| entry.sample.as_ref().map(|(text, _)| text.as_str())) {
-        if !out.contains(&sample) {
-            out.push(sample);
-        }
-    }
-    out.join("  ")
-}
-
 /// Whether `tag` is on in `features`: as the user set it, else as the shaper does by default.
 pub fn is_on(features: &BTreeMap<Tag, u32>, tag: Tag) -> bool {
     features.get(&tag).map_or(DEFAULT_ON.contains(&tag), |&value| value != 0)
+}
+
+/// Whether the shaper applies `tag` without being asked.
+pub fn on_by_default(tag: Tag) -> bool {
+    DEFAULT_ON.contains(&tag)
+}
+
+/// The CSS `font-feature-settings` value of `features`: each feature that differs from the
+/// shaper's default, by tag, or `normal` when none does.
+pub fn css(features: &BTreeMap<Tag, u32>) -> String {
+    let set: Vec<String> = features
+        .iter()
+        .filter(|&(&tag, &value)| value != u32::from(on_by_default(tag)))
+        .map(|(&tag, &value)| format!("\"{}\" {value}", tag_text(tag)))
+        .collect();
+    if set.is_empty() { "normal".to_owned() } else { set.join(", ") }
 }
 
 /// Turns `tag` on or off. Turning a figure style on turns off its pair.
@@ -206,43 +203,32 @@ fn registered(words: &LibraryWords, tag: Tag) -> Option<&Label> {
         b"hist" => &words.f_hist,
         b"nalt" => &words.f_nalt,
         b"kern" => &words.f_kern,
-        b"ccmp" => &words.f_ccmp,
-        b"locl" => &words.f_locl,
-        b"mark" => &words.f_mark,
-        b"mkmk" => &words.f_mkmk,
-        b"rlig" => &words.f_rlig,
-        b"rclt" => &words.f_rclt,
-        b"curs" => &words.f_curs,
-        b"dist" => &words.f_dist,
-        b"init" => &words.f_init,
-        b"medi" | b"med2" => &words.f_medi,
-        b"fina" | b"fin2" | b"fin3" => &words.f_fina,
-        b"isol" => &words.f_isol,
-        _ if REQUIRED.iter().any(|required| **required == tag) => &words.f_script_forms,
         _ => return None,
     })
 }
 
+/// The name of `entry`: the font's own for a stylistic set or character variant that has one, else
+/// ours, else its tag.
 pub fn name_of(words: &LibraryWords, entry: &Entry) -> Label {
     if let Some(name) = entry.name.as_ref().filter(|name| !name.is_empty()) {
         return Label::from(name.clone());
     }
-    let tag_text = || String::from_utf8_lossy(&entry.tag).into_owned();
-    match entry.group {
-        Group::Sets => Label::from(words.feature_set.fill(&[("number", &numbered(entry.tag, *b"ss").unwrap_or(0).to_string())]).to_string()),
-        Group::Variants => Label::from(words.feature_variant.fill(&[("number", &numbered(entry.tag, *b"cv").unwrap_or(0).to_string())]).to_string()),
-        _ => registered(words, entry.tag).cloned().unwrap_or_else(|| Label::from(tag_text())),
+    if let Some(number) = set_number(entry.tag) {
+        return Label::from(words.feature_set.fill(&[("number", &number.to_string())]).to_string());
     }
+    if let Some(number) = variant_number(entry.tag) {
+        return Label::from(words.feature_variant.fill(&[("number", &number.to_string())]).to_string());
+    }
+    registered(words, entry.tag).cloned().unwrap_or_else(|| Label::from(tag_text(entry.tag)))
 }
 
-fn group_title(words: &LibraryWords, group: Group) -> Label {
+/// The title of `group`.
+pub fn group_title(words: &LibraryWords, group: Group) -> Label {
     match group {
-        Group::Figures => &words.fg_figures,
-        Group::Case => &words.fg_case,
         Group::Ligatures => &words.fg_ligatures,
-        Group::Alternates => &words.fg_alternates,
+        Group::Numerals => &words.fg_numerals,
+        Group::Case => &words.fg_case,
         Group::Sets => &words.fg_sets,
-        Group::Variants => &words.fg_variants,
         Group::Other => &words.fg_other,
     }
     .clone()
@@ -280,164 +266,6 @@ pub fn on_names(library: &Library, words: &LibraryWords, key: &FamilyKey, previe
         .collect()
 }
 
-/// The figure choices that exclude each other, each a row of radio buttons: the row's name, and
-/// each choice's feature and name. Default, with neither feature on, comes first.
-fn figure_choices(words: &LibraryWords) -> [(Label, [(Tag, Label); 2]); 2] {
-    [
-        (words.features_height.clone(), [(*b"lnum", words.features_lining.clone()), (*b"onum", words.features_oldstyle.clone())]),
-        (words.features_spacing.clone(), [(*b"pnum", words.features_proportional.clone()), (*b"tnum", words.features_tabular.clone())]),
-    ]
-}
-
-/// The Features tab's body: each group of `list` under its title, a row to a feature, writing the
-/// choices into `features`, then `always` folded under its own title. The samples are drawn in
-/// `faces`.
-pub fn tab_body(ui: &mut Ui, words: &LibraryWords, list: &[Entry], always: &[Entry], features: &mut BTreeMap<Tag, u32>, faces: &SampleFaces<'_>) {
-    let cx = Rows { words, faces, height: Env::of(ui).tokens.size.thumb.md };
-    let mut start = 0;
-    while start < list.len() {
-        let group = list[start].group;
-        let end = start + list[start..].iter().take_while(|entry| entry.group == group).count();
-        let rows = &list[start..end];
-        Section::fixed(group_title(words, group)).id_salt(group as u8).show(ui, |ui, _| {
-            Stack::new().gap(Gap::Item).show(ui, |ui, _| {
-                if group == Group::Figures {
-                    for (name, choices) in figure_choices(words) {
-                        choice_row(ui, &cx, name, &choices, rows, features);
-                    }
-                }
-                for entry in rows.iter().filter(|entry| !PAIRS.iter().any(|&(a, b)| entry.tag == a || entry.tag == b)) {
-                    feature_row(ui, &cx, entry, features);
-                }
-            });
-        });
-        start = end;
-    }
-    if !always.is_empty() {
-        Section::new(words.fg_always_on.clone()).initially_open(false).id_salt(u8::MAX).show(ui, |ui, _| {
-            Grid::new(&ALWAYS_COLUMNS).fit(GridFit::Fixed).gap(Gap::Item).show(ui, |ui, _| {
-                for entry in always {
-                    Text::new(name_of(words, entry)).show(ui);
-                    Text::new(tag_text(entry.tag)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-                }
-            });
-        });
-    }
-}
-
-/// The Always On section's columns: the name and the tag.
-const ALWAYS_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::Content];
-
-fn tag_text(tag: Tag) -> String {
-    String::from_utf8_lossy(&tag).into_owned()
-}
-
-/// What the tab's rows are drawn with: the words, the faces of the samples and the samples' height.
-struct Rows<'a> {
-    words: &'a LibraryWords,
-    faces: &'a SampleFaces<'a>,
-    height: f32,
-}
-
-/// A feature's row: its checkbox and name, its tag, whether the shaper turns it on by default,
-/// and under them its sample without and with it.
-fn feature_row(ui: &mut Ui, cx: &Rows<'_>, entry: &Entry, features: &mut BTreeMap<Tag, u32>) {
-    let words = cx.words;
-    Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
-        Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-            let on = is_on(features, entry.tag);
-            let (name, tag) = (name_of(words, entry), tag_text(entry.tag));
-            // A feature without a name of its own is named by its tag, which then shows once.
-            let named = name.as_str() != tag;
-            let check = Checkbox::new(Bind::given(on)).label(name).description(tag.clone());
-            if let Some(&now) = check.show(ui).value() {
-                set(features, entry.tag, now);
-            }
-            if named {
-                Text::new(tag).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-            }
-            if DEFAULT_ON.contains(&entry.tag) {
-                Text::new(words.features_on_by_default.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-            }
-        });
-        if let Some(sample) = &entry.sample {
-            row_sample(ui, cx, sample, entry.tag);
-        }
-    });
-}
-
-/// A row of radio buttons named `name` over the `choices` the face has of `rows`: Default, then
-/// each choice. Under it the sample of the choice picked, else of the last choice the face has.
-fn choice_row(ui: &mut Ui, cx: &Rows<'_>, name: Label, choices: &[(Tag, Label)], rows: &[Entry], features: &mut BTreeMap<Tag, u32>) {
-    let has: Vec<&(Tag, Label)> = choices.iter().filter(|(tag, _)| rows.iter().any(|entry| entry.tag == *tag)).collect();
-    if has.is_empty() {
-        return;
-    }
-    let current = has.iter().map(|(tag, _)| *tag).find(|&tag| is_on(features, tag));
-    let mut pick = current;
-    Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
-        RadioGroup::new(name.clone(), Bind::bound(&mut pick)).show(ui, |ui, _| {
-            Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-                Text::new(name.clone()).show(ui);
-                Radio::new(None::<Tag>).label(cx.words.features_default.clone()).show(ui);
-                for (tag, label) in &has {
-                    Radio::new(Some(*tag)).label(label.clone()).show(ui);
-                }
-            });
-        });
-        let shown = pick.or_else(|| has.last().map(|(tag, _)| *tag));
-        if let Some((tag, sample)) =
-            shown.and_then(|tag| rows.iter().find(|entry| entry.tag == tag)).and_then(|entry| Some((entry.tag, entry.sample.as_ref()?)))
-        {
-            row_sample(ui, cx, sample, tag);
-        }
-    });
-    if pick != current {
-        for (tag, _) in &has {
-            features.remove(tag);
-        }
-        if let Some(tag) = pick {
-            set(features, tag, true);
-        }
-    }
-}
-
-/// A row's sample, as high as the rows' samples and as wide as the room up to [`MAX_ASPECT`], so
-/// the arrows of the rows stand in one column and each before sits as near its after as on the
-/// others.
-fn row_sample(ui: &mut Ui, cx: &Rows<'_>, sample: &(String, FaceId), tag: Tag) {
-    let ratio = (ui.available_width() / cx.height).clamp(MIN_ASPECT, MAX_ASPECT);
-    sample_picture(ui, cx.faces, sample, tag, ratio, ThumbSize::Medium);
-}
-
-/// The size of the live sample's type, in points.
-const LIVE_POINTS: f32 = 36.0;
-/// A live sample line's height, as a multiple of its type size.
-const LIVE_LINE: f32 = 1.4;
-
-/// The Features tab's live sample: `text` in the face `face` at a large size with `features`,
-/// and with `show_default` the same text without them under it in muted ink.
-pub fn live_sample(ui: &mut Ui, text: &str, face: FaceId, features: &BTreeMap<Tag, u32>, show_default: bool, faces: &SampleFaces<'_>) {
-    let line = LIVE_POINTS * LIVE_LINE;
-    let lines = if show_default { 2.0 } else { 1.0 };
-    let aspect = (ui.available_width() / (line * lines)).max(1.0);
-    let on: Vec<(Tag, u32)> = features.iter().map(|(&tag, &value)| (tag, value)).collect();
-    Picture::painter(text.to_owned(), ThumbAspect::from_ratio(aspect), |cx, rect| {
-        let Some(record) = faces.snapshot.face(face) else { return };
-        let Shown::Ready(font) = faces.loader.shown(cx, faces.snapshot, record) else { return };
-        let style = cx.style_cx();
-        let ink = DataColor::new(style.color(style.tokens.color.text.normal).egui());
-        let muted = DataColor::new(style.color(style.tokens.color.text.muted).egui());
-        let top = Rect::from_min_size(rect.min, craft::egui::vec2(rect.width(), line));
-        paint_exact(cx, top, Sample { features: &on, ..Sample::new(text, &font, LIVE_POINTS, ink) }, SampleAlign::Start);
-        if show_default {
-            paint_exact(cx, top.translate(craft::egui::vec2(0.0, line)), Sample::new(text, &font, LIVE_POINTS, muted), SampleAlign::Start);
-        }
-    })
-    .extent(PictureSize::Fill)
-    .show(ui);
-}
-
 /// A feature's sample as a picture of `size`.
 fn sample_picture(ui: &mut Ui, faces: &SampleFaces<'_>, sample: &(String, FaceId), tag: Tag, ratio: f32, size: ThumbSize) {
     // Decorative: the checkbox or switch beside it carries the name.
@@ -446,7 +274,12 @@ fn sample_picture(ui: &mut Ui, faces: &SampleFaces<'_>, sample: &(String, FaceId
         .show(ui);
 }
 
-/// The library's faces, which the popover draws its samples in.
+/// `tag` as text.
+pub fn tag_text(tag: Tag) -> String {
+    String::from_utf8_lossy(&tag).into_owned()
+}
+
+/// The library's faces, which the samples are drawn in.
 pub struct SampleFaces<'a> {
     pub snapshot: &'a Arc<Snapshot>,
     pub loader: &'a FaceLoader,
@@ -459,10 +292,6 @@ const COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::Content];
 const SAMPLE_ASPECT: f32 = 8.0;
 /// The size of a sample's type, as a share of its band's height.
 const SAMPLE_SHARE: f32 = 0.75;
-/// The narrowest a tab sample's aspect gets, so a narrow pane still shows a few characters.
-const MIN_ASPECT: f32 = 3.0;
-/// The widest a tab sample's aspect gets, so in a wide pane a sample's before stays near its after.
-const MAX_ASPECT: f32 = 12.0;
 /// The fewest characters a cut sample keeps before its type is set smaller.
 const MIN_CHARS: usize = 3;
 /// The size of a sample set smaller to fit, as a share of the size it is first tried at.
@@ -632,6 +461,19 @@ mod tests {
         // A feature on by default turns off by an explicit zero.
         set(&mut features, *b"liga", false);
         assert!(!is_on(&features, *b"liga"));
+    }
+
+    #[test]
+    fn the_css_names_each_feature_that_differs_from_the_defaults_and_is_normal_without_one() {
+        let mut features = BTreeMap::new();
+        assert_eq!(css(&features), "normal");
+        set(&mut features, *b"frac", true);
+        set(&mut features, *b"calt", false);
+        let value = css(&features);
+        assert!(value.contains("\"frac\" 1") && value.contains("\"calt\" 0"), "{value}");
+        set(&mut features, *b"frac", false);
+        set(&mut features, *b"calt", true);
+        assert_eq!(css(&features), "normal");
     }
 
     fn facts_with(tags: &[&[u8; 4]]) -> FaceFacts {

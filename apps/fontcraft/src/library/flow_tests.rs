@@ -31,7 +31,7 @@ use super::activation::{Setup, Target};
 use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
-use crate::prefs::{DetailsTab, Prefs, TestLayout};
+use crate::prefs::{DetailsTab, FeatureSample, Prefs, TestLayout};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -1061,6 +1061,7 @@ fn a_feature_checked_in_the_features_tab_shows_in_the_applied_line_under_the_tab
         library.selection = Selection::single(family(library, "Ubuntu"));
     }
     set_tab(DetailsTab::Features);
+    widen_details(&mut fx, &shared);
     // The tab is in the pane once the face's tables have been read.
     let started = Instant::now();
     while fx.by_label("Fractions").is_none() {
@@ -1068,7 +1069,7 @@ fn a_feature_checked_in_the_features_tab_shows_in_the_applied_line_under_the_tab
         assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
         std::thread::sleep(Duration::from_millis(20));
     }
-    let check = fx.by_label("Fractions").expect("listed");
+    let check = fx.by_label("Use Fractions").expect("the row has a checkbox");
     fx.click(&check).settle();
     assert!(
         shared.borrow().as_ref().expect("open").details.preview.features.get(b"frac").is_some_and(|&value| value != 0),
@@ -1551,50 +1552,6 @@ fn copy_postscript_name_in_the_info_tab_puts_the_style_s_name_on_the_clipboard()
 }
 
 #[test]
-fn ticking_a_feature_in_the_features_tab_reshapes_its_live_sample_and_leaves_the_default_line_alone() {
-    let (fonts, ledger) = (temp_folder("live-sample"), temp_folder("live-sample-ledger"));
-    let fake = Arc::new(Fake::default());
-    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
-    let text = "Pay 1/4 now";
-    {
-        let mut held = shared.borrow_mut();
-        let library = held.as_mut().expect("open");
-        library.selection = Selection::single(family(library, "Ubuntu"));
-        library.view.sample = text.to_owned();
-        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
-    }
-    let started = Instant::now();
-    while fx.by_label("Fractions").is_none() {
-        fx.settle();
-        assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // The live sample draws the text with the features over the text without them, in the
-    // details pane: under its tabs, beside the list's rows of the same text.
-    let widths = |fx: &Fixture| -> Vec<f32> {
-        let tabs = fx.by_label("Styles").expect("the details pane's tabs").rect;
-        let mut lines: Vec<_> = fx
-            .texts()
-            .iter()
-            .filter(|painted| painted.text == text && painted.rect.right() > tabs.left() && painted.rect.top() > tabs.bottom())
-            .map(|painted| (painted.rect.top(), painted.rect.width()))
-            .collect();
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-        lines.into_iter().map(|(_, width)| width).collect()
-    };
-    let before = widths(&fx);
-    assert_eq!(before.len(), 2, "the live sample and its default line: {:?}", seen(&fx));
-    assert!((before[0] - before[1]).abs() < 0.5, "with no feature ticked the two lines match: {before:?}");
-
-    let check = fx.by_label("Fractions").expect("listed");
-    fx.click(&check).settle();
-    let after = widths(&fx);
-    assert_eq!(after.len(), 2, "both lines stay: {:?}", seen(&fx));
-    assert!((after[0] - after[1]).abs() >= 0.5, "the ticked feature reshapes the live sample: {after:?}");
-    assert!((after[1] - before[1]).abs() < 0.5, "the default line stays as it was: {before:?} then {after:?}");
-}
-
-#[test]
 fn show_default_below_in_the_test_tab_draws_each_waterfall_line_again_under_it() {
     let (fonts, ledger) = (temp_folder("waterfall-default"), temp_folder("waterfall-default-ledger"));
     let fake = Arc::new(Fake::default());
@@ -1634,4 +1591,76 @@ fn show_default_below_in_the_test_tab_draws_each_waterfall_line_again_under_it()
     let after = widths(&fx);
     assert!(after.len() >= 2 && after.len() % 2 == 0, "each line has its default under it: {after:?}");
     assert!(after.chunks(2).all(|pair| (pair[0] - pair[1]).abs() < 0.5), "a line's default is the same text at its size: {after:?}");
+}
+
+#[test]
+fn ticking_the_selected_feature_reshapes_the_sample_and_its_css_while_without_and_with_stay_off_and_on() {
+    let (fonts, ledger) = (temp_folder("feature-compare"), temp_folder("feature-compare-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let text = "Pay 1/4 now";
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Ubuntu"));
+        library.view.sample = text.to_owned();
+        library.settings.lock().update(|prefs| {
+            prefs.details.tab = DetailsTab::Features;
+            prefs.features.sample = FeatureSample::Text;
+        });
+    }
+    widen_details(&mut fx, &shared);
+    let started = Instant::now();
+    while fx.by_label("Use Fractions").is_none() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let row = fx.by_label("Fractions").expect("listed");
+    fx.click(&row).settle();
+    assert!(on_screen(&fx, "Without frac") && on_screen(&fx, "With frac"), "a click on the row selects the feature: {:?}", seen(&fx));
+    // The tab's samples of the text, under the pane's tabs: the large sample, then Without and With.
+    let widths = |fx: &Fixture| -> Vec<f32> {
+        let tabs = fx.by_label("Styles").expect("the details pane's tabs").rect;
+        let mut lines: Vec<_> = fx
+            .texts()
+            .iter()
+            .filter(|painted| painted.text == text && painted.rect.right() > tabs.left() && painted.rect.top() > tabs.bottom())
+            .map(|painted| (painted.rect.top(), painted.rect.left(), painted.rect.width()))
+            .collect();
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        lines.into_iter().map(|(_, _, width)| width).collect()
+    };
+    let before = widths(&fx);
+    assert_eq!(before.len(), 3, "the large sample, Without and With: {:?}", seen(&fx));
+    assert!((before[1] - before[2]).abs() >= 0.5, "With shows the change Without lacks: {before:?}");
+    assert!(on_screen(&fx, "font-feature-settings: normal;"), "no tick differs from the defaults: {:?}", seen(&fx));
+
+    let check = fx.by_label("Use Fractions").expect("the row has a checkbox");
+    fx.click(&check).settle();
+    let after = widths(&fx);
+    assert_eq!(after.len(), 3, "the samples stay: {:?}", seen(&fx));
+    assert!((after[0] - before[0]).abs() >= 0.5, "the tick reshapes the large sample: {before:?} then {after:?}");
+    assert!(
+        (after[1] - before[1]).abs() < 0.5 && (after[2] - before[2]).abs() < 0.5,
+        "Without stays off and With stays on: {before:?} then {after:?}"
+    );
+    let declaration = seen(&fx).into_iter().find(|seen| seen.starts_with("font-feature-settings:")).expect("the CSS bar");
+    assert!(declaration.contains("frac") && !declaration.contains("normal"), "the CSS names the tick: {declaration}");
+
+    let at = fx.by_label("Copy CSS").expect("the CSS bar has Copy CSS").rect.center();
+    let mut copied = Vec::new();
+    for events in [vec![pointer::moved(at)], vec![pointer::press(at)], vec![pointer::release(at)], Vec::new(), Vec::new()] {
+        fx.frame(events);
+        copied.extend(fx.copied().iter().cloned());
+    }
+    assert!(copied.contains(&declaration), "Copy CSS copies the declaration: {copied:?}");
+}
+
+/// Widens the details pane, so the Features tab shows its list beside the cards.
+fn widen_details(fx: &mut Fixture, shared: &Shared) {
+    fx.settle();
+    let ctx = fx.ctx().clone();
+    shared.borrow_mut().as_mut().expect("open").run(&ctx, LibraryCommand::WidenDetails, FireSource::Key);
+    fx.settle();
 }
