@@ -161,21 +161,9 @@ craft::ui::words! {
         styles_list: template "fontLibrary.stylesList" = "{family} styles";
         styles_none: "fontLibrary.stylesNone" = "This family has no styles.";
         styles_windows_note: "fontLibrary.stylesWindowsNote" = "An active font's file can't be moved or renamed. Deactivate it first.";
-        style_state_inactive: "fontLibrary.styleStateInactive" = "Inactive";
-        style_state_pending: "fontLibrary.styleStatePending" = "Changing activation";
-        style_state_active: "fontLibrary.styleStateActive" = "Active";
-        style_state_implied: template "fontLibrary.styleStateImplied" = "Active with {style} — same file";
-        style_state_installed: "fontLibrary.styleStateInstalled" = "Installed on this system";
-        style_state_offline: template "fontLibrary.styleStateOffline" = "Waiting: {folder} is not connected";
-        style_state_missing: "fontLibrary.styleStateMissing" = "Missing";
-        style_state_conflict: template "fontLibrary.styleStateConflict" = "Conflicts with {name} in {path}";
-        style_state_damaged: template "fontLibrary.styleStateDamaged" = "Damaged: {reason}";
-        style_state_failed: template "fontLibrary.styleStateFailed" = "The system refused: {reason}";
-        style_state_unsupported: template "fontLibrary.styleStateUnsupported" = "Not supported here: {why}";
-        style_damaged_row: "fontLibrary.styleDamagedRow" = "Damaged: can't be activated";
+        style_damaged_row: "fontLibrary.styleDamagedRow" = "Can't be used: the file is damaged.";
         style_details: "fontLibrary.styleDetails" = "Details";
         style_details_label: template "fontLibrary.styleDetailsLabel" = "Details of {family}";
-        style_warning: template "fontLibrary.styleWarning" = "Warning: {issue}";
         issue_unreadable: "fontLibrary.issueUnreadable" = "the file header or a table directory can't be read";
         issue_too_many_tables: "fontLibrary.issueTooManyTables" = "it lists far more tables than a font has";
         issue_table_outside: template "fontLibrary.issueTableOutside" = "the {table} table lies outside the file";
@@ -365,6 +353,7 @@ craft::ui::words! {
         fact_other_copies: "fontLibrary.factOtherCopies" = "Other copies";
         copy_postscript: "fontLibrary.copyPostscript" = "Copy PostScript Name";
         fact_checks: "fontLibrary.factChecks" = "Integrity";
+        fact_technical_notes: "fontLibrary.factTechnicalNotes" = "Technical notes";
         fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
         // Rows and cards.
         badge_inactive: "fontLibrary.badgeInactive" = "Inactive";

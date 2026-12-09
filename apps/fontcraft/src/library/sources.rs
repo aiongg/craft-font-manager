@@ -9,7 +9,7 @@ use std::path::{Component, MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::sync::Arc;
 
 use craft::font_store::{Caller, FontStore, InstalledFamily};
-use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Installed, Origin, Snapshot};
+use craft_font_library::{FaceRecord, Family, FamilyKey, Installed, Origin, Snapshot};
 
 use super::faces::sample_face;
 use super::sidebar::folder_name;
@@ -67,7 +67,6 @@ struct Built {
     /// Each name, and a library folder's full path.
     names: Vec<(String, Option<String>)>,
     families: HashMap<FamilyKey, u32>,
-    faces: HashMap<FaceId, u32>,
     /// Of each collection, how many families of the snapshot came from it.
     installed: Vec<u32>,
 }
@@ -136,11 +135,6 @@ impl Sources {
     /// The full path of `family`'s library folder, when it comes from one.
     pub fn family_path(&self, key: &FamilyKey) -> Option<&str> {
         self.named(self.built.as_ref()?.families.get(key)).and_then(|(_, path)| path)
-    }
-
-    /// The source name of the face `id`.
-    pub fn face(&self, id: FaceId) -> Option<&str> {
-        self.named(self.built.as_ref()?.faces.get(&id)).map(|(name, _)| name)
     }
 
     /// How many families of the snapshot came from the collection at `at`.
@@ -236,7 +230,6 @@ fn build(
         system: words.source_system.as_str().to_owned(),
         names,
         families,
-        faces,
         installed,
     }
 }

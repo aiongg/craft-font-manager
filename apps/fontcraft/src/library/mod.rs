@@ -189,8 +189,6 @@ pub struct Library {
     pub(crate) sources: sources::Sources,
     /// What the activation command a context menu ran acts on.
     pub(crate) menu_target: Option<activation::Target>,
-    /// What the details pane's Styles tab keeps between frames.
-    pub(crate) styles: styles::State,
     /// What the activation dialogs, notices and settings keep between frames.
     pub(crate) activation_ui: activation_ui::State,
     /// Whether the user closed the details pane.
@@ -281,7 +279,6 @@ impl Library {
             installed,
             sources,
             menu_target: None,
-            styles: styles::State::default(),
             activation_ui: activation_ui::State::default(),
             details: details::State::default(),
             topbar: topbar::State::default(),
