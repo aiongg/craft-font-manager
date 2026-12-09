@@ -981,7 +981,7 @@ fn all_fonts_hides_symbol_fonts_and_counts_them_until_they_are_asked_for() {
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
         assert!(!library.families().keys().any(|key| *key == icons), "the icon font is hidden");
-        assert_eq!(library.hidden, 1, "the preview toolbar counts the hidden font");
+        assert_eq!(library.hidden, 1, "the status bar counts the hidden font");
     }
 
     shared.borrow_mut().as_mut().expect("open").view.show_non_text = true;
