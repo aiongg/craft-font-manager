@@ -10,9 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use craft::egui::epaint::text::{FontFeatures, FontId, VariationCoords};
-use craft::egui::text::{LayoutJob, TextFormat};
-use craft::egui::{Context, Galley, Pos2, Rect};
+use craft::egui::{Galley, Pos2, Rect};
 use craft::i18n::{Direction, base_direction};
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
 use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, HAlign};
@@ -167,61 +165,11 @@ impl Laid {
 /// The one layout of a sample's text: `sample` at `size` points, broken by `breaks`. Each
 /// sample's direction is its own text's, whatever the interface's.
 fn lay_out(painter: &ContentPainterCx<'_>, sample: &Sample<'_>, size: f32, breaks: Breaks) -> Laid {
-    let runs = [DocRun::new(sample.text, sample.font.clone(), size, sample.color).coords(sample.coords)];
+    let run = DocRun::new(sample.text, sample.font.clone(), size, sample.color).coords(sample.coords).features(sample.features);
+    let runs = [run];
     let doc = DocText { wrap: breaks.wrap, align: breaks.side.align(), elide: breaks.elide, ..DocText::new(&runs) };
-    if sample.features.is_empty() {
-        let laid = painter.layout(&doc);
-        return Laid { galley: laid.galley, first_baseline: laid.first_baseline };
-    }
-    with_features(painter.painter.ctx(), &doc, sample.features, breaks.side)
-}
-
-/// `doc` laid out as `DocText` lays it out, with `features` on each run. `DocRun` carries no
-/// features yet, so this builds egui's layout job itself: the same wrap and elision, rows kept to
-/// `side`, and each row's height rounded up to whole points as the framework's layout rounds it.
-/// It goes once runs carry their features, and [`lay_out`] passes them to `DocRun`.
-fn with_features(ctx: &Context, doc: &DocText<'_>, features: &[([u8; 4], u32)], side: Side) -> Laid {
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = doc.wrap.unwrap_or(f32::INFINITY);
-    if doc.elide {
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-    }
-    for run in doc.runs {
-        let format = TextFormat {
-            font_id: FontId::new(run.size, run.font.family()),
-            color: run.color.0,
-            coords: VariationCoords::new(run.coords.iter().copied()),
-            font_features: FontFeatures::new(features.iter().copied()),
-            ..TextFormat::default()
-        };
-        job.append(run.text.as_ref(), run.indent, format);
-    }
-    let galley = ctx.fonts_mut(|fonts| {
-        for section in &mut job.sections {
-            section.format.line_height = Some(fonts.row_height(&section.format.font_id).ceil());
-        }
-        fonts.layout_job(job)
-    });
-    let galley = rows_to(galley, side, ctx.pixels_per_point());
-    let first_baseline = galley.rows.first().map_or(0.0, |placed| match placed.row.glyphs.first() {
-        Some(glyph) => placed.pos.y + glyph.pos.y,
-        None => placed.pos.y + placed.row.size.y,
-    });
-    Laid { galley, first_baseline }
-}
-
-/// `galley` with each row placed within the widest one at `side`, on whole pixels.
-fn rows_to(mut galley: Arc<Galley>, side: Side, pixels_per_point: f32) -> Arc<Galley> {
-    let width = galley.rect.width();
-    if side.share() == 0.0 || galley.rows.iter().all(|placed| placed.size.x >= width) {
-        return galley;
-    }
-    for placed in &mut Arc::make_mut(&mut galley).rows {
-        let free = (width - placed.size.x).max(0.0);
-        placed.pos.x = (free * side.share() * pixels_per_point).round() / pixels_per_point;
-    }
-    galley
+    let laid = painter.layout(&doc);
+    Laid { galley: laid.galley, first_baseline: laid.first_baseline }
 }
 
 /// The text the interface face's line is laid out with for a band's baseline: any letter gives
