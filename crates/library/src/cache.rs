@@ -21,7 +21,7 @@ use crate::snapshot::Replaced;
 pub const FILE_NAME: &str = "library-index.v1.bin";
 
 const MAGIC: &[u8; 8] = b"CFLIBIDX";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 const HEADER: usize = 20;
 
 /// What the cache holds.

@@ -90,7 +90,15 @@ enum Editor {
 fn editor_of(field: &Field) -> Editor {
     match field {
         Field::Name | Field::Designer | Field::Foundry | Field::Folder | Field::Other(_) => Editor::Text,
-        Field::Class | Field::AutoTag | Field::Tag | Field::Collection | Field::Script | Field::Format | Field::Activation => Editor::Choice,
+        Field::Class
+        | Field::AutoTag
+        | Field::Tag
+        | Field::Collection
+        | Field::Script
+        | Field::Format
+        | Field::Activation
+        | Field::Category
+        | Field::PrimaryScript => Editor::Choice,
         Field::Variable | Field::Favourite => Editor::YesNo,
         Field::Styles => Editor::Number,
         Field::Added => Editor::Date,
@@ -455,12 +463,12 @@ fn field_word<'a>(field: &Field, words: &'a LibraryWords) -> &'a Label {
         Field::Name | Field::Other(_) => &words.smart_f_name,
         Field::Designer => &words.smart_f_designer,
         Field::Foundry => &words.smart_f_foundry,
-        Field::Class => &words.smart_f_class,
+        Field::Class | Field::Category => &words.smart_f_class,
         Field::AutoTag => &words.smart_f_auto_tag,
         Field::Tag => &words.smart_f_tag,
         Field::Collection => &words.smart_f_collection,
         Field::Folder => &words.smart_f_folder,
-        Field::Script => &words.smart_f_script,
+        Field::Script | Field::PrimaryScript => &words.smart_f_script,
         Field::Format => &words.smart_f_format,
         Field::Variable => &words.smart_f_variable,
         Field::Favourite => &words.smart_f_favourite,

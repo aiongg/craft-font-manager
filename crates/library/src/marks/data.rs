@@ -91,6 +91,10 @@ pub enum Field {
     Styles,
     Added,
     Activation,
+    /// The family's [`crate::Category`], by [`crate::Category::id`].
+    Category,
+    /// The family's main script, by ISO 15924 code. [`Field::Script`] is any script it covers.
+    PrimaryScript,
     Other(String),
 }
 
@@ -158,6 +162,8 @@ named!(Field {
     Styles = "styles",
     Added = "added",
     Activation = "activation",
+    Category = "category",
+    PrimaryScript = "primary-script",
 });
 
 named!(Op {

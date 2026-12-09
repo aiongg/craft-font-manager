@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, ScannedFace, fold};
 use crate::id::FaceId;
 use crate::scan::FileEntry;
-use crate::traits::{Traits, family_tags};
+use crate::traits::{Category, Traits, family_category, family_primary_script, family_tags};
 
 /// The faces whose family names fold to one [`FamilyKey`].
 #[derive(Clone, Debug)]
@@ -28,6 +28,11 @@ pub struct Family {
     pub auto_tags: u32,
     /// The scripts any of its analyzed faces covers.
     pub scripts: u128,
+    /// Its kind ([`family_category`], or a [`ClassHints`] entry).
+    pub category: Category,
+    /// The script it is mainly for, one `SCRIPT_*` bit ([`family_primary_script`], or a
+    /// [`ClassHints`] entry); 0 when unknown.
+    pub primary_script: u128,
     /// The own-character sample of its first face that has one ([`Traits::own_sample`]); empty when none.
     pub own_sample: Arc<str>,
     /// Where the copies of its faces are.
@@ -45,6 +50,11 @@ impl Family {
         self.origins.label()
     }
 }
+
+/// What the app knows of families from elsewhere (a font catalogue), by family: a category and a
+/// main script (one `SCRIPT_*` bit, 0 when unknown). Each known value replaces what the faces'
+/// data say ([`Snapshot::apply_hints`]).
+pub type ClassHints = HashMap<FamilyKey, (Option<Category>, u128)>;
 
 /// The installed font files a snapshot reads besides the library's folders, each with where it
 /// came from.
@@ -173,6 +183,8 @@ impl Snapshot {
                     versions: false,
                     auto_tags: 0,
                     scripts: 0,
+                    category: Category::Other,
+                    primary_script: 0,
                     own_sample: intern(""),
                     origins: Origins::default(),
                 });
@@ -207,6 +219,8 @@ impl Snapshot {
             let traits: Vec<Traits> = members.iter().filter_map(|d| d.traits.clone()).collect();
             family.auto_tags = family_tags(&traits);
             family.scripts = traits.iter().fold(0, |scripts, t| scripts | t.scripts);
+            family.category = family_category(&traits);
+            family.primary_script = family_primary_script(&traits);
             if let Some(sample) = traits.iter().map(|t| &t.own_sample).find(|s| !s.is_empty()) {
                 family.own_sample = Arc::from(sample.as_str());
             }
@@ -227,6 +241,23 @@ impl Snapshot {
         snapshot.files = files;
         snapshot.file_origins = file_origins;
         snapshot
+    }
+
+    /// Gives the families `hints` names (by folded name, wherever their faces are) the category
+    /// and main script it holds for them.
+    pub fn apply_hints(&mut self, hints: &ClassHints) {
+        if hints.is_empty() {
+            return;
+        }
+        for family in &mut self.families {
+            let Some(&(category, script)) = hints.get(&family.key) else { continue };
+            if let Some(category) = category {
+                family.category = category;
+            }
+            if script != 0 {
+                family.primary_script = script;
+            }
+        }
     }
 
     /// The library alone, as generation `generation`: the files in the library's folders, without

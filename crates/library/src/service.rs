@@ -27,7 +27,7 @@ use crate::cache::{self, IndexRef, InstalledFile, PlacedFace};
 use crate::face::Origin;
 use crate::id::{FaceId, Stamp};
 use crate::scan::{self, FileEntry};
-use crate::snapshot::{Installed, Replaced, Snapshot};
+use crate::snapshot::{ClassHints, Installed, Replaced, Snapshot};
 use crate::watch::{FolderTimes, Hint, Hints, WatchMode};
 
 /// Called from the worker thread when there is something new to read: the app asks for a frame.
@@ -72,6 +72,9 @@ pub struct Options {
     pub debounce: Duration,
     /// How long after the last change the cache is written: 5 s. It is also written on shutdown.
     pub save_after: Duration,
+    /// Categories and main scripts known from elsewhere, applied to every snapshot
+    /// ([`Snapshot::apply_hints`]); [`LibraryService::set_class_hints`] replaces them.
+    pub hints: Arc<ClassHints>,
 }
 
 impl Default for Options {
@@ -82,6 +85,7 @@ impl Default for Options {
             poll_every: Duration::from_secs(30),
             debounce: Duration::from_millis(300),
             save_after: Duration::from_secs(5),
+            hints: Arc::default(),
         }
     }
 }
@@ -110,6 +114,7 @@ enum Message {
     Installed(Vec<(PathBuf, Origin)>),
     Rescan,
     Hint(Hint),
+    ClassHints(Arc<ClassHints>),
     /// The app confirmed some replacements: the cache is behind.
     Acked,
     Stop,
@@ -176,6 +181,12 @@ impl LibraryService {
         let _ = self.send.send(Message::Installed(files));
     }
 
+    /// The categories and main scripts known from elsewhere from now on ([`Options::hints`]).
+    /// Different hints publish a new snapshot.
+    pub fn set_class_hints(&self, hints: Arc<ClassHints>) {
+        let _ = self.send.send(Message::ClassHints(hints));
+    }
+
     /// Looks at every file now, for changes the system may not have reported (the app calls it
     /// when its window becomes active).
     pub fn rescan(&self) {
@@ -188,7 +199,7 @@ impl LibraryService {
     }
 
     /// The library as last published, without the installed fonts
-    /// ([`Snapshot::library_only`]). It is published again, under a new generation, only when the
+    /// ([`Snapshot::library_only`]) and without [`Options::hints`]. It is published again, under a new generation, only when the
     /// library's own files or folders change.
     pub fn library_snapshot(&self) -> Arc<Snapshot> {
         Arc::clone(&lock(&self.shared.library))
@@ -335,6 +346,15 @@ impl Worker {
                     self.refresh(&all);
                 }
                 Ok(Message::Hint(hint)) => self.hint(hint),
+                Ok(Message::ClassHints(hints)) => {
+                    if *hints != *self.options.hints {
+                        self.options.hints = hints;
+                        self.changed = true;
+                        if self.published {
+                            self.publish();
+                        }
+                    }
+                }
                 Ok(Message::Acked) => self.cache_behind(),
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -670,6 +690,7 @@ impl Worker {
         }
         let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
         let mut snapshot = Snapshot::build(generation, &self.roots, Arc::clone(&self.installed), self.files.values().cloned());
+        snapshot.apply_hints(&self.options.hints);
         let today = day_of(SystemTime::now()).unwrap_or(0);
         let mut added = false;
         let days: Vec<u32> = snapshot
