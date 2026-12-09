@@ -1,13 +1,17 @@
 //! A short sample per OpenType feature that shows what the feature changes in one face. The
 //! sample comes from the face's own tables: the characters whose glyphs the feature's GSUB and
 //! GPOS lookups cover, mapped back through the character map. Ligatures give their whole
-//! sequences ("fi", "ffl"), contextual rules the sequence they match, kerning its pairs. When the
-//! lookups cover glyphs but none a character map can name, a fixed sample per tag stands in, cut
-//! to the words the face can draw. A feature whose lookups cover no glyph changes nothing and has
-//! no sample.
+//! sequences ("fi", "ffl"), contextual rules the sequence they match, kerning its pairs. When none
+//! of these does, a fixed sample per tag stands in, cut to the words the face can draw.
+//!
+//! Every candidate is shaped alone with the feature off and on, at the face's default instance, and
+//! only those whose glyphs or positions differ are kept: a lookup can cover a glyph and still change
+//! nothing in plain text (a context the candidate does not meet, a rule another lookup overrides).
+//! A feature with no candidate that changes has no sample.
 
 use std::collections::{HashMap, HashSet};
 
+use harfrust::{Direction, Feature, GlyphBuffer, Script, ShapeOptions, ShapePlan, Shaper, ShaperData, Tag, UnicodeBuffer};
 use skrifa::raw::TableProvider;
 use skrifa::raw::tables::gpos::{PairPos, PositionLookup, PositionSubtables, SinglePos};
 use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionLookup, SubstitutionSubtables};
@@ -26,10 +30,19 @@ const MAX_SINGLES: usize = 5;
 /// How many covered glyphs, ligature sets or class pairs one subtable is read for at most, so a
 /// large face stays quick to read.
 const READ_LIMIT: usize = 512;
+/// The most candidates of one kind (ligatures, pairs, contexts, single characters, fixed words)
+/// shaped for a feature.
+const MAX_TRIED: usize = 16;
+/// The most candidates shaped for a feature in all, each twice.
+const MAX_TRIED_ALL: usize = 48;
 
-/// The samples of `tags` in `font`, in the same order; `None` where the feature's lookups cover no
-/// glyph, or neither they nor the fixed table give one the face can draw.
-pub(crate) fn samples(font: &FontRef, tags: &[[u8; 4]]) -> Vec<Option<String>> {
+/// The samples of `tags` in the face at `index` of `data` (`font`), in the same order; `None` where
+/// no candidate shapes differently with the feature on.
+pub(crate) fn samples(data: &[u8], index: u32, font: &FontRef, tags: &[[u8; 4]]) -> Vec<Option<String>> {
+    // The shaper reads the face through its own copy of the font tables crate.
+    let Ok(shaped) = harfrust::FontRef::from_index(data, index) else { return vec![None; tags.len()] };
+    let shaper_data = ShaperData::new(&shaped);
+    let shaper = shaper_data.shaper(&shaped).build();
     let chars = Chars::of(font);
     let gsub = font.gsub().ok();
     let gpos = font.gpos().ok();
@@ -54,17 +67,7 @@ pub(crate) fn samples(font: &FontRef, tags: &[[u8; 4]]) -> Vec<Option<String>> {
                     }
                 }
             }
-            match found.sample() {
-                Some((text, Source::Sequences)) => Some(text),
-                // A sample made for the tag reads better than covered characters out of their
-                // context, where it holds a character the feature acts on.
-                Some((text, Source::Covered)) => {
-                    let made = (!open_ended(tag)).then(|| fixed(font, tag)).flatten();
-                    Some(made.filter(|made| made.chars().any(|c| found.covered.contains(&c))).unwrap_or(text))
-                }
-                None if found.glyphs => fixed(font, tag),
-                None => None,
-            }
+            found.sample(&mut Proof::new(&shaper, tag), fixed(font, tag), open_ended(tag))
         })
         .collect()
 }
@@ -167,18 +170,6 @@ struct Found {
     singles: Vec<Vec<char>>,
     /// Every character a coverage names.
     covered: HashSet<char>,
-    /// Some coverage names a glyph, mapped by a character or not.
-    glyphs: bool,
-}
-
-/// Where a sample came from.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Source {
-    /// Whole sequences the face joins or kerns: they show the feature as they stand.
-    Sequences,
-    /// Contextual sequences or single covered characters: they may not meet the context the feature
-    /// needs.
-    Covered,
 }
 
 impl Found {
@@ -200,7 +191,6 @@ impl Found {
             SubstitutionSubtables::Ligature(tables) => {
                 for table in tables.iter().flatten() {
                     let Ok(coverage) = table.coverage() else { continue };
-                    self.glyphs |= coverage.iter().next().is_some();
                     for (first, set) in coverage.iter().zip(table.ligature_sets().iter()).take(READ_LIMIT) {
                         let (Some(first), Ok(set)) = (chars.get(first), set) else { continue };
                         for ligature in set.ligatures().iter().flatten() {
@@ -238,10 +228,9 @@ impl Found {
     }
 
     fn cover(&mut self, chars: &Chars, coverage: Option<CoverageTable>) {
-        self.glyphs |= coverage.as_ref().is_some_and(|coverage| coverage.iter().next().is_some());
         let mut all = coverage.map(|coverage| chars.all_of(&coverage)).unwrap_or_default();
         self.covered.extend(all.iter().copied());
-        all.truncate(MAX_SINGLES);
+        all.truncate(MAX_TRIED);
         if !all.is_empty() {
             self.singles.push(all);
         }
@@ -252,7 +241,6 @@ impl Found {
         let mut text = String::new();
         for coverage in coverages {
             let coverage = coverage?;
-            self.glyphs |= coverage.iter().next().is_some();
             let all = chars.all_of(&coverage);
             text.push(*all.first()?);
             self.covered.extend(all);
@@ -295,7 +283,6 @@ impl Found {
         match table {
             PairPos::Format1(table) => {
                 let Ok(coverage) = table.coverage() else { return };
-                self.glyphs |= coverage.iter().next().is_some();
                 for (first, set) in coverage.iter().zip(table.pair_sets().iter()).take(READ_LIMIT) {
                     let (Some(first), Ok(set)) = (chars.get(first), set) else { continue };
                     for record in set.pair_value_records().iter().flatten().take(READ_LIMIT) {
@@ -307,7 +294,6 @@ impl Found {
                 }
             }
             PairPos::Format2(table) => {
-                self.glyphs |= table.coverage().is_ok_and(|coverage| coverage.iter().next().is_some());
                 let (Ok(first), Ok(second)) = (table.class_def1(), table.class_def2()) else { return };
                 let (first, second) = (chars.best_by_class(&first), chars.best_by_class(&second));
                 for (class1, record) in table.class1_records().iter().enumerate().take(READ_LIMIT) {
@@ -325,34 +311,142 @@ impl Found {
         }
     }
 
-    /// The sample: whole ligatures, else kerning pairs, else contextual sequences, else single
-    /// characters.
-    fn sample(&mut self) -> Option<(String, Source)> {
-        let (units, source) = if !self.ligatures.is_empty() {
-            (best_units(std::mem::take(&mut self.ligatures)), Source::Sequences)
-        } else if !self.pairs.is_empty() {
-            // The pairs whose adjustment shows most.
-            self.pairs.sort_by_key(|(text, shift)| (text.chars().map(rank).max(), -shift.abs()));
-            (best_units(self.pairs.drain(..).map(|(text, _)| text).collect()), Source::Sequences)
-        } else {
-            (best_units(std::mem::take(&mut self.contexts)), Source::Covered)
-        };
-        if !units.is_empty() {
-            return Some((units.join(" "), source));
+    /// The sample: the whole ligatures that change, else the kerning pairs, else the fixed words
+    /// that hold a covered character (a sample made for the tag reads better than covered
+    /// characters out of their context), else the contextual sequences, else single characters,
+    /// else any fixed words. `made` are the fixed words; `open_ended` features skip their
+    /// preference, since they change characters each face chooses.
+    fn sample(&mut self, proof: &mut Proof, made: Vec<&str>, open_ended: bool) -> Option<String> {
+        let ligatures = proof.changing(std::mem::take(&mut self.ligatures));
+        if !ligatures.is_empty() {
+            return Some(ligatures.join(" "));
         }
-        let lists = self.singles.len();
-        if lists == 0 {
-            return None;
+        // The pairs whose adjustment shows most.
+        self.pairs.sort_by_key(|(text, shift)| (text.chars().map(rank).max(), -shift.abs()));
+        let pairs = proof.changing(self.pairs.drain(..).map(|(text, _)| text).collect());
+        if !pairs.is_empty() {
+            return Some(pairs.join(" "));
         }
-        let each = MAX_SINGLES.div_ceil(lists).max(2);
-        let mut text: Vec<char> = Vec::new();
-        for c in self.singles.iter().flat_map(|list| list.iter().take(each)) {
-            if !text.contains(c) && text.len() < MAX_SINGLES {
-                text.push(*c);
+        let covered = &self.covered;
+        let holds_covered = |words: &[&str]| words.iter().any(|word| word.chars().any(|c| covered.contains(&c)));
+        let mut made_changing = None;
+        if !open_ended && holds_covered(&made) {
+            let words = proof.changing_words(made.clone());
+            if holds_covered(&words) {
+                return Some(words.join(" "));
+            }
+            made_changing = Some(words);
+        }
+        let contexts = proof.changing(std::mem::take(&mut self.contexts));
+        if !contexts.is_empty() {
+            return Some(contexts.join(" "));
+        }
+        // The single characters, the best of each subtable in turn.
+        let longest = self.singles.iter().map(Vec::len).max().unwrap_or(0);
+        let mut tried: Vec<char> = Vec::new();
+        for at in 0..longest {
+            for c in self.singles.iter().filter_map(|list| list.get(at)) {
+                if !tried.contains(c) {
+                    tried.push(*c);
+                }
             }
         }
-        Some((text.into_iter().collect(), Source::Covered))
+        let mut text = String::new();
+        for c in tried.into_iter().take(MAX_TRIED) {
+            if proof.changes(c.encode_utf8(&mut [0; 4])) {
+                text.push(c);
+                if text.chars().count() == MAX_SINGLES {
+                    break;
+                }
+            }
+        }
+        if !text.is_empty() {
+            return Some(text);
+        }
+        let words = made_changing.unwrap_or_else(|| proof.changing_words(made));
+        (!words.is_empty()).then(|| words.join(" "))
     }
+}
+
+/// The properties a shape plan is made for.
+type Segment = (Direction, Option<Script>);
+
+/// Shapes candidates with one feature off and on, within a budget per feature.
+struct Proof<'a, 'b> {
+    shaper: &'b Shaper<'a>,
+    /// The feature off, then on, everything else at the shaper's defaults.
+    features: [[Feature; 1]; 2],
+    /// The plans for the feature off and on, by direction and script.
+    plans: Vec<(Segment, [ShapePlan; 2])>,
+    /// How many more candidates may be shaped.
+    left: usize,
+}
+
+impl<'a, 'b> Proof<'a, 'b> {
+    fn new(shaper: &'b Shaper<'a>, tag: [u8; 4]) -> Self {
+        let feature = |value| [Feature::new(Tag::new(&tag), value, ..)];
+        Proof { shaper, features: [feature(0), feature(1)], plans: Vec::new(), left: MAX_TRIED_ALL }
+    }
+
+    /// Whether `text`, shaped alone, comes out with other glyphs or positions with the feature on;
+    /// false once the budget is spent.
+    fn changes(&mut self, text: &str) -> bool {
+        if self.left == 0 || text.is_empty() {
+            return false;
+        }
+        self.left -= 1;
+        let buffer = || {
+            let mut buffer = UnicodeBuffer::new();
+            buffer.push_str(text);
+            buffer.guess_segment_properties();
+            buffer
+        };
+        let probe = buffer();
+        let key = (probe.direction(), Some(probe.script()).filter(|&script| script != harfrust::script::UNKNOWN));
+        let at = match self.plans.iter().position(|(plan_key, _)| *plan_key == key) {
+            Some(at) => at,
+            None => {
+                let plan = |features: &[Feature]| ShapePlan::new(self.shaper, key.0, key.1, None, features);
+                self.plans.push((key, [plan(&self.features[0]), plan(&self.features[1])]));
+                self.plans.len() - 1
+            }
+        };
+        let [off, on] = &self.plans[at].1;
+        let shape = |plan, features: &[Feature], buffer| self.shaper.shape(buffer, ShapeOptions::new().plan(Some(plan)).features(features));
+        let without = shape(off, &self.features[0], probe);
+        let with = shape(on, &self.features[1], buffer());
+        !same(&without, &with)
+    }
+
+    /// The best of `units` that change, as [`best_units`] picks them.
+    fn changing(&mut self, mut units: Vec<String>) -> Vec<String> {
+        let mut seen = HashSet::new();
+        units.retain(|unit| seen.insert(unit.clone()));
+        units.sort_by_key(|unit| (unit.chars().map(rank).max(), unit.chars().count()));
+        let mut kept = Vec::new();
+        for unit in units.into_iter().take(MAX_TRIED) {
+            if self.changes(&unit) {
+                kept.push(unit);
+                if kept.len() == MAX_UNITS {
+                    break;
+                }
+            }
+        }
+        best_units(kept)
+    }
+
+    /// The fixed words that change, in their order.
+    fn changing_words<'w>(&mut self, words: Vec<&'w str>) -> Vec<&'w str> {
+        words.into_iter().take(MAX_TRIED).filter(|word| self.changes(word)).collect()
+    }
+}
+
+/// Whether two shapings give the same glyphs at the same positions.
+fn same(a: &GlyphBuffer, b: &GlyphBuffer) -> bool {
+    let glyphs = |buffer: &GlyphBuffer| buffer.glyph_infos().iter().map(|info| info.glyph_id).collect::<Vec<_>>();
+    let positions =
+        |buffer: &GlyphBuffer| buffer.glyph_positions().iter().map(|at| (at.x_advance, at.y_advance, at.x_offset, at.y_offset)).collect::<Vec<_>>();
+    glyphs(a) == glyphs(b) && positions(a) == positions(b)
 }
 
 /// The horizontal adjustment of a value record, in font units.
@@ -379,12 +473,10 @@ fn best_units(mut units: Vec<String>) -> Vec<String> {
     kept
 }
 
-/// The fixed sample for `tag`, cut to the words `font` has every character of.
-fn fixed(font: &FontRef, tag: [u8; 4]) -> Option<String> {
-    let text = fixed_text(tag)?;
+/// The words of the fixed sample for `tag` that `font` has every character of.
+fn fixed(font: &FontRef, tag: [u8; 4]) -> Vec<&'static str> {
     let charmap = font.charmap();
-    let words: Vec<&str> = text.split(' ').filter(|word| word.chars().all(|c| charmap.map(c).is_some())).collect();
-    (!words.is_empty()).then(|| words.join(" "))
+    fixed_text(tag).map_or_else(Vec::new, |text| text.split(' ').filter(|word| word.chars().all(|c| charmap.map(c).is_some())).collect())
 }
 
 /// Whether `tag` changes characters each face chooses (stylistic sets, character variants,
@@ -444,8 +536,12 @@ mod tests {
     }
 
     /// A GSUB whose `ss01` replaces the glyph of `from` by that of `to`, and whose `liga` has no
-    /// lookups.
+    /// lookups, both in the default script's default language.
     fn substituting(from: u16, to: u16) -> Vec<u8> {
+        // Script list: `DFLT` only, its default language system naming features 0 and 1.
+        let mut scripts = u16s(&[1]);
+        scripts.extend_from_slice(b"DFLT");
+        scripts.extend(u16s(&[8, 4, 0, 0, 0xFFFF, 2, 0, 1]));
         // Feature list: 2 records, then `ss01` (one lookup) and `liga` (none).
         let mut list = u16s(&[2]);
         list.extend_from_slice(b"liga");
@@ -462,33 +558,42 @@ mod tests {
         };
         let mut lookups = u16s(&[1, 4, 1, 0, 1, 8]);
         lookups.extend(subst);
-        let lookups_at = 12 + list.len();
-        let mut table = u16s(&[1, 0, 10, 12, lookups_at as u16]);
-        table.extend(u16s(&[0]));
+        let list_at = 10 + scripts.len();
+        let lookups_at = list_at + list.len();
+        let mut table = u16s(&[1, 0, 10, list_at as u16, lookups_at as u16]);
+        table.extend(scripts);
         table.extend(list);
         table.extend(lookups);
         table
     }
 
-    #[test]
-    fn a_feature_samples_what_its_lookups_cover_and_one_without_lookups_has_none() {
+    fn glyph(c: char) -> u16 {
         let font = FontRef::new(HACK_REGULAR).unwrap();
-        let glyph = |c: char| u16::try_from(font.charmap().map(c).unwrap().to_u32()).unwrap();
+        u16::try_from(font.charmap().map(c).unwrap().to_u32()).unwrap()
+    }
+
+    #[test]
+    fn a_feature_samples_the_characters_it_changes_and_one_without_lookups_has_none() {
         let data = with_tables(HACK_REGULAR, &[(b"GSUB", substituting(glyph('Q'), glyph('R')))]);
-        assert_eq!(sample(&data, b"ss01").as_deref(), Some("Q"));
+        assert!(sample(&data, b"ss01").is_some_and(|text| text.contains('Q')));
         // `liga` has no lookups: it changes nothing, so it has no sample.
         let facts = FaceFacts::read(&data, 0).expect("facts");
         assert!(facts.feature(*b"liga").is_some_and(|liga| liga.sample.is_none()));
-        // A lookup on a glyph no character maps (glyph 0, the missing glyph) falls back to the
-        // fixed sample.
-        let data = with_tables(HACK_REGULAR, &[(b"GSUB", substituting(0, glyph('R')))]);
-        assert_eq!(sample(&data, b"ss01").as_deref(), fixed_text(*b"ss01"));
+    }
+
+    /// The Features tab lists only features with a sample, so one whose lookups cover a character
+    /// but leave its shaping as it was must have none.
+    #[test]
+    fn a_feature_whose_candidates_shape_the_same_has_no_sample() {
+        let data = with_tables(HACK_REGULAR, &[(b"GSUB", substituting(glyph('Q'), glyph('Q')))]);
+        let facts = FaceFacts::read(&data, 0).expect("facts");
+        assert!(facts.feature(*b"ss01").is_some_and(|ss01| ss01.sample.is_none()));
     }
 
     #[test]
     fn a_fixed_sample_keeps_only_the_words_the_face_can_draw() {
         let font = FontRef::new(HACK_REGULAR).unwrap();
-        assert_eq!(fixed(&font, *b"onum").as_deref(), fixed_text(*b"onum"));
-        assert!(fixed(&font, *b"rand").is_none());
+        assert_eq!(Some(fixed(&font, *b"onum").join(" ")).as_deref(), fixed_text(*b"onum"));
+        assert!(fixed(&font, *b"rand").is_empty());
     }
 }

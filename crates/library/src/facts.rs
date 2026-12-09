@@ -21,8 +21,9 @@ pub struct Feature {
     /// The face's GPOS lists it.
     pub gpos: bool,
     /// A few characters that show what the feature changes in this face: from the characters its
-    /// lookups cover, else a fixed sample for its tag cut to what the face can draw. None when
-    /// neither gives one, and when the lookups cover no glyph: the feature changes nothing.
+    /// lookups cover, else a fixed sample for its tag cut to what the face can draw, keeping only
+    /// text that shapes differently with the feature on. None when no such text was found: the
+    /// feature is taken to change nothing.
     pub sample: Option<String>,
 }
 
@@ -91,7 +92,7 @@ impl FaceFacts {
         Some(FaceFacts {
             axes: read_axes(data, index),
             instances: read_named_instances(data, index),
-            features: read_features(&font),
+            features: read_features(data, index, &font),
             colour: read_colour(&font),
             glyphs: font.maxp().map_or(0, |maxp| maxp.num_glyphs().into()),
             chars: u32::try_from(chars).unwrap_or(u32::MAX),
@@ -105,7 +106,7 @@ impl FaceFacts {
     }
 }
 
-fn read_features(font: &FontRef) -> Vec<Feature> {
+fn read_features(data: &[u8], index: u32, font: &FontRef) -> Vec<Feature> {
     let mut features: Vec<Feature> = Vec::new();
     let mut add = |list: FeatureList, gsub: bool| {
         for record in list.feature_records() {
@@ -137,7 +138,7 @@ fn read_features(font: &FontRef) -> Vec<Feature> {
     }
     features.sort_by_key(|feature| feature.tag);
     let tags: Vec<[u8; 4]> = features.iter().map(|feature| feature.tag).collect();
-    for (feature, sample) in features.iter_mut().zip(crate::feature_samples::samples(font, &tags)) {
+    for (feature, sample) in features.iter_mut().zip(crate::feature_samples::samples(data, index, font, &tags)) {
         feature.sample = sample;
     }
     features
