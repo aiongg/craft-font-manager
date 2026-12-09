@@ -3,13 +3,16 @@
 //! band, a caption line over the text drawn at the exact size.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, ReorderKeys, Selection};
 use craft::egui::{Pos2, Rect, Ui, UiBuilder};
+use craft::font_manager::axes::{AxesButton, AxisValues};
 use craft::i18n::{Direction, Format};
 use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::Button;
+use craft::ui::buttons::{Button, ToggleButton};
+use craft::ui::choice::Segmented;
 use craft::ui::contract::{
     Bind, CollectionEvent, Entry, Gap, Politeness, Props as _, ReorderRule, RowAlign, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
     announce,
@@ -17,17 +20,20 @@ use craft::ui::contract::{
 use craft::ui::layout_components::Row;
 use craft::ui::list::ThumbAspect;
 use craft::ui::pickers::{Select, SelectLook};
-use craft::ui::primitives::{ContentPainterCx, PaintShape, TextRun};
+use craft::ui::primitives::{ContentPainterCx, Dashes, PaintShape, StrokeWidth, TextRun};
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{CaptionPlace, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent};
 use craft_font_library::traits::SCRIPT_LATIN;
-use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
+use craft_font_library::{FaceFacts, FaceFlags, FaceRecord, Family, FamilyKey, Heights, Snapshot};
 
 use super::activation::Target;
 use super::commands::LibraryCommand;
-use super::faces::{Sample, Shown, paint_exact, sample_face};
+use super::faces::{Sample, Shown, exact_baseline, lay_out_block, paint_exact, sample_face};
+use super::facts_cache::Facts;
+use super::features_ui;
+use super::preview::Tag;
 use super::samples::{self, Pick};
 use super::view::SIZES;
 use super::{Library, Place, Problem, View};
@@ -39,12 +45,25 @@ pub const MOST: usize = 6;
 /// A sample line's height as a multiple of its size: room for the line gap of most faces.
 const LINE_HEIGHT: f32 = 1.4;
 
+/// The narrowest a member's column is laid out at; a narrower pane wraps columns to further rows.
+const MIN_COLUMN: f32 = 280.0;
+/// The lines of a column's paragraph the member's tile has room for, at the sample's line height.
+const COLUMN_LINES: f32 = 6.0;
+
 /// A family in the comparison.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Member {
     pub family: FamilyKey,
     /// The style shown; none shows the family's sample face.
     pub style: Option<Arc<str>>,
+    /// The variation coordinates the user set on the member's axes.
+    pub coords: BTreeMap<Tag, f32>,
+}
+
+impl Member {
+    fn new(family: FamilyKey) -> Self {
+        Member { family, style: None, coords: BTreeMap::new() }
+    }
 }
 
 /// A change to the comparison, announced once the window has the words for it.
@@ -63,6 +82,10 @@ enum Said {
 pub struct State {
     members: Vec<Member>,
     layout: CompareLayout,
+    /// Whether guide lines are drawn across each member.
+    guides: bool,
+    /// The OpenType features every member is drawn with; not saved.
+    features: BTreeMap<Tag, u32>,
     /// The members selected in the sheet.
     pub(crate) selection: Selection<FamilyKey>,
     /// The place shown before the comparison, which Close Comparison returns to.
@@ -78,16 +101,24 @@ impl State {
         for saved in &prefs.members {
             let family = FamilyKey(Arc::from(saved.family.as_str()));
             if members.len() < MOST && !members.iter().any(|m| m.family == family) {
-                members.push(Member { family, style: saved.style.as_deref().map(Arc::from) });
+                let coords = saved.coords.iter().filter_map(|(tag, &value)| Some((<Tag>::try_from(tag.as_bytes()).ok()?, value))).collect();
+                members.push(Member { family, style: saved.style.as_deref().map(Arc::from), coords });
             }
         }
-        State { members, layout: prefs.layout, ..State::default() }
+        State { members, layout: prefs.layout, guides: prefs.guides, ..State::default() }
     }
 
     fn prefs(&self) -> ComparePrefs {
-        let members =
-            self.members.iter().map(|m| CompareMember { family: m.family.0.to_string(), style: m.style.as_deref().map(str::to_owned) }).collect();
-        ComparePrefs { members, layout: self.layout }
+        let members = self
+            .members
+            .iter()
+            .map(|m| CompareMember {
+                family: m.family.0.to_string(),
+                style: m.style.as_deref().map(str::to_owned),
+                coords: m.coords.iter().map(|(tag, &value)| (String::from_utf8_lossy(tag).into_owned(), value)).collect(),
+            })
+            .collect();
+        ComparePrefs { members, layout: self.layout, guides: self.guides }
     }
 
     /// The members, in the sheet's order.
@@ -139,7 +170,7 @@ impl Library {
         let mut members: Vec<Member> = Vec::new();
         for family in keys {
             if !members.iter().any(|m| m.family == family) {
-                members.push(Member { family, style: None });
+                members.push(Member::new(family));
             }
         }
         if members.len() < 2 {
@@ -163,7 +194,7 @@ impl Library {
         let mut added: Vec<Member> = Vec::new();
         for family in keys {
             if !self.compare.members.iter().chain(&added).any(|m| m.family == family) {
-                added.push(Member { family, style: None });
+                added.push(Member::new(family));
             }
         }
         if added.is_empty() {
@@ -240,6 +271,16 @@ impl Library {
             && member.style != style
         {
             member.style = style;
+            self.save_comparison();
+        }
+    }
+
+    /// Sets the variation coordinates of the member `family`.
+    pub(crate) fn set_member_coords(&mut self, family: &FamilyKey, coords: BTreeMap<Tag, f32>) {
+        if let Some(member) = self.compare.members.iter_mut().find(|m| m.family == *family)
+            && member.coords != coords
+        {
+            member.coords = coords;
             self.save_comparison();
         }
     }
@@ -339,26 +380,110 @@ impl DisplayOrder<FamilyKey> for Members<'_> {
 
 impl ItemSource<FamilyKey> for Members<'_> {}
 
-/// The caption band at the top of a member's band: room for the style choice on one line.
+/// The caption lines at the top of a member's tile: the name, the controls (the axes and the style
+/// choice) and the notes of features the face lacks. The controls share the name's line, or take a
+/// line of their own where the tile is narrow.
+#[derive(Clone, Copy)]
 struct Band {
-    /// The room between the picture's edges and the caption line.
+    /// Whether the interface reads right to left.
+    rtl: bool,
+    /// The room between the picture's edges and the caption lines.
     inset: f32,
-    /// The caption line's height.
+    /// The height of the name's line and the controls' line.
     line: f32,
+    /// The room the hover action takes at the name line's end.
+    action: f32,
+    /// The controls' line below the name's, from the tile's top, when it has its own.
+    controls_top: Option<f32>,
+    /// The notes' line, from the tile's top, when a member has a note.
+    note_top: Option<f32>,
+    /// The notes' line height.
+    note_line: f32,
     /// The band's height, from the picture's top.
     height: f32,
-    /// The room the hover action takes at the line's end.
-    action: f32,
 }
 
 impl Band {
-    fn of(style: &StyleCx<'_>) -> Band {
+    fn of(style: &StyleCx<'_>, own_controls_line: bool, notes: bool) -> Band {
+        let rtl = style.direction == Direction::Rtl;
         let tokens = style.tokens;
-        let inset = tokens.space.gap.tight;
+        let tight = tokens.space.gap.tight;
+        let inset = tight;
         let line = style.button_height().max(tokens.typography.get(TypeRole::Label).line_height);
-        let action = style.button_height().max(tokens.size.icon.md) + tokens.space.gap.tight + tokens.space.gap.inline;
-        Band { inset, line, height: inset + line + tokens.space.gap.tight, action }
+        let note_line = tokens.typography.get(TypeRole::Caption).line_height;
+        let action = style.button_height().max(tokens.size.icon.md) + tight + tokens.space.gap.inline;
+        let mut y = inset + line;
+        let controls_top = own_controls_line.then(|| {
+            let top = y + tight;
+            y = top + line;
+            top
+        });
+        let note_top = notes.then(|| {
+            let top = y + tight;
+            y = top + note_line;
+            top
+        });
+        Band { rtl, inset, line, action, controls_top, note_top, note_line, height: y + tight }
     }
+
+    /// The line of `rect`, a member's tile, that holds the name.
+    fn name(&self, rect: Rect) -> Rect {
+        let rtl = self.rtl;
+        let (top, room) = (rect.top() + self.inset, rect.width() - 2.0 * self.inset);
+        let width = if self.controls_top.is_some() { room - self.action } else { room / 2.0 - self.inset };
+        let (left, right) = if rtl {
+            (rect.right() - self.inset - width, rect.right() - self.inset)
+        } else {
+            (rect.left() + self.inset, rect.left() + self.inset + width)
+        };
+        Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, top + self.line))
+    }
+
+    /// The line of `rect` that holds the controls: the end half of the name's line, before the
+    /// hover action, or a line of its own.
+    fn controls(&self, rect: Rect) -> Rect {
+        let rtl = self.rtl;
+        if let Some(top) = self.controls_top {
+            let top = rect.top() + top;
+            return Rect::from_min_max(Pos2::new(rect.left() + self.inset, top), Pos2::new(rect.right() - self.inset, top + self.line));
+        }
+        let (top, bottom) = (rect.top() + self.inset, rect.top() + self.inset + self.line);
+        let (start, end) = (rect.center().x, if rtl { rect.left() + self.action } else { rect.right() - self.action });
+        Rect::from_min_max(Pos2::new(start.min(end), top), Pos2::new(start.max(end), bottom))
+    }
+
+    /// The line of `rect` that holds the notes.
+    fn notes(&self, rect: Rect) -> Option<Rect> {
+        let top = rect.top() + self.note_top?;
+        Some(Rect::from_min_max(Pos2::new(rect.left() + self.inset, top), Pos2::new(rect.right() - self.inset, top + self.note_line)))
+    }
+}
+
+/// What a member's face states, for its caption and guides.
+struct Info {
+    family: FamilyKey,
+    /// The face's facts, once read.
+    facts: Option<Arc<FaceFacts>>,
+}
+
+/// The note of the features turned on that `facts` lacks, such as "No small capitals".
+fn note_of(words: &LibraryWords, list: &[features_ui::Entry], features: &BTreeMap<Tag, u32>, facts: Option<&FaceFacts>) -> String {
+    let Some(facts) = facts else { return String::new() };
+    let named = |tag: Tag| {
+        let entry = list.iter().find(|entry| entry.tag == tag);
+        let name = entry.map_or_else(|| Label::from(String::from_utf8_lossy(&tag).into_owned()), |entry| features_ui::name_of(words, entry));
+        // A registered name starts a sentence in the popover; a font's own name keeps its case.
+        let own = entry.is_some_and(|entry| entry.name.as_ref().is_some_and(|name| !name.is_empty()));
+        let text = name.as_str();
+        let mut chars = text.chars();
+        match chars.next() {
+            Some(first) if !own => first.to_lowercase().chain(chars).collect::<String>(),
+            _ => text.to_owned(),
+        }
+    };
+    let notes: Vec<String> =
+        features_ui::lacking(features, facts).into_iter().map(|tag| words.compare_no_feature.fill(&[("feature", &named(tag))]).to_string()).collect();
+    notes.join(", ")
 }
 
 /// The member `member`'s face: the style it shows, else its family's sample face.
@@ -396,30 +521,57 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         ui.ctx().request_repaint();
         return;
     }
+    let snapshot = Arc::clone(&library.snapshot);
+    let members = library.compare.members.clone();
+    let families: Vec<Option<&Family>> = members.iter().map(|m| snapshot.family(&m.family)).collect();
+    let infos: Vec<Info> = members
+        .iter()
+        .zip(&families)
+        .map(|(member, family)| {
+            let face = family.and_then(|family| face_of(&snapshot, family, member));
+            let facts = face.and_then(|face| match library.facts.get(&snapshot, face) {
+                Facts::Ready(facts) => Some(facts),
+                _ => None,
+            });
+            Info { family: member.family.clone(), facts }
+        })
+        .collect();
+    let list = features_ui::union(infos.iter().filter_map(|info| info.facts.as_deref()));
+    let saved = (library.compare.layout, library.compare.guides);
+    let layouts = [Entry::new(CompareLayout::Rows, words.compare_rows.clone()), Entry::new(CompareLayout::Columns, words.compare_columns.clone())];
     Bar::new(words.compare_controls.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         super::toolbar::sample_controls(ui, words, &mut library.view, None);
+        let id = ui.scope_id().with("compare-features");
+        features_ui::control(ui, words, id, &list, &mut library.compare.features);
+        Segmented::new(words.compare_layout.clone(), Bind::bound(&mut library.compare.layout), &layouts).show(ui);
+        ToggleButton::new(words.compare_guides.clone(), Bind::bound(&mut library.compare.guides)).show(ui);
         Button::command(LibraryCommand::ClearComparison).show(ui);
     });
+    if saved != (library.compare.layout, library.compare.guides) {
+        library.save_comparison();
+    }
     let size = library.view.size;
     library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
     let view = library.view.clone();
-    let snapshot = Arc::clone(&library.snapshot);
     let loader = library.faces.clone();
-    let members = library.compare.members.clone();
+    let features: Vec<(Tag, u32)> = library.compare.features.iter().map(|(&tag, &value)| (tag, value)).collect();
+    let (columns, guides) = (library.compare.layout == CompareLayout::Columns, library.compare.guides);
     let env = Env::of(ui);
     let style = StyleCx::of_env(ui.ctx(), &env);
-    let band = Band::of(&style);
-    let rtl = style.direction == Direction::Rtl;
-    let families: Vec<Option<&Family>> = members.iter().map(|m| snapshot.family(&m.family)).collect();
+    let notes: Vec<String> = infos.iter().map(|info| note_of(words, &list, &library.compare.features, info.facts.as_deref())).collect();
+    let band = Band::of(&style, columns, notes.iter().any(|note| !note.is_empty()));
     let texts = texts(&view, &families);
-    let picture = (ui.available_width() - 2.0 * band.inset).max(1.0);
-    let aspect = picture / (band.height + LINE_HEIGHT * view.size);
+    let width = ui.available_width();
+    let across = if columns { ((width / MIN_COLUMN).floor() as usize).clamp(1, members.len()) } else { 1 };
+    let picture = (width / across as f32 - 2.0 * band.inset).max(1.0);
+    let lines = if columns { COLUMN_LINES } else { 1.0 };
+    let aspect = picture / (band.height + LINE_HEIGHT * lines * view.size);
 
     let source = Members(&members);
     let grid = TileGrid::new(words.comparison.clone())
         .selection(Bind::bound(&mut library.compare.selection))
         .zoom(GridZoom::Fixed(1.0))
-        .column_rule(ColumnRule::Exactly(1))
+        .column_rule(ColumnRule::Exactly(across))
         .caption(CaptionPlace::None)
         .aspect(aspect)
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
@@ -438,20 +590,19 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         );
         let (snapshot, loader, points, align, inverted) = (&*snapshot, &loader, view.size, view.align, view.inverted);
         let note = if family.is_none() { &words.unavailable } else { &words.unreadable };
+        let heights = infos.get(item.at).and_then(|info| info.facts.as_deref()).map(|facts| facts.heights).unwrap_or_default();
+        let caption_note = notes.get(item.at).map(String::as_str).unwrap_or_default();
+        let coords: Vec<(Tag, f32)> = member.coords.iter().map(|(&tag, &value)| (tag, value)).collect();
+        let features = &features;
         tile.thumb(ThumbAspect::from_ratio(aspect), move |cx, rect| {
             let style = cx.style_cx();
             let tokens = style.tokens;
             let normal = style.color(tokens.color.text.normal);
             let muted = style.color(tokens.color.text.muted);
-            // The name takes the line's reading half; the style choice stands in the other.
-            let half = rect.width() / 2.0 - band.inset;
-            let top = rect.top() + band.inset;
-            let caption = if rtl {
-                Rect::from_min_max(Pos2::new(rect.right() - band.inset - half, top), Pos2::new(rect.right() - band.inset, top + band.line))
-            } else {
-                Rect::from_min_max(Pos2::new(rect.left() + band.inset, top), Pos2::new(rect.left() + band.inset + half, top + band.line))
-            };
-            cx.with_draw(|draw| draw.text(caption, &TextRun::new(name.as_str()).role(TypeRole::Label).color(normal).elide()));
+            cx.with_draw(|draw| draw.text(band.name(rect), &TextRun::new(name.as_str()).role(TypeRole::Label).color(normal).elide()));
+            if let Some(line) = band.notes(rect).filter(|_| !caption_note.is_empty()) {
+                cx.with_draw(|draw| draw.text(line, &TextRun::new(caption_note).role(TypeRole::Caption).color(muted).elide()));
+            }
             let area = Rect::from_min_max(
                 Pos2::new(rect.left() + band.inset, rect.top() + band.height),
                 Pos2::new(rect.right() - band.inset, rect.bottom()),
@@ -471,7 +622,22 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             };
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
-                Shown::Ready(font) => paint_exact(cx, area, Sample::new(text, &font, points, DataColor::new(ink.egui())), align),
+                Shown::Ready(font) => {
+                    let sample = Sample { features, coords: &coords, ..Sample::new(text, &font, points, DataColor::new(ink.egui())) };
+                    let baselines: Vec<f32> = if columns {
+                        let block = lay_out_block(cx, area, sample, align);
+                        let clip = area.intersect(cx.painter.clip_rect());
+                        cx.painter.with_clip_rect(clip).galley(block.at, block.galley.clone(), ink.egui());
+                        let rows = block.galley.rows.iter();
+                        rows.filter_map(|placed| placed.row.glyphs.first().map(|glyph| block.at.y + placed.pos.y + glyph.pos.y)).collect()
+                    } else {
+                        paint_exact(cx, area, sample, align);
+                        vec![area.top() + exact_baseline(cx, area, sample)]
+                    };
+                    if guides {
+                        draw_guides(cx, area, &baselines, points, heights);
+                    }
+                }
                 // The text shows once the face lands; the registry wakes the window.
                 Shown::Loading => {}
                 Shown::TooLarge => stand_in(cx, area, &words.too_large, note_ink),
@@ -502,47 +668,86 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             _ => {}
         }
     }
-    style_choices(ui, library, words, &out.response.shown, out.response.response.rect, &band, rtl);
+    controls(ui, library, words, &infos, &out.response.shown, out.response.response.rect, &band);
 }
 
-/// The style choice of each member band in view, on the caption line's end half, before the
-/// band's hover action. The tile grid draws its tiles' insides, so the choices stand over them.
-fn style_choices(
+/// Lines across `area` at each of `baselines` and at the face's x-height and cap-height above it:
+/// the baseline solid, the x-height dashed, the cap-height dotted, each in its own theme colour.
+fn draw_guides(cx: &ContentPainterCx<'_>, area: Rect, baselines: &[f32], points: f32, heights: Heights) {
+    let style = cx.style_cx();
+    let colors = &style.tokens.color;
+    let (base, x, cap) = (style.color(colors.accent.solid), style.color(colors.status.info.solid), style.color(colors.status.warn.solid));
+    cx.with_draw(|draw| {
+        let theme = draw.dashes();
+        let (dashed, dotted) = (Dashes::new(theme.dash, theme.gap), Dashes::new(theme.dash / 3.0, theme.gap));
+        let across = |y: f32| [Pos2::new(area.left(), y), Pos2::new(area.right(), y)];
+        for &y in baselines.iter().filter(|&&y| y <= area.bottom()) {
+            draw.stroke(&PaintShape::Path(across(y).to_vec()), StrokeWidth::Thin, base);
+            if let Some(height) = heights.x_height {
+                draw.dashed(&across(y - height * points), dashed, StrokeWidth::Thin, x);
+            }
+            if let Some(height) = heights.cap_height {
+                draw.dashed(&across(y - height * points), dotted, StrokeWidth::Thin, cap);
+            }
+        }
+    });
+}
+
+/// The axes and the style choice of each member band in view, on the caption's controls line,
+/// before the band's hover action. The tile grid draws its tiles' insides, so the controls stand
+/// over them.
+fn controls(
     ui: &mut Ui,
     library: &mut Library,
     words: &LibraryWords,
+    infos: &[Info],
     shown: &[craft::ui::contract::ShownRow<FamilyKey>],
     view: Rect,
     band: &Band,
-    rtl: bool,
 ) {
     let snapshot = Arc::clone(&library.snapshot);
     let mut picked: Vec<(FamilyKey, Option<Arc<str>>)> = Vec::new();
+    let mut moved: Vec<(FamilyKey, BTreeMap<Tag, f32>)> = Vec::new();
     for row in shown {
         let Some(member) = library.compare.members.iter().find(|m| m.family == row.key) else { continue };
         let Some(family) = snapshot.family(&member.family) else { continue };
         let Some(face) = face_of(&snapshot, family, member) else { continue };
-        let rect = row.rect;
-        let (top, bottom) = (rect.top() + band.inset, rect.top() + band.inset + band.line);
-        let (start, end) = (rect.center().x, if rtl { rect.left() + band.action } else { rect.right() - band.action });
-        let line = Rect::from_min_max(Pos2::new(start.min(end), top), Pos2::new(start.max(end), bottom));
+        let line = band.controls(row.rect);
         if !view.contains_rect(line) || line.width() <= 0.0 {
             continue;
         }
+        let facts = infos.iter().find(|info| info.family == member.family).and_then(|info| info.facts.as_deref());
         let entries: Vec<Entry<String>> =
             snapshot.faces_of(family).iter().map(|face| Entry::new(face.style.to_string(), Label::from(face.style.to_string()))).collect();
         let mut style = face.style.to_string();
         let label = words.compare_style.fill(&[("family", &family.name)]);
+        let held: AxisValues = member.coords.iter().map(|(&tag, &value)| (tag, value)).collect();
+        let mut values = held.clone();
         let mut child = ui.new_child(UiBuilder::new().max_rect(line).id_salt(("compare-style", &*member.family.0)));
-        Row::new().sizing(Sizing::FillWidth).align(RowAlign::End).show(&mut child, |ui, _| {
+        let align = if band.controls_top.is_some() { RowAlign::Start } else { RowAlign::End };
+        Row::new().sizing(Sizing::FillWidth).align(align).show(&mut child, |ui, _| {
+            if let Some(facts) = facts.filter(|facts| !facts.axes.is_empty()) {
+                AxesButton::new(words.compare_axes.clone(), &facts.axes, Bind::bound(&mut values))
+                    .instances(&facts.instances)
+                    .weight(f32::from(face.weight))
+                    .italic(face.flags.contains(FaceFlags::ITALIC))
+                    .edit_target(face.id.0)
+                    .show(ui);
+            }
             Select::new(label.clone(), Bind::bound(&mut style), &entries).look(SelectLook::Caption).enabled(entries.len() > 1).show(ui);
         });
         if *style != *face.style {
             picked.push((member.family.clone(), Some(Arc::from(style))));
         }
+        if values != held {
+            moved.push((member.family.clone(), values.into_iter().collect()));
+        }
     }
     for (family, style) in picked {
         library.set_member_style(&family, style);
+    }
+    for (family, coords) in moved {
+        library.set_member_coords(&family, coords);
     }
 }
 

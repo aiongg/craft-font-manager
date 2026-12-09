@@ -66,6 +66,16 @@ pub struct FaceFacts {
     pub glyphs: u32,
     /// The number of code points the character map covers.
     pub chars: u32,
+    /// The heights the `OS/2` table states, for guides.
+    pub heights: Heights,
+}
+
+/// The heights of lowercase and capital letters above the baseline, as shares of the em; none
+/// where the face's `OS/2` table does not state one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heights {
+    pub x_height: Option<f32>,
+    pub cap_height: Option<f32>,
 }
 
 impl FaceFacts {
@@ -81,6 +91,7 @@ impl FaceFacts {
             colour: read_colour(&font),
             glyphs: font.maxp().map_or(0, |maxp| maxp.num_glyphs().into()),
             chars: u32::try_from(chars).unwrap_or(u32::MAX),
+            heights: read_heights(&font),
         })
     }
 
@@ -142,6 +153,13 @@ fn feature_name(font: &FontRef, feature: Result<skrifa::raw::tables::layout::Fea
 pub(crate) fn drawn_in_colour(font: &FontRef) -> bool {
     let colour = read_colour(font);
     colour.colr.is_some() || colour.sbix || colour.cbdt
+}
+
+fn read_heights(font: &FontRef) -> Heights {
+    let metrics = font.metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default());
+    let em = f32::from(metrics.units_per_em);
+    let share = |height: Option<f32>| height.filter(|&h| h > 0.0 && em > 0.0).map(|h| h / em);
+    Heights { x_height: share(metrics.x_height), cap_height: share(metrics.cap_height) }
 }
 
 fn read_colour(font: &FontRef) -> ColourFacts {
@@ -312,5 +330,12 @@ pub(crate) mod tests {
             }
             FaceFacts::read(&f, 0);
         }
+    }
+
+    #[test]
+    fn heights_are_shares_of_the_em_with_capitals_over_lowercase() {
+        let heights = FaceFacts::read(UBUNTU_LIGHT, 0).expect("a font").heights;
+        let (x, cap) = (heights.x_height.expect("an x-height"), heights.cap_height.expect("a cap-height"));
+        assert!(0.0 < x && x < cap && cap < 1.0, "{heights:?}");
     }
 }

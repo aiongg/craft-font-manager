@@ -302,6 +302,12 @@ pub fn paint_exact(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_
     place(painter, rect, line, sample.text, align);
 }
 
+/// The baseline [`paint_exact`] puts `sample` on in the band `rect`, as its distance below the
+/// band's top.
+pub fn exact_baseline(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>) -> f32 {
+    sample_line(painter, sample, rect.height(), None, Fit::Exact).baseline
+}
+
 /// `sample` wrapped to the width of `rect`, as many whole lines as its height holds, the lines
 /// placed across `rect` by `align` and the block centred in its height. A face whose first line
 /// does not fit the height shows on one line ([`paint_line`]).

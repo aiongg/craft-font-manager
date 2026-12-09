@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use craft::egui::Ui;
+use craft::egui::{Id, Ui};
 use craft::ui::buttons::Button;
 use craft::ui::choice::Switch;
 use craft::ui::contract::{Bind, Gap, Props as _, Scroll, Show as _, ShowContainer as _};
@@ -84,6 +84,19 @@ pub fn entries(facts: &FaceFacts) -> Vec<Entry> {
     list
 }
 
+/// The features the popover lists for several faces: those any of them has, by group and tag.
+pub fn union<'a>(all: impl IntoIterator<Item = &'a FaceFacts>) -> Vec<Entry> {
+    let mut list: Vec<Entry> = all.into_iter().flat_map(entries).collect();
+    list.sort_by_key(|entry| (entry.group, entry.tag));
+    list.dedup_by_key(|entry| entry.tag);
+    list
+}
+
+/// The features turned on in `features` that `facts` lacks, by tag.
+pub fn lacking(features: &BTreeMap<Tag, u32>, facts: &FaceFacts) -> Vec<Tag> {
+    features.iter().filter(|&(&tag, &value)| value != 0 && facts.feature(tag).is_none()).map(|(&tag, _)| tag).collect()
+}
+
 /// Whether `tag` is on in `features`: as the user set it, else as the shaper does by default.
 pub fn is_on(features: &BTreeMap<Tag, u32>, tag: Tag) -> bool {
     features.get(&tag).map_or(DEFAULT_ON.contains(&tag), |&value| value != 0)
@@ -138,7 +151,7 @@ fn registered(words: &LibraryWords, tag: Tag) -> Option<&Label> {
     })
 }
 
-fn name_of(words: &LibraryWords, entry: &Entry) -> Label {
+pub fn name_of(words: &LibraryWords, entry: &Entry) -> Label {
     if let Some(name) = entry.name.as_ref().filter(|name| !name.is_empty()) {
         return Label::from(name.clone());
     }
@@ -174,9 +187,15 @@ pub fn button(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &Family
         Some(Facts::Ready(facts)) => entries(&facts),
         _ => Vec::new(),
     };
-    let any_set = !preview.features.is_empty();
-    let open_id = ui.scope_id().with(("features-popover", key));
-    let mut open = ui.data(|data| data.get_temp::<bool>(open_id)).unwrap_or(false);
+    let id = ui.scope_id().with(("features-popover", key));
+    control(ui, words, id, &list, &mut preview.features);
+}
+
+/// The Features button over `list`, its popover writing into `features`. `id` keeps whether the
+/// popover is open. The button is disabled, with a tooltip saying why, when `list` is empty.
+pub fn control(ui: &mut Ui, words: &LibraryWords, id: Id, list: &[Entry], features: &mut BTreeMap<Tag, u32>) {
+    let any_set = !features.is_empty();
+    let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
     let shown = Button::new(words.features.clone()).selected(any_set).enabled(!list.is_empty());
     let shown = if list.is_empty() { shown.tooltip(words.features_none.clone()) } else { shown };
     let opener = shown.show(ui);
@@ -188,25 +207,25 @@ pub fn button(ui: &mut Ui, library: &Library, words: &LibraryWords, key: &Family
         Popover::new(words.features.clone(), Bind::bound(&mut open)).opened_by(&opener).show(ui, |ui, _| {
             Stack::new().gap(Gap::Item).scroll(Scroll::vertical()).show(ui, |ui, _| {
                 let mut previous = None;
-                for entry in &list {
+                for entry in list {
                     if previous != Some(entry.group) {
                         Text::new(group_title(words, entry.group)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                         previous = Some(entry.group);
                     }
-                    let on = is_on(&preview.features, entry.tag);
+                    let on = is_on(features, entry.tag);
                     let switch = Switch::new(Bind::given(on)).label(name_of(words, entry)).description(String::from_utf8_lossy(&entry.tag));
                     if let Some(&now) = switch.show(ui).value() {
-                        set(&mut preview.features, entry.tag, now);
+                        set(features, entry.tag, now);
                     }
                 }
                 reset = Button::new(words.features_reset.clone()).enabled(any_set).show(ui).clicked();
             });
         });
         if reset {
-            preview.features.clear();
+            features.clear();
         }
     }
-    ui.data_mut(|data| data.insert_temp(open_id, open));
+    ui.data_mut(|data| data.insert_temp(id, open));
 }
 
 #[cfg(test)]
@@ -227,5 +246,30 @@ mod tests {
         // A feature on by default turns off by an explicit zero.
         set(&mut features, *b"liga", false);
         assert!(!is_on(&features, *b"liga"));
+    }
+
+    fn facts_with(tags: &[&[u8; 4]]) -> FaceFacts {
+        let features = tags.iter().map(|tag| craft_font_library::Feature { tag: **tag, name: None, gsub: true, gpos: false }).collect();
+        FaceFacts { features, ..FaceFacts::default() }
+    }
+
+    #[test]
+    fn a_face_lacks_the_enabled_features_it_does_not_have() {
+        let mut features = BTreeMap::new();
+        set(&mut features, *b"smcp", true);
+        set(&mut features, *b"onum", true);
+        // Turned off, and on by default: neither is an enabled choice.
+        set(&mut features, *b"dlig", false);
+        set(&mut features, *b"liga", false);
+        assert_eq!(lacking(&features, &facts_with(&[b"onum"])), vec![*b"smcp"]);
+        assert!(lacking(&features, &facts_with(&[b"smcp", b"onum"])).is_empty());
+    }
+
+    #[test]
+    fn the_union_lists_each_feature_once() {
+        let (a, b) = (facts_with(&[b"smcp", b"liga"]), facts_with(&[b"liga", b"onum"]));
+        let tags: Vec<Tag> = union([&a, &b]).iter().map(|entry| entry.tag).collect();
+        assert_eq!(tags.len(), 3);
+        assert!(tags.contains(b"smcp") && tags.contains(b"onum") && tags.contains(b"liga"));
     }
 }

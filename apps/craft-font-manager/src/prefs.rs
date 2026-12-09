@@ -1,6 +1,7 @@
 //! The settings file: `config.toml` in the folder craft-settings picks for the app. Library
 //! features keep their own sections in it through the Host (the Fonts panel's is `fonts_panel`).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use craft::settings::paths::{self, Portable, Probe, Rule};
@@ -96,23 +97,27 @@ impl Default for TesterPrefs {
 }
 
 /// The comparison: `[compare]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ComparePrefs {
     /// The families compared, in the sheet's order.
     pub members: Vec<CompareMember>,
     /// How the sheet lays out its members.
     pub layout: CompareLayout,
+    /// Whether baseline, x-height and cap-height lines are drawn across each member.
+    pub guides: bool,
 }
 
 /// A family in the comparison: `[[compare.members]]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CompareMember {
     /// The family's key, its folded name.
     pub family: String,
     /// The style shown; none shows the family's sample face.
     pub style: Option<String>,
+    /// The variation coordinates the user set, by axis tag.
+    pub coords: BTreeMap<String, f32>,
 }
 
 /// How the comparison sheet lays out its members.
@@ -122,6 +127,8 @@ pub enum CompareLayout {
     /// One member per full-width band, the text on one line at the exact size.
     #[default]
     Rows,
+    /// Members side by side, the text wrapped as a paragraph; further rows when the pane is narrow.
+    Columns,
 }
 
 /// What the app does with active fonts: `[activation]`.
