@@ -1,10 +1,10 @@
-//! The top bar: the library's search field and the sort popover, which also saves the search as a
+//! The top bar: the sidebar toggle, the library's search field and the sort popover, which also saves the search as a
 //! smart filter.
 
 use craft::behavior::IconId;
 use craft::egui::{Id, Ui};
 use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::{Button, IconButton};
+use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Radio, RadioGroup};
 use craft::ui::contract::{Bind, Gap, Props as _, RowAlign, Show as _, ShowContainer as _};
 use craft::ui::layout_components::Stack;
@@ -12,6 +12,7 @@ use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
 
+use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place};
 use crate::prefs::{LibraryView, SortBy};
@@ -35,6 +36,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let in_library = matches!(library.place, Place::Library(_));
     let mut ask = None;
     Bar::new(words.top_bar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).align(RowAlign::Center).show(ui, |ui, _| {
+        ToggleButton::command(LibraryCommand::ToggleSidebar).icon(IconId::new("panel_left")).icon_only().show(ui);
         TextField::search(words.search.clone(), Bind::bound(&mut library.search))
             .placeholder(words.search_hint.clone())
             .id(search_id())

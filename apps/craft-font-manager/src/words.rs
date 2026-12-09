@@ -322,7 +322,6 @@ craft::ui::words! {
         help: "fontLibrary.help" = "Help";
         about_blurb: "fontLibrary.aboutBlurb" = "The fonts of the Craft App Suite, and the font collections to add to them.";
         sort_filter: "fontLibrary.sortFilter" = "Sort and Filter";
-        rail: "fontLibrary.rail" = "Window actions";
         samples: "fontLibrary.samples" = "Samples";
         act_remove_deactivates: count "fontLibrary.actRemoveDeactivates" = "{n} active font in this folder will be deactivated." | "{n} active fonts in this folder will be deactivated.";
         // The toolbar and the selection bar.
