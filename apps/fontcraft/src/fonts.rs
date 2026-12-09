@@ -158,7 +158,7 @@ mod tests {
 
     /// The view over no installed fonts and no index.
     fn view() -> FontsView {
-        let root = std::env::temp_dir().join(format!("craft-font-manager-fonts-view-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fontcraft-fonts-view-{}", std::process::id()));
         let catalog = Arc::new(Catalog::new(FontEnv { os: Os::Unix, root, ..FontEnv::default() }).with_font_service(false));
         let watch = catalog.watch(CATALOG_WATCH, |_| {});
         let panel = FontsPanel::new(Options::new(catalog, Arc::new(NoStore), Err("no index".to_owned())));

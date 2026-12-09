@@ -1,6 +1,6 @@
 [package]
-name = "craft-font-manager-app"
-description = "Craft Font Manager: the fonts of the Craft App Suite, and the font collections to add to them"
+name = "fontcraft"
+description = "FontCraft: the fonts of the Craft App Suite, and the font collections to add to them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [[bin]]
-name = "craft-font-manager"
+name = "fontcraft"
 path = "src/main.rs"
 
 [lints]

@@ -109,7 +109,7 @@ fn seen(fx: &Fixture) -> Vec<String> {
 
 /// A temporary folder named for this process and `what`, empty.
 pub(super) fn temp_folder(what: &str) -> TempFolder {
-    let folder = TempFolder(std::env::temp_dir().join(format!("craft-font-manager-{what}-{}", std::process::id())));
+    let folder = TempFolder(std::env::temp_dir().join(format!("fontcraft-{what}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder.0);
     std::fs::create_dir_all(&folder.0).expect("the folder is made");
     folder

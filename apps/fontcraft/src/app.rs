@@ -39,7 +39,7 @@ pub struct Views {
 }
 
 /// The app `run` drives.
-pub struct FontManager {
+pub struct FontCraft {
     ctx: Context,
     host: Arc<Host>,
     settings: SharedSettings<Prefs>,
@@ -53,7 +53,7 @@ pub struct FontManager {
     menus: Menus,
 }
 
-impl FontManager {
+impl FontCraft {
     /// Builds the app on `ctx`, where the runtime is installed already.
     pub fn new(ctx: &Context) -> Self {
         let settings = prefs::open();
@@ -78,7 +78,7 @@ impl FontManager {
         let mut library = Library::new(ctx, &language, settings.clone());
         library.set_collections(fonts.collections());
         library.set_class_hints(fonts.class_hints());
-        FontManager {
+        FontCraft {
             ctx: ctx.clone(),
             host: Arc::new(host),
             settings,
@@ -92,7 +92,7 @@ impl FontManager {
     }
 }
 
-impl ShellApp for FontManager {
+impl ShellApp for FontCraft {
     fn frame_input(&mut self) -> FrameInput {
         let root = self.look.root(&self.ctx).clone().direction(self.direction);
         FrameInput::new(root).host(Arc::clone(&self.host)).commands(CommandInput::new().states(self.commands.states()))

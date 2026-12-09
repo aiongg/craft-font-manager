@@ -10,7 +10,7 @@ use craft_font_library::{Category, Property, Sort, Source, Standing};
 use serde::{Deserialize, Serialize};
 
 /// The settings folder's name, and the app's id in the Host.
-pub const SETTINGS_ID: &str = "craft-font-manager";
+pub const SETTINGS_ID: &str = "fontcraft";
 
 /// The size a library view's samples start at, in points.
 pub(crate) const SAMPLE_SIZE: f32 = 32.0;

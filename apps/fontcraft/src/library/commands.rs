@@ -133,7 +133,7 @@ pub enum LibraryCommand {
     #[command(label = "Smaller", icon = "zoom_out", default = "Cmd+-")]
     ZoomOut,
     /// Show the About window.
-    #[command(label = "About Craft Font Manager", icon = "info")]
+    #[command(label = "About FontCraft", icon = "info")]
     About,
     // The comparison.
     /// Turn compare mode on, adding the selected families to the comparison, or off.

@@ -1,4 +1,4 @@
-# Craft Font Manager
+# FontCraft
 
 The fonts of the Craft App Suite in one place: every font the suite's apps can use, and the font
 collections to add to them. A native Rust app on the craft-libs framework, MIT OR Apache-2.0.
@@ -87,7 +87,7 @@ in Settings (the Settings button on the rail at the window's edge, or Cmd or Ctr
 - **macOS**: fonts are on until you log out. The app turns them back on when it starts.
 - **Windows**: fonts are active for your user and stay on. A file of an active font can't be
   moved or renamed until the font is deactivated.
-- **Linux**: the app links the files in `~/.local/share/fonts/craft-font-manager`. Programs that
+- **Linux**: the app links the files in `~/.local/share/fonts/fontcraft`. Programs that
   are already running may need a restart. Flatpak and Snap programs may not see the fonts.
 
 Damaged fonts are never activated. A font that would replace a font of the system is not
@@ -95,7 +95,7 @@ activated either, unless you choose "Activate anyway" in the dialog that asks. A
 not connected keeps its active fonts waiting, and the library says so.
 
 To deactivate everything without opening the app, for example in an uninstaller, run
-`craft-font-manager --deactivate-all`.
+`fontcraft --deactivate-all`.
 
 ## Network use
 
@@ -113,7 +113,7 @@ asking.
 ## Building
 
 ```sh
-cargo run -p craft-font-manager-app --release
+cargo run -p fontcraft --release
 ```
 
 The interface is craft-libs' Fonts panel (`craft-font-manager` crate); this repository is the app
@@ -126,7 +126,7 @@ around it. Optional build inputs, absolute paths to local checkouts:
 
 Without them the app builds and runs; missing translations show in English.
 
-`craft-font-manager --version` prints `craft-font-manager <version>`.
+`fontcraft --version` prints `fontcraft <version>`.
 
 ## Licence
 

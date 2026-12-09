@@ -1352,24 +1352,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft-font-manager-app"
-version = "0.1.0"
-dependencies = [
- "craft",
- "craft-font-activation",
- "craft-font-library",
- "craft-fonts-build",
- "craft-i18n-build",
- "eframe",
- "env_logger",
- "epaint_default_fonts",
- "log",
- "serde",
- "serde_json",
- "skrifa 0.47.0",
-]
-
-[[package]]
 name = "craft-font-os-macos-shim"
 version = "0.1.0"
 dependencies = [
@@ -2835,6 +2817,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "fontcraft"
+version = "0.1.0"
+dependencies = [
+ "craft",
+ "craft-font-activation",
+ "craft-font-library",
+ "craft-fonts-build",
+ "craft-i18n-build",
+ "eframe",
+ "env_logger",
+ "epaint_default_fonts",
+ "log",
+ "serde",
+ "serde_json",
+ "skrifa 0.47.0",
 ]
 
 [[package]]

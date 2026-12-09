@@ -2,7 +2,7 @@
 // No console window behind the app in Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Craft Font Manager: the fonts the Craft App Suite's apps can use, and the font collections to
+//! FontCraft: the fonts the Craft App Suite's apps can use, and the font collections to
 //! add to the suite's font store.
 
 mod app;
@@ -21,14 +21,14 @@ use craft::ui::shell::app::{AppSpec, run};
 use craft::window::restore::Store;
 
 /// The Wayland app id and the name eframe keeps the app under.
-const APP_ID: &str = "ai.storyteller.craft-font-manager";
+const APP_ID: &str = "ai.storyteller.fontcraft";
 /// The product name, in the window title.
-const NAME: &str = "Craft Font Manager";
+const NAME: &str = "FontCraft";
 
 fn main() -> ExitCode {
     // The launcher reads the installed version from this line.
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("craft-font-manager {}", env!("CARGO_PKG_VERSION"));
+        println!("fontcraft {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     env_logger::init();
@@ -37,10 +37,10 @@ fn main() -> ExitCode {
     }
     let placement = Arc::new(Mutex::new(Store::open(prefs::SETTINGS_ID)));
     let spec = AppSpec::new(APP_ID, NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement);
-    match run(spec, app::FontManager::new) {
+    match run(spec, app::FontCraft::new) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("craft-font-manager: {e}");
+            eprintln!("fontcraft: {e}");
             ExitCode::FAILURE
         }
     }
@@ -54,16 +54,16 @@ fn deactivate_all() -> ExitCode {
         prefs::DataPlace::At { .. } => craft::settings::paths::data_dir(prefs::SETTINGS_ID),
     };
     let Some(dir) = data.map(|d| d.join(craft_font_activation::FOLDER)).filter(|d| d.is_dir()) else {
-        println!("craft-font-manager: no fonts are active");
+        println!("fontcraft: no fonts are active");
         return ExitCode::SUCCESS;
     };
     match craft_font_activation::deactivate_everything(dir, &*craft_font_activation::for_this_system()) {
         Ok(files) => {
-            println!("craft-font-manager: deactivated every font ({files} files)");
+            println!("fontcraft: deactivated every font ({files} files)");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("craft-font-manager: fonts could not be deactivated: {e}");
+            eprintln!("fontcraft: fonts could not be deactivated: {e}");
             ExitCode::FAILURE
         }
     }

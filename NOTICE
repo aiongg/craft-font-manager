@@ -1,5 +1,5 @@
-Craft Font Manager
-Copyright (c) 2026 the Craft Font Manager contributors.
+FontCraft
+Copyright (c) 2026 the FontCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE).
 
@@ -18,6 +18,6 @@ installs that licence file beside it.
 Code adapted from craft-libs (github.com/storytold/craft-libs, MIT OR Apache-2.0, the Craft App
 Suite contributors): crates/library/src/traits.rs ports the face class, script and shape readers of
 craft-libs' crates/font-manager/src/picker/rank.rs. The sample layout in
-apps/craft-font-manager/src/library/faces.rs and the sample sentences in
-apps/craft-font-manager/src/library/samples.rs are adapted from craft-libs'
+apps/fontcraft/src/library/faces.rs and the sample sentences in
+apps/fontcraft/src/library/samples.rs are adapted from craft-libs'
 crates/font-manager/src/panel/faces.rs and crates/font-manager/src/panel/samples.rs.

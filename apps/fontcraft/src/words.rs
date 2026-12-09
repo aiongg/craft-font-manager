@@ -262,7 +262,7 @@ craft::ui::words! {
         badge_installed_tip: "fontLibrary.badgeInstalledTip" = "Installed on this computer";
         badge_attention: "fontLibrary.badgeAttention" = "Needs attention: some wanted styles aren't active";
         badge_pending: "fontLibrary.badgePending" = "Changing activation";
-        activation_elsewhere: "fontLibrary.activationElsewhere" = "Another copy of Craft Font Manager is managing activation.";
+        activation_elsewhere: "fontLibrary.activationElsewhere" = "Another copy of FontCraft is managing activation.";
         activation_read_only: template "fontLibrary.activationReadOnly" = "Activation can't be changed: {reason}";
         activation_unsupported: template "fontLibrary.activationUnsupported" = "Font activation isn't available: {reason}";
         fonts_activated: count "fontLibrary.fontsActivated" = "{n} font activated" | "{n} fonts activated";
