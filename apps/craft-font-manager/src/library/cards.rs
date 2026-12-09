@@ -16,7 +16,7 @@ use craft::ui::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth,
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{BadgeKind, Tile};
-use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Snapshot};
+use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Origin, Snapshot};
 
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_line, paint_wrapped_sample, sample_face};
@@ -148,10 +148,16 @@ impl<'a> Card<'a> {
         let favourite = self.marks.is_favourite(&family.key);
 
         // The activation mark is painted at the caption's start, so its words end the description.
-        let activity = self.activation.of(self.snapshot, &family.key);
-        let (mark, tone, tip) = activation_mark(&activity, words, self.format);
+        // A family with no face in the library is installed: always available, never changed.
+        let installed = family.installed_origin();
+        let (mark, tone, tip) = match installed {
+            Some(_) => (BadgeKind::Glyph(IconId::new("success")), Tone::Neutral, words.badge_installed_tip.clone()),
+            None => activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format),
+        };
+        let source = installed.map(|origin| source_label(origin, words).as_str());
         let mut detail = vec![styles.clone()];
         detail.extend(file.clone());
+        detail.extend(source.map(str::to_owned));
         detail.extend(chips.iter().cloned());
         detail.extend(auto.iter().map(|word| (*word).to_owned()));
         detail.extend(partly.map(str::to_owned));
@@ -168,7 +174,19 @@ impl<'a> Card<'a> {
             tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
         };
 
-        let caption = Caption { mark: (mark, tone), name: &family.name, file, styles, partly, chips, auto, favourite, card };
+        let caption = Caption {
+            mark: (mark, tone),
+            quiet: installed.is_some(),
+            name: &family.name,
+            file,
+            styles,
+            source,
+            partly,
+            chips,
+            auto,
+            favourite,
+            card,
+        };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
@@ -212,9 +230,13 @@ impl<'a> Card<'a> {
 struct Caption<'a> {
     /// The activation mark, a glyph or words, and its tone.
     mark: (BadgeKind, Tone),
+    /// The mark takes the muted ink: activation can't change the family.
+    quiet: bool,
     name: &'a str,
     file: Option<String>,
     styles: String,
+    /// Where an installed family comes from, in muted words.
+    source: Option<&'a str>,
     partly: Option<&'a str>,
     /// The user's tags, as chips.
     chips: Vec<String>,
@@ -251,7 +273,11 @@ impl Caption<'_> {
         // Shape and words carry the activation; the tone only adds to them. A neutral mark takes
         // the text colour, so the empty circle reads as clearly as a filled one.
         let (mark, tone) = &self.mark;
-        let ink = if *tone == Tone::Neutral { normal } else { style.tone(*tone) };
+        let ink = match tone {
+            _ if self.quiet => muted,
+            Tone::Neutral => normal,
+            _ => style.tone(*tone),
+        };
         cx.with_draw(|draw| {
             match mark {
                 BadgeKind::Glyph(icon) => line.icon(draw, icon, ink, tokens.size.icon.md, gap),
@@ -265,7 +291,7 @@ impl Caption<'_> {
             for chip in &self.chips {
                 line.chip(draw, chip, &style, gap);
             }
-            for word in self.auto.iter().copied().chain(self.partly) {
+            for word in self.source.iter().chain(&self.auto).copied().chain(self.partly) {
                 line.text(draw, word, TypeRole::Caption, muted, gap);
             }
             if self.favourite {
@@ -384,6 +410,14 @@ fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &For
         words.badge_attention.as_str().to_owned()
     };
     (kind, Tone::Warn, Label::from(tip))
+}
+
+/// The short name of where an installed font comes from.
+pub(super) fn source_label(origin: Origin, words: &LibraryWords) -> &Label {
+    match origin {
+        Origin::System => &words.source_system,
+        Origin::Store => &words.source_download,
+    }
 }
 
 /// The family name in the interface's face over a `note`, for a family whose own face isn't

@@ -13,7 +13,7 @@ use craft::egui::{Key, Modifiers, vec2};
 use craft::host::{AppInfo, Host};
 use craft::settings::{Location, SettingsStore, SharedSettings};
 use craft::ui::contract::{CommandSet as _, Role};
-use craft::ui::runtime::commands::FireSource;
+use craft::ui::runtime::commands::{CommandState, FireSource};
 use craft::ui::runtime::egui::access::NodeKey;
 use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::runtime::frame;
@@ -27,7 +27,7 @@ use skrifa::MetadataProvider as _;
 use skrifa::raw::TableProvider as _;
 
 use super::activation::{Setup, Target};
-use super::commands::LibraryCommand;
+use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
 use crate::prefs::{DetailsTab, Prefs};
@@ -146,7 +146,8 @@ fn open_library_with(
     let started = Instant::now();
     loop {
         fx.settle();
-        if shared.borrow().as_ref().is_some_and(|library| library.snapshot.families.len() == fonts_in) || started.elapsed() > READ_WAIT {
+        let read = |library: &Library| library.snapshot.families.iter().filter(|f| f.in_library()).count() == fonts_in;
+        if shared.borrow().as_ref().is_some_and(read) || started.elapsed() > READ_WAIT {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -765,4 +766,75 @@ fn double_clicking_a_glyph_copies_its_character_and_unencoded_glyphs_are_listed(
     let label = format!("{name}, glyph {first}");
     settle_until(&mut fx, |fx| fx.by_label(&label).is_some());
     assert!(fx.by_label(&label).is_some(), "the unencoded glyph is listed by its name and id: {:?}", seen(&fx));
+}
+
+/// A library of Hack and Ubuntu over a system with the egui icons font installed, once the installed family
+/// is listed; returns its key.
+fn open_over_installed(fonts: &TempFolder, ledger: &TempFolder, system: &TempFolder, fake: &Arc<Fake>) -> (Fixture, Shared, FamilyKey) {
+    let installed = system.0.join("egui-icons.ttf");
+    std::fs::write(&installed, EGUI_ICONS).expect("an installed font is written");
+    let (mut fx, shared) = open_library_over(fonts, ledger, fake, vec![installed]);
+    let started = Instant::now();
+    let key = loop {
+        fx.settle();
+        let held = shared.borrow();
+        let found =
+            held.as_ref().and_then(|library| library.snapshot.families.iter().find(|f| f.installed_origin().is_some()).map(|f| f.key.clone()));
+        if let Some(key) = found {
+            break key;
+        }
+        assert!(started.elapsed() < READ_WAIT, "the installed family is listed");
+        drop(held);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    fx.settle();
+    (fx, shared, key)
+}
+
+#[test]
+fn activating_a_selection_with_an_installed_family_activates_only_the_library_s_fonts() {
+    let (fonts, ledger, system) = (temp_folder("mixed"), temp_folder("mixed-ledger"), temp_folder("mixed-system"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared, icons) = open_over_installed(&fonts, &ledger, &system, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let counts = library.query_counts();
+        assert_eq!((counts.all, counts.installed, counts.library), (3, 1, 2), "All Fonts lists the installed family beside the library's");
+        let mut selection = Selection::default();
+        selection.items = library.snapshot.families.iter().map(|f| f.key.clone()).collect();
+        library.selection = selection;
+        library.run(fx.ctx(), LibraryCommand::Activate, FireSource::Key);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+    }
+    fx.settle();
+    let mut held = shared.borrow_mut();
+    let library = held.as_mut().expect("open");
+    assert!(!fake.registered().is_empty(), "the library's fonts are active");
+    let system_path = system.0.display().to_string();
+    assert!(!format!("{:?}", fake.calls()).contains(&system_path), "the system never hears of the installed file: {:?}", fake.calls());
+    let installed = library.activation.index().of(&library.snapshot, &icons);
+    assert!(installed.installed > 0 && installed.activatable() == 0, "the installed family stays installed: {installed:?}");
+    assert_eq!(library.query_counts().active, 2, "the library's two families are active");
+}
+
+#[test]
+fn the_activation_commands_are_off_for_a_selection_of_installed_families() {
+    let (fonts, ledger, system) = (temp_folder("installed-only"), temp_folder("installed-only-ledger"), temp_folder("installed-only-system"));
+    let fake = Arc::new(Fake::default());
+    let (_fx, shared, icons) = open_over_installed(&fonts, &ledger, &system, &fake);
+    let mut held = shared.borrow_mut();
+    let library = held.as_mut().expect("open");
+    let words = LibraryWords::default();
+    let mut commands = Commands::default();
+    let activate = |commands: &Commands| commands.states().get(&LibraryCommand::Activate.into()).cloned().expect("Activate has a state");
+
+    library.selection = Selection::single(icons);
+    commands.update(library, &words);
+    let off = CommandState::new().enabled(false).hint(words.installed_always.as_str());
+    assert_eq!(activate(&commands), off, "Activate is off and says why");
+
+    library.selection = Selection::single(family(library, "Hack"));
+    commands.update(library, &words);
+    assert!(activate(&commands).is_enabled(), "a library family can be activated");
 }

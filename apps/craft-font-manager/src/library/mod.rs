@@ -33,7 +33,7 @@ pub mod view;
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::Context;
@@ -54,25 +54,19 @@ use folders::FolderNode;
 
 /// The purpose the folder picker remembers its last folder under.
 const PICK_PURPOSE: &str = "library-folder";
+/// How often the window looks whether the installed fonts' first scan has ended.
+const INSTALLED_WAIT: Duration = Duration::from_millis(250);
 
-/// What the window's body shows: a view of the library, or a tab of the Fonts panel.
+/// What the window's body shows: a view of the library, the Fonts panel's catalogue, or the
+/// comparison.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     /// The families of a library view.
     Library(View),
-    /// A source of fonts the Fonts panel shows.
-    Source(Source),
+    /// The downloadable collections, Google Fonts and Noto, in the Fonts panel.
+    Catalogue,
     /// The comparison of a few families in one text.
     Compare,
-}
-
-/// A source of fonts outside the library, shown by the Fonts panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Source {
-    /// The downloadable collections: Google Fonts and Noto.
-    Catalogue,
-    /// The fonts installed on this computer and in the suite's font store.
-    Installed,
 }
 
 /// A change the sidebar or the body asks for, carried out by [`Library::act`] after the pass.
@@ -175,6 +169,8 @@ pub struct Library {
     focused: bool,
     /// The activation worker and each family's activation summary.
     pub(crate) activation: activation::Activation,
+    /// The fonts installed on the system, which the service lists beside the library's.
+    installed: activation::InstalledFonts,
     /// What the activation command a context menu ran acts on.
     pub(crate) menu_target: Option<activation::Target>,
     /// What the details pane's Styles tab keeps between frames.
@@ -219,8 +215,10 @@ impl Library {
         let wake = ctx.clone();
         let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
+        let installed = setup.installed_fonts();
         let wake = ctx.clone();
-        let activation = activation::Activation::start(setup, Arc::clone(&snapshot), Arc::new(move || wake.request_repaint()));
+        // The worker sees the library's own files alone, so it never touches an installed font.
+        let activation = activation::Activation::start(setup, service.library_snapshot(), Arc::new(move || wake.request_repaint()));
         let (view, compare) = {
             let settings = settings.lock();
             (settings.get().library_view.clone(), compare::State::from_prefs(&settings.get().compare))
@@ -257,6 +255,7 @@ impl Library {
             problem: None,
             focused: true,
             activation,
+            installed,
             menu_target: None,
             styles: styles::State::default(),
             activation_ui: activation_ui::State::default(),
@@ -299,7 +298,7 @@ impl Library {
         match self.place {
             Place::Library(_) => self.selection_lead(),
             Place::Compare => self.compare.lead(),
-            Place::Source(_) => None,
+            Place::Catalogue => None,
         }
     }
 
@@ -332,8 +331,15 @@ impl Library {
                 self.service.ack_replaced(&pending);
             }
         }
-        let library = self.service.snapshot();
-        self.snapshot = Arc::clone(&library);
+        let roots = roots_of(&self.marks);
+        if let Some(files) = self.installed.changed(&roots) {
+            self.service.set_installed(files);
+        } else if !self.installed.ready() {
+            // Nothing wakes the window when the catalog's first scan ends.
+            self.repaint.request_repaint_after(INSTALLED_WAIT);
+        }
+        let library = self.service.library_snapshot();
+        self.snapshot = self.service.snapshot();
         #[cfg(debug_assertions)]
         {
             self.snapshot = self.synthetic.widen(&self.snapshot);
@@ -342,7 +348,6 @@ impl Library {
         if self.activation.sync(&library, &self.status, &self.snapshot) {
             self.query.set_activation(Arc::clone(self.activation.index()));
         }
-        let roots = roots_of(&self.marks);
         if self.tree.0 != self.snapshot.generation || self.tree.1 != roots {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
             self.tree = (self.snapshot.generation, roots, nodes);
@@ -354,7 +359,7 @@ impl Library {
                 self.shown = (families.len(), self.selection.items.len());
             }
             Place::Compare => self.shown = (self.compare.members().len(), self.compare.selection.items.len()),
-            Place::Source(_) => {}
+            Place::Catalogue => {}
         }
         compare::follow_place(self);
     }
@@ -513,7 +518,7 @@ impl Library {
     pub(crate) fn families(&mut self) -> view::Families {
         let view = match &self.place {
             Place::Library(view) => view.clone(),
-            Place::Source(_) | Place::Compare => View::All,
+            Place::Catalogue | Place::Compare => View::All,
         };
         let request = Request { view, query: self.search.clone(), sort: self.view.sort.into(), script: self.view.script.clone() };
         let results = self.query.results(&self.snapshot, &self.marks, &request);
