@@ -311,8 +311,8 @@ fn name_line_end(ui: &mut Ui, library: &Library, words: &LibraryWords) {
             IconButton::command(IconId::new("chevron_right"), LibraryCommand::NextFamily).show(ui);
         }
         // One button that names what it does in either state; View › Widen Details is the same command.
-        let (label, icon) = if widened { (&words.back_to_list, "list") } else { (&words.widen, "maximize_2") };
-        if Button::new(label.clone()).icon(IconId::new(icon)).show(ui).clicked() {
+        let (label, icon) = if widened { (&words.back_to_list, "squares_subtract") } else { (&words.widen, "maximize_2") };
+        if IconButton::new(IconId::new(icon)).label(label.clone()).show(ui).clicked() {
             fire(ui.ctx(), LibraryCommand::WidenDetails, FireSource::Pointer);
         }
         if !widened {
