@@ -22,7 +22,7 @@ use craft::ui::text::NumberField;
 use craft::ui::value_drag::Slider;
 use craft_font_library::FaceId;
 
-use crate::library::faces::{Sample, Shown, lay_out_block, paint_wrapped_sample};
+use crate::library::faces::{Sample, Shown, lay_out_block, paint_line, paint_wrapped_sample};
 use crate::library::features_ui::SampleFaces;
 use crate::library::preview::Tag;
 use crate::prefs::SampleAlign;
@@ -52,7 +52,8 @@ pub fn two_columns(ui: &Ui) -> bool {
     ui.available_width() >= TWO_COLUMNS
 }
 
-/// The one layout of a tab, top to bottom at every width: `top` across the tab, `main` in a raised
+/// The one layout of a tab, top to bottom at every width: `top` across the tab (told whether the
+/// tab has two columns), `main` in a raised
 /// card, and `bottom` across the tab. With room for two columns, `side` sits beside `main` and the
 /// two fill the room between `top` and `bottom`, each scrolling on its own; `main` is given
 /// [`Sizing::Fill`]. Without, `side` follows `main` and the whole tab scrolls; `main` is given
@@ -60,14 +61,14 @@ pub fn two_columns(ui: &Ui) -> bool {
 pub fn tab<S>(
     ui: &mut Ui,
     state: &mut S,
-    mut top: impl FnMut(&mut Ui, &mut S),
+    mut top: impl FnMut(&mut Ui, &mut S, bool),
     mut main: impl FnMut(&mut Ui, &mut S, Sizing),
     mut side: impl FnMut(&mut Ui, &mut S),
     mut bottom: impl FnMut(&mut Ui, &mut S),
 ) {
     if !two_columns(ui) {
         Stack::new().fill().gap(Gap::Item).scroll(Scroll::vertical()).show(ui, |ui, _| {
-            top(ui, state);
+            top(ui, state, false);
             card(ui, |ui| main(ui, state, Sizing::FillWidth));
             side(ui, state);
             bottom(ui, state);
@@ -75,7 +76,7 @@ pub fn tab<S>(
         return;
     }
     let gap = Env::of(ui).tokens.space.gap.item;
-    top(ui, state);
+    top(ui, state, true);
     ui.add_space(gap);
     // The bottom's height as it was last drawn, so the columns leave it room.
     let bottom_id = ui.scope_id().with("tab-bottom-height");
@@ -108,21 +109,54 @@ pub fn card(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
     Stack::new().fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).gap(Gap::Item).show(ui, |ui, _| body(ui));
 }
 
-/// The sample card's controls on one wrapping row: the text the samples show, a choice of `sources`
-/// bound to `source`; `extra`, such as a style picker; and the size of the large sample, a slider
-/// and its number field bound to `size`, which is kept within [`SIZES`].
-pub fn controls<T: Value>(ui: &mut Ui, words: &LibraryWords, sources: &[Entry<T>], source: &mut T, size: &mut f32, extra: &mut impl FnMut(&mut Ui)) {
-    let mut points = f64::from(*size).clamp(*SIZES.start(), *SIZES.end());
-    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-        Segmented::new(words.features_sample.clone(), Bind::bound(&mut *source), sources).show(ui);
-        extra(ui);
-        // A slider and its number, side by side as in the Test tab.
-        Slider::new(Bind::bound(&mut points), SIZES).label(words.size.clone()).show(ui);
-        let mut typed = Some(points);
-        NumberField::new(words.size.clone(), Bind::bound(&mut typed)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
-        points = typed.unwrap_or(points);
+/// What the sample card's controls choose: the text the sample shows, one of `sources` bound to
+/// `source`, and the sample's size in points, kept within [`SIZES`].
+pub struct Choice<'a, T> {
+    pub sources: &'a [Entry<T>],
+    pub source: &'a mut T,
+    pub size: &'a mut f32,
+}
+
+/// The sample card: its controls, and the text at the chosen size with `look`: wrapped and as tall
+/// as its lines in a `wide` tab, one line cut at the far edge in a narrow one. The controls are
+/// the text the sample shows and the size, from `choice`, and `extra`, such as a style picker. The
+/// size is a slider and its number field in a wide tab, the number field alone in a narrow one.
+pub fn sample_card<T: Value>(
+    ui: &mut Ui,
+    words: &LibraryWords,
+    wide: bool,
+    choice: Choice<'_, T>,
+    extra: &mut impl FnMut(&mut Ui),
+    drawn: &Drawn<'_>,
+    look: Look<'_>,
+) {
+    let Choice { sources, source, size } = choice;
+    card(ui, |ui| {
+        let mut points = f64::from(*size).clamp(*SIZES.start(), *SIZES.end());
+        Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
+            Segmented::new(words.features_sample.clone(), Bind::bound(&mut *source), sources).show(ui);
+            if wide {
+                extra(ui);
+                // A slider and its number, side by side as in the Test tab.
+                Slider::new(Bind::bound(&mut points), SIZES).label(words.size.clone()).show(ui);
+            }
+            let mut typed = Some(points);
+            NumberField::new(words.size.clone(), Bind::bound(&mut typed)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
+            points = typed.unwrap_or(points);
+            if !wide {
+                extra(ui);
+            }
+        });
+        *size = points as f32;
+        if drawn.text.is_empty() {
+            return;
+        }
+        if wide {
+            sample(ui, drawn, look, *size);
+        } else {
+            line(ui, drawn, look, *size);
+        }
     });
-    *size = points as f32;
 }
 
 /// The size of the paired samples for a large sample at `points`.
@@ -144,17 +178,29 @@ pub struct Look<'a> {
     pub coords: &'a [(Tag, f32)],
 }
 
+/// The text at `points` with `look` on one line as tall as the line, cut at the room's far edge.
+fn line(ui: &mut Ui, drawn: &Drawn<'_>, look: Look<'_>, points: f32) {
+    let aspect = ui.available_width() / (points * LINE);
+    picture(ui, drawn, aspect, points, |cx, rect, sample| paint_line(cx, rect, with(sample, look), SampleAlign::Start));
+}
+
 /// The text at `points` with `look`, wrapped to the room's width, as tall as its lines.
 pub fn sample(ui: &mut Ui, drawn: &Drawn<'_>, look: Look<'_>, points: f32) {
     let width = ui.available_width();
     let height = wrapped_height(ui, drawn, look, points, width);
+    picture(ui, drawn, width / height, points, |cx, rect, sample| paint_wrapped_sample(cx, rect, with(sample, look), SampleAlign::Start));
+}
+
+/// A picture of the text, `aspect` times as wide as it is tall and filling the room's width,
+/// drawn by `paint` from the text in the shown face at `points` in the text colour.
+fn picture(ui: &mut Ui, drawn: &Drawn<'_>, aspect: f32, points: f32, paint: impl Fn(&ContentPainterCx<'_>, Rect, Sample<'_>)) {
     let (faces, face, text) = (&drawn.faces, drawn.face, drawn.text);
-    Picture::painter(text.to_owned(), ThumbAspect::from_ratio((width / height).max(LEAST_ASPECT)), |cx, rect| {
+    Picture::painter(text.to_owned(), ThumbAspect::from_ratio(aspect.max(LEAST_ASPECT)), |cx, rect| {
         let Some(record) = faces.snapshot.face(face) else { return };
         let Shown::Ready(font) = faces.loader.shown(cx, faces.snapshot, record) else { return };
         let style = cx.style_cx();
         let ink = DataColor::new(style.color(style.tokens.color.text.normal).egui());
-        paint_wrapped_sample(cx, rect, with(Sample::new(text, &font, points, ink), look), SampleAlign::Start);
+        paint(cx, rect, Sample::new(text, &font, points, ink));
     })
     .extent(PictureSize::Fill)
     .show(ui);

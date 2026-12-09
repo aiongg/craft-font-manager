@@ -23,7 +23,7 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{Span, TypeRole};
 use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
-use super::panel::{self, Drawn, Look};
+use super::panel::{self, Choice, Drawn, Look};
 use crate::library::faces::sample_face;
 use crate::library::facts_cache::Facts;
 use crate::library::feature_about;
@@ -100,7 +100,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     panel::tab(
         ui,
         &mut (&mut preview.features, &mut prefs),
-        |ui, (features, prefs)| sample_card(ui, &shown, prefs, features, &mut style),
+        |ui, (features, prefs), wide| sample_card(ui, &shown, wide, prefs, features, &mut style),
         |ui, (features, _), sizing| list_card(ui, words, &title, &list, features, &mut selected, sizing),
         |ui, (features, prefs)| details_card(ui, &shown, features, prefs.size),
         |ui, (features, _)| copy = css_bar(ui, words, features),
@@ -274,22 +274,25 @@ fn details_card(ui: &mut Ui, shown: &Selected<'_>, features: &BTreeMap<Tag, u32>
     });
 }
 
-/// The sample card: the sample's choices, and the sample with every feature of `features`, as
-/// tall as its text. `style` draws the style picker.
-fn sample_card(ui: &mut Ui, shown: &Selected<'_>, prefs: &mut FeaturesPrefs, features: &BTreeMap<Tag, u32>, style: &mut impl FnMut(&mut Ui)) {
+/// The sample card: the sample's choices, and the sample with every feature of `features`.
+/// `style` draws the style picker.
+fn sample_card(
+    ui: &mut Ui,
+    shown: &Selected<'_>,
+    wide: bool,
+    prefs: &mut FeaturesPrefs,
+    features: &BTreeMap<Tag, u32>,
+    style: &mut impl FnMut(&mut Ui),
+) {
     let words = shown.words;
-    panel::card(ui, |ui| {
-        let sources = [
-            Entry::new(FeatureSample::Feature, words.features_feature_sample.clone()),
-            Entry::new(FeatureSample::Text, words.features_your_text.clone()),
-        ];
-        panel::controls(ui, words, &sources, &mut prefs.sample, &mut prefs.size, style);
-        if shown.drawn.text.is_empty() {
-            return;
-        }
-        let all: Vec<(Tag, u32)> = features.iter().map(|(&tag, &value)| (tag, value)).collect();
-        panel::sample(ui, &shown.drawn, Look { features: &all, ..Look::default() }, prefs.size);
-    });
+    let sources = [
+        Entry::new(FeatureSample::Feature, words.features_feature_sample.clone()),
+        Entry::new(FeatureSample::Text, words.features_your_text.clone()),
+    ];
+    let all: Vec<(Tag, u32)> = features.iter().map(|(&tag, &value)| (tag, value)).collect();
+    let look = Look { features: &all, ..Look::default() };
+    let choice = Choice { sources: &sources, source: &mut prefs.sample, size: &mut prefs.size };
+    panel::sample_card(ui, words, wide, choice, style, &shown.drawn, look);
 }
 
 /// The sample at `points` without and with the feature `entry`, the other ticks as they are.
