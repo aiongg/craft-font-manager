@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft::font_catalog::Source;
-use craft::font_catalog::{Catalog, FontEnv};
+use craft::font_catalog::{Catalog, FontEnv, font_store_dir};
 use craft::font_store::OsFontFolder;
 use craft::settings::paths;
 use craft::ui::contract::{Politeness, announce};
@@ -33,6 +33,8 @@ pub struct Setup {
     /// The fonts installed on the system and in the font store, which the library lists beside
     /// its own.
     installed: Arc<Catalog>,
+    /// The font store's folder, where its record of what it installed is.
+    store_dir: Option<PathBuf>,
 }
 
 impl Setup {
@@ -47,14 +49,15 @@ impl Setup {
         let store = OsFontFolder::for_env(&env).ok().map(|folder| folder.dir().to_path_buf());
         let places = Places::for_env(&env, store);
         let installed = Arc::clone(Catalog::global());
-        let Some(dir) = dir else { return Setup::disabled(places, installed) };
+        let store_dir = font_store_dir(&env);
+        let Some(dir) = dir else { return Setup::disabled(places, installed, store_dir) };
         let (os, link_dir) = system_backend();
-        Setup { os, dir, catalog: system_catalog(), places, link_dir, scratch: None, installed }
+        Setup { os, dir, catalog: system_catalog(), places, link_dir, scratch: None, installed, store_dir }
     }
 
     /// Activation that changes nothing, with its ledger in a scratch folder that goes when the
     /// worker does.
-    fn disabled(places: Places, installed: Arc<Catalog>) -> Setup {
+    fn disabled(places: Places, installed: Arc<Catalog>, store_dir: Option<PathBuf>) -> Setup {
         let scratch = Scratch(std::env::temp_dir().join(format!("craft-font-manager-activation-{}", std::process::id())));
         Setup {
             os: Box::new(Disabled),
@@ -64,6 +67,7 @@ impl Setup {
             link_dir: None,
             scratch: Some(scratch),
             installed,
+            store_dir,
         }
     }
 
@@ -79,7 +83,13 @@ impl Setup {
             link_dir: None,
             scratch: None,
             installed: Arc::new(Catalog::of_files(installed)),
+            store_dir: None,
         }
+    }
+
+    /// The font store's folder.
+    pub fn store_dir(&self) -> Option<PathBuf> {
+        self.store_dir.clone()
     }
 
     /// What the library needs to list the installed fonts beside its own; the worker takes the
@@ -238,7 +248,7 @@ pub struct Activation {
 impl Activation {
     /// Starts the worker of `setup` over `snapshot`; it calls `wake` when it publishes a state.
     pub fn start(setup: Setup, snapshot: Arc<Snapshot>, wake: craft_font_library::Wake) -> Activation {
-        let Setup { os, dir, catalog, places, link_dir, scratch, installed: _ } = setup;
+        let Setup { os, dir, catalog, places, link_dir, scratch, .. } = setup;
         let generation = snapshot.generation;
         let service = ActivationService::start(Config { dir, os, catalog, places, link_dir, snapshot }, wake);
         Activation {

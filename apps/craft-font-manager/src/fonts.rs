@@ -1,5 +1,6 @@
 //! The font browser: craft-libs' Fonts panel over the installed fonts and the suite's font store.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +15,8 @@ const CATALOG_WATCH: Duration = Duration::from_secs(2);
 /// The Fonts panel and what it reads.
 pub struct FontsView {
     panel: FontsPanel,
+    /// The display name of each source of the panel's index, by its ID.
+    collections: Arc<HashMap<String, String>>,
     /// Repaints the window when the installed fonts change while it is idle.
     _watch: Watch,
 }
@@ -34,11 +37,19 @@ impl FontsView {
             }
         };
         let index = installer.indexes().map_err(|e| e.to_string());
+        let collections =
+            index.as_ref().map_or_else(|_| HashMap::new(), |index| index.sources().iter().map(|s| (s.id.clone(), s.name.clone())).collect());
         let mut panel = FontsPanel::new(Options::new(Arc::clone(&catalog), installer, index));
         panel.use_default_filters(language);
         let wake = ctx.clone();
         let watch = catalog.watch(CATALOG_WATCH, move |_| wake.request_repaint());
-        FontsView { panel, _watch: watch }
+        FontsView { panel, collections: Arc::new(collections), _watch: watch }
+    }
+
+    /// The display name of each collection fonts are downloaded from ("Google Fonts", "Noto"), by
+    /// the source ID the font store records.
+    pub fn collections(&self) -> Arc<HashMap<String, String>> {
+        Arc::clone(&self.collections)
     }
 
     /// Shows `tab` of the panel.

@@ -74,7 +74,9 @@ impl FontManager {
         let language = host.language_code().to_owned();
         let direction = if i18n.rtl(host.lang()) { Direction::Rtl } else { Direction::Ltr };
         install_interface_fonts(ctx, &language, CRAFT_FONTS);
-        let library = Library::new(ctx, &language, settings.clone());
+        let fonts = FontsView::new(ctx, &language);
+        let mut library = Library::new(ctx, &language, settings.clone());
+        library.set_collections(fonts.collections());
         FontManager {
             ctx: ctx.clone(),
             host: Arc::new(host),
@@ -82,7 +84,7 @@ impl FontManager {
             look: SuiteLook::open(ctx),
             direction,
             panels,
-            views: Views { fonts: FontsView::new(ctx, &language), library },
+            views: Views { fonts, library },
             commands: Commands::default(),
             menus: Menus::new(i18n, lang),
         }

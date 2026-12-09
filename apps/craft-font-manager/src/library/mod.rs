@@ -171,6 +171,8 @@ pub struct Library {
     pub(crate) activation: activation::Activation,
     /// The fonts installed on the system, which the service lists beside the library's.
     installed: activation::InstalledFonts,
+    /// The collections web downloads came from, for the details pane.
+    pub(crate) collections: details::Collections,
     /// What the activation command a context menu ran acts on.
     pub(crate) menu_target: Option<activation::Target>,
     /// What the details pane's Styles tab keeps between frames.
@@ -216,6 +218,7 @@ impl Library {
         let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
         let installed = setup.installed_fonts();
+        let collections = details::Collections::new(setup.store_dir());
         let wake = ctx.clone();
         // The worker sees the library's own files alone, so it never touches an installed font.
         let activation = activation::Activation::start(setup, service.library_snapshot(), Arc::new(move || wake.request_repaint()));
@@ -256,6 +259,7 @@ impl Library {
             focused: true,
             activation,
             installed,
+            collections,
             menu_target: None,
             styles: styles::State::default(),
             activation_ui: activation_ui::State::default(),
@@ -264,6 +268,11 @@ impl Library {
             compare,
             glyphs,
         }
+    }
+
+    /// Names the collections web downloads came from by `names`, each source ID's display name.
+    pub fn set_collections(&mut self, names: Arc<std::collections::HashMap<String, String>>) {
+        self.collections.names = names;
     }
 
     /// Saves how the families show in the settings, when it changed. Call once per frame after the
