@@ -1187,8 +1187,8 @@ fn a_filter_chip_takes_out_its_own_choice_and_the_chips_go_with_the_last_one() {
     }
     fx.settle();
     assert!(fx.by_label("Filters").is_none(), "the filter column is closed");
-    let mono = fx.by_label("Mono").expect("a chip names the category");
-    assert!(fx.by_label("Inactive").is_some(), "a chip names the status");
+    assert!(fx.by_label("Mono").is_some() && fx.by_label("Inactive").is_some(), "the chips name the category and the status");
+    let mono = fx.by_label("Remove \u{201c}Mono\u{201d}").expect("the category's chip has its remove button");
 
     fx.click(&mono).settle();
     {
@@ -1199,7 +1199,7 @@ fn a_filter_chip_takes_out_its_own_choice_and_the_chips_go_with_the_last_one() {
     }
     assert!(fx.by_label("Mono").is_none() && fx.by_label("Inactive").is_some(), "the chip went and the other stays");
 
-    // Focus moved on to the status chip, which the keyboard takes out.
+    // Focus moved on to the status chip's remove button, which the keyboard presses.
     fx.key(Key::Space, Modifiers::NONE).settle();
     assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the keyboard took out the status");
     assert!(fx.by_label("Inactive").is_none() && fx.by_label("Clear All").is_none(), "no chips show without a filter");

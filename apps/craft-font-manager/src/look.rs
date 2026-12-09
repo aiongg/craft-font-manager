@@ -5,13 +5,31 @@
 use std::sync::{Arc, LazyLock};
 
 use craft::egui::Context;
-use craft::theme::{AppDefaults, AppSizes, ComponentSet, Mode, ModeChoice, Selection, Size, ThemeId, ThemePair, resolve_selection};
+use craft::theme::{
+    AppDefaults, AppSizes, ColorToken, ComponentSet, Mode, ModeChoice, Rgba, Selection, Size, ThemeDef, ThemeId, ThemePair, builtins,
+    resolve_selection,
+};
 use craft::theme_store::{SelectionChange, StoreOptions, SuiteClient, SuiteDir, SuiteView, SuiteWatch};
 use craft::ui::runtime::env::{RootEnv, system_appearance};
 
 /// The theme the window shows while nobody chose one: Graphite, a quiet neutral theme for a
 /// designer's tool.
 const DEFAULT_THEME: &str = "craft.graphite";
+
+/// Graphite's edge lines in light and dark mode, a step further from its surfaces than its own:
+/// the lines between the panes have to part them clearly in both modes.
+const GRAPHITE_EDGES: (Rgba, Rgba) = (Rgba::rgb(0xbc, 0xbc, 0xc3), Rgba::rgb(0x5a, 0x5a, 0x63));
+
+/// Graphite with the app's edge lines, built once.
+fn graphite() -> Option<&'static Arc<ThemeDef>> {
+    static GRAPHITE: LazyLock<Option<Arc<ThemeDef>>> = LazyLock::new(|| {
+        let mut def = builtins().iter().find(|def| def.id.as_str() == DEFAULT_THEME)?.clone();
+        def.pins.light.colors.insert(ColorToken::LineBorder, GRAPHITE_EDGES.0);
+        def.pins.dark.colors.insert(ColorToken::LineBorder, GRAPHITE_EDGES.1);
+        Some(Arc::new(def))
+    });
+    GRAPHITE.as_ref()
+}
 
 /// The app's size overrides: buttons with the controls' corners rather than pills, and in the
 /// comfortable size set slightly lower controls and list rows and slightly smaller body text.
@@ -83,7 +101,11 @@ impl SuiteLook {
             if self.built_for.as_ref().is_none_or(|built| built != &(selection.clone(), system.generation)) {
                 // The pair's slot for the mode shown; `System` with no answer from the OS is light, as in `RootEnv`.
                 let shown = resolve_selection(&selection, system.appearance, Mode::Light, &self.defaults, None, &mut |id| self.client.theme(id));
-                let mut root = if shown.theme.is_builtin() {
+                let mut root = if shown.theme.as_str() == DEFAULT_THEME
+                    && let Some(def) = graphite()
+                {
+                    RootEnv::new().library_theme(Arc::clone(def))
+                } else if shown.theme.is_builtin() {
                     RootEnv::new().theme(shown.theme)
                 } else {
                     match self.client.theme(&shown.theme) {

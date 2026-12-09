@@ -581,8 +581,6 @@ craft::ui::words! {
         property_italics: "fontLibrary.propertyItalics" = "Has italics";
         // Task A3, the chips of the filters set, above the families.
         filter_chips: "fontLibrary.filterChips" = "Filters set";
-        /// A filter chip's description; its name is the filter's.
-        remove_filter: "fontLibrary.removeFilter" = "Remove this filter";
         clear_all: "fontLibrary.clearAll" = "Clear All";
         // Task A6, fonts that can't show the sample text: the line over the families, a row's
         // caption and the filter column's checkbox under Language.

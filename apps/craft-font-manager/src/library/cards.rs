@@ -7,8 +7,9 @@
 //!
 //! A row's line reads: the name, the number of styles and the source in muted words, the user's
 //! tags as chips, and the automatic looks in muted words; where the line runs out of room the
-//! looks go first, then the tags, the source and the styles. A card's top line reads the name; its
-//! styles and source take a line under the sample.
+//! looks go first, then the tags, the source and the styles. Rows are plain bands of the list,
+//! each closed by a divider. A card's top line reads the name; its styles and source take a line
+//! under the sample.
 //!
 //! A click on the mark toggles the family's activation and leaves the selection alone. Tiles have
 //! no clickable badge, so the painter records where each mark lies ([`MarkSpots`]) and
@@ -24,7 +25,7 @@ use craft::theme::Opacity;
 use craft::theme::variant::Tone;
 use craft::ui::contract::CollectionResponse;
 use craft::ui::list::ThumbAspect;
-use craft::ui::primitives::{ContentPainterCx, Draw, IconSpec, PaintShape, StrokeWidth, TextRun};
+use craft::ui::primitives::{ContentPainterCx, Draw, IconSpec, PaintShape, RectSide, RuleKind, StrokeWidth, TextRun};
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{BadgeKind, Tile, TilePartEvent};
@@ -285,6 +286,11 @@ impl<'a> Card<'a> {
                 cx.faded(Opacity::DISABLED, |cx| paint(cx, rect));
             } else {
                 paint(cx, rect);
+            }
+            // Rows lie on the list's surface one under another, each closed by a divider. The
+            // painter is clipped to the picture, so the divider takes the picture's bottom edge.
+            if !card {
+                cx.with_draw(|draw| draw.edge_rule(RuleKind::Divider, rect, RectSide::Bottom));
             }
         })
     }
