@@ -6,7 +6,7 @@
 use std::ops::RangeInclusive;
 
 use craft::behavior::{ColumnWidth, Value};
-use craft::egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
+use craft::egui::{Pos2, Rect, Sense, Ui, pos2, vec2};
 use craft::theme::Variant;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
@@ -234,7 +234,7 @@ fn wrapped_height(ui: &Ui, drawn: &Drawn<'_>, look: Look<'_>, points: f32, width
     let env = Env::of(ui);
     let painter = ContentPainterCx::new(ui.painter().clone(), &env, env.ink);
     let Shown::Ready(font) = drawn.faces.loader.shown(&painter, drawn.faces.snapshot, record) else { return line };
-    let measured = with(Sample::new(drawn.text, &font, points, DataColor::new(Color32::WHITE)), look);
+    let measured = with(Sample::new(drawn.text, &font, points, DataColor::new(painter.ink())), look);
     let room = Rect::from_min_size(Pos2::ZERO, vec2(width, f32::INFINITY));
     // A point of slack, so the last line is not dropped for a rounding of the picture's height.
     lay_out_block(&painter, room, measured, SampleAlign::Start).galley.size().y.max(line) + 1.0
