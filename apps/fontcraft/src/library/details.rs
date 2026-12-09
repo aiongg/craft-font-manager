@@ -194,7 +194,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             DetailsTab::Test if tabs::test::fills_pane(library) => bounded(ui, |ui| tabs::test::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Test => tabs::test::show(ui, library, &words, &key, &mut preview),
             DetailsTab::Features => bounded(ui, |ui| tabs::features::show(ui, library, &words, &key, &mut preview)),
-            DetailsTab::Variable => tabs::variable::show(ui, library, &words, &key, &mut preview),
+            DetailsTab::Variable => bounded(ui, |ui| tabs::variable::show(ui, library, &words, &key, &mut preview)),
         }
     });
     library.details.preview = preview;

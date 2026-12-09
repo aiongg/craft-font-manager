@@ -31,7 +31,7 @@ use super::activation::{Setup, Target};
 use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
-use crate::prefs::{DetailsTab, FeatureSample, Prefs, TestLayout};
+use crate::prefs::{DetailsTab, FeatureSample, Prefs, TestLayout, VariableSample};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -1663,4 +1663,56 @@ fn widen_details(fx: &mut Fixture, shared: &Shared) {
     let ctx = fx.ctx().clone();
     shared.borrow_mut().as_mut().expect("open").run(&ctx, LibraryCommand::WidenDetails, FireSource::Key);
     fx.settle();
+}
+
+#[test]
+fn moving_an_axis_slider_changes_the_css_and_the_current_sample_while_the_default_stays() {
+    let (fonts, ledger) = (temp_folder("variable-css"), temp_folder("variable-css-ledger"));
+    std::fs::write(fonts.0.join("SliderTest-Variable.ttf"), include_bytes!("testdata/SliderTest-Variable.ttf")).expect("a font is written");
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    // The font draws every letter as one box, whose advance grows with the weight.
+    let text = "AAAA";
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Slider Test"));
+        library.view.sample = text.to_owned();
+        library.settings.lock().update(|prefs| {
+            prefs.details.tab = DetailsTab::Variable;
+            prefs.variable.sample = VariableSample::Text;
+        });
+    }
+    widen_details(&mut fx, &shared);
+    let weight = |fx: &Fixture| fx.by_role(Role::SLIDER).into_iter().find(|slider| fx.tree().name_of(slider.node) == Some("Weight"));
+    let started = Instant::now();
+    while weight(&fx).is_none() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Variable tab shows the weight slider: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The tab's samples of the text, under the pane's tabs: the large sample, then Default and Current.
+    let widths = |fx: &Fixture| -> Vec<f32> {
+        let tabs = fx.by_label("Styles").expect("the details pane's tabs").rect;
+        let mut lines: Vec<_> = fx
+            .texts()
+            .iter()
+            .filter(|painted| painted.text == text && painted.rect.right() > tabs.left() && painted.rect.top() > tabs.bottom())
+            .map(|painted| (painted.rect.top(), painted.rect.left(), painted.rect.width()))
+            .collect();
+        lines.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        lines.into_iter().map(|(_, _, width)| width).collect()
+    };
+    let before = widths(&fx);
+    assert_eq!(before.len(), 3, "the large sample, Default and Current: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "font-variation-settings: normal;"), "no axis differs from its default: {:?}", seen(&fx));
+
+    let slider = weight(&fx).expect("the weight slider");
+    fx.drag(&slider, vec2(slider.rect.width() / 2.0, 0.0)).settle();
+    let after = widths(&fx);
+    assert_eq!(after.len(), 3, "the samples stay: {:?}", seen(&fx));
+    assert!(after[2] > before[2] + 0.5, "Current follows the heavier weight: {before:?} then {after:?}");
+    assert!((after[1] - before[1]).abs() < 0.5, "Default stays at the defaults: {before:?} then {after:?}");
+    let declaration = seen(&fx).into_iter().find(|seen| seen.starts_with("font-variation-settings:")).expect("the CSS bar");
+    assert!(declaration.contains("\"wght\"") && !declaration.contains("normal"), "the CSS names the moved axis: {declaration}");
 }

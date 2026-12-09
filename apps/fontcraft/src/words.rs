@@ -420,10 +420,8 @@ craft::ui::words! {
         // The Variable tab.
         variable_axes: "fontLibrary.variableAxes" = "Axes";
         variable_style: "fontLibrary.variableStyle" = "Variable style";
-        variable_reset: "fontLibrary.variableReset" = "Reset";
         variable_loading: "fontLibrary.variableLoading" = "Reading the axes";
         variable_unavailable: "fontLibrary.variableUnavailable" = "The axes of this style could not be read.";
-        variable_sample: "fontLibrary.variableSample" = "Sample in the chosen axes";
         // Colour fonts.
         tag_colour: "fontLibrary.tagColour" = "Colour";
         fact_colour: "fontLibrary.factColour" = "Colour";
@@ -706,6 +704,13 @@ craft::ui::words! {
         fu_variant: "fontLibrary.fuVariant" = "Picking the form of a single letter, such as a single-storey a, without changing the rest.";
         fa_unknown: "fontLibrary.faUnknown" = "A feature the font's designer added. Its tag doesn't say what it does here.";
         fu_unknown: "fontLibrary.fuUnknown" = "Tick it and compare Without and With to see what it changes.";
+        // Task var, the Variable tab: the axes' heading, the sample card's choice and its default
+        // and current samples, and the CSS bar.
+        variable_count: count "fontLibrary.variableCount" = "{n} axis in {family}" | "{n} axes in {family}";
+        variable_sample_text: "fontLibrary.variableSampleText" = "Sample text";
+        variable_default: "fontLibrary.variableDefault" = "Default";
+        variable_current: "fontLibrary.variableCurrent" = "Current";
+        variable_css: "fontLibrary.variableCss" = "CSS for the axis values";
     }
 }
 
