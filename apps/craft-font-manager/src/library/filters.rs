@@ -7,7 +7,7 @@ use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::buttons::Link;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Gap, Props as _, Scroll, Show as _, ShowContainer as _, clicked};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
@@ -53,13 +53,17 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         let mut rows = vec![(None, words.all_categories.clone(), counts.any_category)];
         rows.extend(Category::ALL.into_iter().map(|each| (Some(each), words.category_name(each).clone(), counts.category(each))));
         Section::fixed(words.category_filter.clone()).id_salt("category").show(ui, |ui, _| {
-            radio_column(ui, words.category_filter.clone(), format, &mut category, &rows);
-            Checkbox::new(Bind::bound(&mut view.show_non_text)).label(words.show_non_text.clone()).enabled(can_hide).show(ui);
+            rows_of(ui, |ui| {
+                radio_column(ui, words.category_filter.clone(), format, &mut category, &rows);
+                Checkbox::new(Bind::bound(&mut view.show_non_text)).label(words.show_non_text.clone()).enabled(can_hide).show(ui);
+            });
         });
 
         Section::fixed(words.script_filter.clone()).id_salt("script").show(ui, |ui, _| {
-            Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), &scripts).show(ui);
-            Checkbox::new(Bind::bound(&mut view.script_covers)).label(words.script_covers.clone()).show(ui);
+            rows_of(ui, |ui| {
+                Select::new(words.script_filter.clone(), Bind::bound(&mut view.script), &scripts).show(ui);
+                Checkbox::new(Bind::bound(&mut view.script_covers)).label(words.script_covers.clone()).show(ui);
+            });
         });
 
         let rows = [
@@ -103,11 +107,16 @@ fn script_entries(view: &LibraryView, counts: &FacetCounts, words: &LibraryWords
     scripts
 }
 
+/// A section's rows, each a control high with no gap between them, as a list's rows stand.
+fn rows_of(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
+    Stack::new().gap(Gap::None).show(ui, |ui, _| body(ui));
+}
+
 /// A radio group named `label` of `rows`, each a value, its name and how many families it would
 /// show, the number beside the name and in the radio's description.
 fn radio_column<T: Clone + PartialEq + Send + Sync + 'static>(ui: &mut Ui, label: Label, format: &Format, current: &mut T, rows: &[(T, Label, u32)]) {
     RadioGroup::new(label, Bind::bound(current)).show(ui, |ui, _| {
-        Stack::new().show(ui, |ui, _| {
+        Stack::new().gap(Gap::None).show(ui, |ui, _| {
             for (value, name, count) in rows {
                 let count = format.integer(u64::from(*count));
                 Row::new().show(ui, |ui, _| {

@@ -73,9 +73,12 @@ fn filter_popover(ui: &mut Ui, library: &mut Library, words: &LibraryWords, open
     Popover::new(words.sort_filter.clone(), Bind::bound(&mut library.topbar.filter_open)).opened_by(opener).show(ui, |ui, _| {
         Stack::new().gap(Gap::Item).show(ui, |ui, _| {
             RadioGroup::new(words.sort.clone(), Bind::bound(&mut view.sort)).show(ui, |ui, _| {
-                Radio::new(SortBy::Name).label(words.sort_name.clone()).show(ui);
-                Radio::new(SortBy::RecentlyAdded).label(words.sort_recent.clone()).show(ui);
-                Radio::new(SortBy::Styles).label(words.sort_styles.clone()).show(ui);
+                // The choices stand as a menu's rows do, one control high with no gap.
+                Stack::new().gap(Gap::None).show(ui, |ui, _| {
+                    Radio::new(SortBy::Name).label(words.sort_name.clone()).show(ui);
+                    Radio::new(SortBy::RecentlyAdded).label(words.sort_recent.clone()).show(ui);
+                    Radio::new(SortBy::Styles).label(words.sort_styles.clone()).show(ui);
+                });
             });
             let save = Button::new(words.smart_save_search.clone()).enabled(reason.is_none());
             let save = if let Some(reason) = &reason { save.tooltip(reason.clone()) } else { save };
