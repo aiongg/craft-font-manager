@@ -155,6 +155,8 @@ struct StatesKey {
     /// The selected families, the comparison's members, whether its sheet shows, and whether a
     /// member is selected in it with others before and after it.
     compare: CompareKey,
+    /// The Glyphs tab's copy commands have a cell, and it has a character.
+    glyph: Option<bool>,
 }
 
 /// What the comparison commands' states were made from.
@@ -166,8 +168,6 @@ struct CompareKey {
     picked: bool,
     earlier: bool,
     later: bool,
-    /// The Glyphs tab's copy commands have a cell, and it has a character.
-    glyph: Option<bool>,
 }
 
 /// The command states the window hands the runtime each frame.
