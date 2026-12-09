@@ -579,6 +579,7 @@ impl Coverage {
             .iter()
             .map(|area| {
                 sum += area;
+                // design: allow(a coverage mask, not a colour: the glyph panel tints it with the theme's ink)
                 Color32::WHITE.gamma_multiply_u8((sum.abs().min(1.0) * 255.0).round() as u8)
             })
             .collect();
