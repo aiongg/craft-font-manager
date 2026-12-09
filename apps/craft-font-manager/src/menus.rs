@@ -146,7 +146,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::Activate),
         library(LibraryCommand::Deactivate),
         library(LibraryCommand::ToggleFavourite),
-        library(LibraryCommand::Compare),
+        kind(LibraryCommand::Compare, false),
         Node::Separator,
         library(LibraryCommand::DeactivateAll),
         Node::Separator,

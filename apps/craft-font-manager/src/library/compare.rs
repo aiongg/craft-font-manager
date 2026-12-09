@@ -1,28 +1,34 @@
-//! The comparison: two to six families in one text, size and colours, in a place of its own. Its
-//! members and their styles are saved in `[compare]`; the sheet shows one member per full-width
-//! band, a caption line over the text drawn at the exact size.
+//! The comparison: up to six families in one text, size and colours. Its members and their styles
+//! are saved in `[compare]`; the sheet shows one member per full-width band, a caption line over
+//! the text drawn at the exact size. Compare mode shows the sheet in the details pane beside the
+//! families, where a click on a family adds it or takes it out; Show Comparison gives the sheet
+//! a place of its own.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, ReorderKeys, Selection};
-use craft::egui::{Id, Pos2, Rect, Ui, UiBuilder};
+use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, PointerButton, ReorderKeys, Selection, SelectionChange};
+use craft::egui::{Context, Id, Pos2, Rect, Ui, UiBuilder};
 use craft::font_manager::axes::{AxesButton, AxisValues};
 use craft::i18n::{Direction, Format};
+use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{Button, ToggleButton};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{
-    Bind, CollectionEvent, Entry, Gap, Politeness, Props as _, ReorderRule, RowAlign, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
-    announce,
+    Bind, CollectionEvent, Entry, Gap, LeadSource, Politeness, Props as _, ReorderRule, RowAlign, Show as _, ShowCollection as _, ShowContainer as _,
+    Sizing, announce,
 };
 use craft::ui::layout_components::Row;
 use craft::ui::list::ThumbAspect;
+use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::primitives::{ContentPainterCx, Dashes, PaintShape, StrokeWidth, TextRun};
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::focus::{self, FocusTarget};
+use craft::ui::runtime::pointer;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{CaptionPlace, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent};
 use craft_font_library::traits::SCRIPT_LATIN;
@@ -69,7 +75,8 @@ impl Member {
 /// A change to the comparison, announced once the window has the words for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Said {
-    Started(usize),
+    ModeOn,
+    ModeOff,
     Added(usize),
     Removed(usize),
     Moved { family: FamilyKey, to: usize },
@@ -92,6 +99,20 @@ pub struct State {
     before: Option<Place>,
     /// The changes not announced yet.
     said: Vec<Said>,
+    /// Compare mode is on: the details pane shows the sheet, and a click on a family adds it or
+    /// takes it out. Not saved.
+    mode: bool,
+    /// What the last click on a family did to the comparison, which the second click of a double
+    /// click, which changes the family's activation instead, puts back.
+    clicked: Option<Click>,
+}
+
+/// What a click on a family did to the comparison.
+#[derive(Clone, Debug, PartialEq)]
+enum Click {
+    Added(FamilyKey),
+    /// The member taken out, and where it stood.
+    Removed(usize, Member),
 }
 
 impl State {
@@ -164,32 +185,80 @@ impl Library {
         keys
     }
 
-    /// Starts a comparison of `keys` in place of the one there was, and shows it. Fewer than two
-    /// families make no comparison; more than [`MOST`] are refused with a notice.
-    pub(crate) fn start_comparison(&mut self, keys: Vec<FamilyKey>) {
-        let mut members: Vec<Member> = Vec::new();
-        for family in keys {
-            if !members.iter().any(|m| m.family == family) {
-                members.push(Member::new(family));
+    /// Whether compare mode is on: a library place shows, with the sheet in the details pane.
+    pub(crate) fn comparing(&self) -> bool {
+        self.compare.mode && matches!(self.place, Place::Library(_))
+    }
+
+    /// Turns compare mode on, when it is off, and adds the families of `keys` that fit.
+    pub(crate) fn start_comparing(&mut self, keys: Vec<FamilyKey>) {
+        if !matches!(self.place, Place::Library(_)) {
+            return;
+        }
+        if !self.compare.mode {
+            self.compare.mode = true;
+            self.compare.clicked = None;
+            self.compare.said.push(Said::ModeOn);
+        }
+        self.add_to_comparison(keys);
+    }
+
+    /// Turns compare mode off; the comparison stays.
+    pub(crate) fn stop_comparing(&mut self) {
+        if self.compare.mode {
+            self.compare.mode = false;
+            self.compare.clicked = None;
+            self.compare.said.push(Said::ModeOff);
+        }
+    }
+
+    /// Turns compare mode off. Keys in the details pane go back to the families, as the pane turns
+    /// back to the details.
+    pub(crate) fn leave_comparing(&mut self, ctx: &Context) {
+        if focus::focus_in_scope(ctx, super::layout::details_pane_id()) == Some(true) {
+            focus::request(ctx, FocusTarget::Id(super::view::families_id()));
+        }
+        self.stop_comparing();
+    }
+
+    /// While comparing, a click on the family `key`, or Space on it: adds it to the comparison,
+    /// or takes it out when it is in. `click` remembers it for a double click to put back.
+    pub(crate) fn toggle_member(&mut self, key: FamilyKey, click: bool) {
+        let done = match self.compare.members.iter().position(|m| m.family == key) {
+            Some(at) => {
+                let member = self.compare.members[at].clone();
+                self.remove_from_comparison(std::slice::from_ref(&key));
+                Some(Click::Removed(at, member))
             }
+            None => {
+                let before = self.compare.members.len();
+                self.add_to_comparison(vec![key.clone()]);
+                (self.compare.members.len() > before).then_some(Click::Added(key))
+            }
+        };
+        self.compare.clicked = done.filter(|_| click);
+    }
+
+    /// The second click of a double click on `key` changes its activation: what its first click
+    /// did to the comparison is put back, unannounced.
+    pub(crate) fn undo_click(&mut self, key: &FamilyKey) {
+        let Some(click) = self.compare.clicked.take() else { return };
+        match click {
+            Click::Added(family) if family == *key => {
+                self.compare.members.retain(|m| m.family != family);
+                self.compare.prune();
+            }
+            Click::Removed(at, member) if member.family == *key => {
+                let at = at.min(self.compare.members.len());
+                self.compare.members.insert(at, member);
+            }
+            _ => return,
         }
-        if members.len() < 2 {
-            return;
-        }
-        if members.len() > MOST {
-            self.refuse_comparison();
-            return;
-        }
-        let count = members.len();
-        self.compare.members = members;
-        self.compare.selection = Selection::default();
-        self.compare.said.push(Said::Started(count));
-        self.place = Place::Compare;
         self.save_comparison();
     }
 
-    /// Adds the families of `keys` the comparison lacks, at its end. When they would take it past
-    /// [`MOST`], none is added and a notice says the limit.
+    /// Adds the families of `keys` the comparison lacks, at its end. Those that would take it past
+    /// [`MOST`] are left out, and a notice says the limit.
     pub(crate) fn add_to_comparison(&mut self, keys: Vec<FamilyKey>) {
         let mut added: Vec<Member> = Vec::new();
         for family in keys {
@@ -197,11 +266,12 @@ impl Library {
                 added.push(Member::new(family));
             }
         }
-        if added.is_empty() {
-            return;
-        }
-        if self.compare.members.len() + added.len() > MOST {
+        let room = MOST.saturating_sub(self.compare.members.len());
+        if added.len() > room {
+            added.truncate(room);
             self.refuse_comparison();
+        }
+        if added.is_empty() {
             return;
         }
         self.compare.said.push(Said::Added(added.len()));
@@ -214,9 +284,10 @@ impl Library {
         self.compare.said.push(Said::Full);
     }
 
-    /// Shows the comparison, when it has members.
+    /// Shows the comparison in its own place, when it has members; compare mode ends.
     pub(crate) fn show_comparison(&mut self) {
         if !self.compare.members.is_empty() {
+            self.stop_comparing();
             self.place = Place::Compare;
         }
     }
@@ -321,10 +392,40 @@ pub(super) fn members_id() -> Id {
     Id::unique("library-comparison")
 }
 
-/// Remembers the place shown before the comparison. Call once per frame.
+/// Remembers the place shown before the comparison, and ends compare mode away from the library's
+/// places. Call once per frame.
 pub(super) fn follow_place(library: &mut Library) {
     if library.place != Place::Compare && library.compare.before.as_ref() != Some(&library.place) {
         library.compare.before = Some(library.place.clone());
+    }
+    if library.compare.mode && !matches!(library.place, Place::Library(_)) {
+        library.stop_comparing();
+    }
+}
+
+/// While comparing, takes what the families' grid reported this pass: a plain click on a family,
+/// or Space on the lead, adds it to the comparison or takes it out.
+pub(super) fn follow_families(ctx: &Context, library: &mut Library, events: &[CollectionEvent<FamilyKey, TilePartEvent>]) {
+    if !library.comparing() {
+        return;
+    }
+    // A primary click picks as its press ends; a secondary press picks the row its menu opens on.
+    let click = pointer::press_state(ctx).release == Some(PointerButton::Primary);
+    let mut toggled: Vec<(FamilyKey, bool)> = Vec::new();
+    for event in events {
+        match event {
+            CollectionEvent::Selection { change: SelectionChange::Set(keys), by: LeadSource::Pointer, mods }
+                if click && !mods.shift && !mods.cmd && keys.len() == 1 =>
+            {
+                toggled.push((keys[0].clone(), true));
+            }
+            CollectionEvent::Picked { key, mods } if click && !mods.shift && !mods.cmd => toggled.push((key.clone(), true)),
+            CollectionEvent::Preview(key) => toggled.push((key.clone(), false)),
+            _ => {}
+        }
+    }
+    for (key, click) in toggled {
+        library.toggle_member(key, click);
     }
 }
 
@@ -334,10 +435,8 @@ pub(super) fn say(library: &mut Library, words: &LibraryWords, format: &Format) 
     for said in said {
         let count = |n: usize| (n as u64, format.integer(n as u64));
         let text = match said {
-            Said::Started(n) => {
-                let (n, shown) = count(n);
-                words.compare_started.text(n, &shown).to_string()
-            }
+            Said::ModeOn => words.compare_mode_on.as_str().to_owned(),
+            Said::ModeOff => words.compare_mode_off.as_str().to_owned(),
             Said::Added(n) => {
                 let (n, shown) = count(n);
                 words.compare_added.text(n, &shown).to_string()
@@ -527,6 +626,22 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         ui.ctx().request_repaint();
         return;
     }
+    sheet(ui, library, words, false);
+}
+
+/// Fills the details pane with the sheet while comparing. The toolbar beside it has the sample
+/// controls, so the sheet's own bar leaves them out.
+pub(super) fn show_pane(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+    if library.compare.members.is_empty() {
+        Notice::new(Tone::Neutral, words.compare_empty.clone()).layout(NoticeLayout::Centred).title(words.comparison.clone()).show(ui);
+        return;
+    }
+    sheet(ui, library, words, true);
+}
+
+/// The sheet: its controls over the members' bands, in its own place or, with `pane`, in the
+/// details pane.
+fn sheet(ui: &mut Ui, library: &mut Library, words: &LibraryWords, pane: bool) {
     let snapshot = Arc::clone(&library.snapshot);
     let members = library.compare.members.clone();
     let families: Vec<Option<&Family>> = members.iter().map(|m| snapshot.family(&m.family)).collect();
@@ -546,11 +661,16 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let saved = (library.compare.layout, library.compare.guides);
     let layouts = [Entry::new(CompareLayout::Rows, words.compare_rows.clone()), Entry::new(CompareLayout::Columns, words.compare_columns.clone())];
     Bar::new(words.compare_controls.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        super::toolbar::sample_controls(ui, words, &mut library.view, None);
+        if !pane {
+            super::toolbar::sample_controls(ui, words, &mut library.view, None);
+        }
         let id = ui.scope_id().with("compare-features");
         features_ui::control(ui, words, id, &list, &mut library.compare.features);
         Segmented::new(words.compare_layout.clone(), Bind::bound(&mut library.compare.layout), &layouts).show(ui);
         ToggleButton::new(words.compare_guides.clone(), Bind::bound(&mut library.compare.guides)).show(ui);
+        if pane {
+            Button::command(LibraryCommand::ShowComparison).show(ui);
+        }
         Button::command(LibraryCommand::ClearComparison).show(ui);
     });
     if saved != (library.compare.layout, library.compare.guides) {
@@ -661,8 +781,9 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let ctx = ui.ctx().clone();
     for event in &out.response.events {
         match event {
-            // Enter takes the keys to the details pane, which follows the lead member.
-            CollectionEvent::Activate(_) => {
+            // Enter takes the keys to the details pane, which follows the lead member; in the
+            // details pane the sheet is all there is.
+            CollectionEvent::Activate(_) if !pane => {
                 fire(&ctx, LibraryCommand::ShowDetails, FireSource::Key);
             }
             CollectionEvent::Delete(keys) => {

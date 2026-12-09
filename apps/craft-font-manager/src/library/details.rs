@@ -96,6 +96,10 @@ impl Library {
 /// Fills the details pane for the family it shows.
 pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
+    if library.comparing() {
+        super::compare::show_pane(ui, library, &words);
+        return;
+    }
     let Some(key) = library.details_family() else { return };
     let snapshot = Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(&key) else { return };

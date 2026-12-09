@@ -2,8 +2,8 @@
 //! the picture, over the sample: the tile grid has no caption place above a picture, so the tiles
 //! keep no caption of their own, and their name and detail stay their accessible name and
 //! description. The activation mark starts the line in its own colour, drawn rather than a tile
-//! badge, whose plate would dim it; the favourite star takes the line's end, where the hover
-//! actions show.
+//! badge, whose plate would dim it; the favourite star, or while comparing the family's number in
+//! the comparison, takes the line's end, where the hover actions show.
 
 use std::ops::RangeInclusive;
 
@@ -16,7 +16,7 @@ use craft::ui::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth,
 use craft::ui::runtime::env::Label;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{BadgeKind, Tile};
-use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, MarkId, MarksIndex, Snapshot};
+use craft_font_library::{ActivationIndex, FaceRecord, Family, FamilyActivity, FamilyKey, MarkId, MarksIndex, Snapshot};
 
 use super::commands::LibraryCommand;
 use super::faces::{FaceLoader, Sample, Shown, paint_line, paint_wrapped_sample, sample_face};
@@ -126,6 +126,8 @@ pub(super) struct Card<'a> {
     pub index: &'a MarksIndex,
     /// Where each family comes from.
     pub sources: &'a Sources,
+    /// The compared families, in order, while comparing; else none.
+    pub compared: &'a [FamilyKey],
 }
 
 impl<'a> Card<'a> {
@@ -167,6 +169,11 @@ impl<'a> Card<'a> {
         if favourite {
             detail.push(words.favourite_mark.as_str().to_owned());
         }
+        let compared = self.compared.iter().position(|key| *key == family.key).map(|at| self.format.integer(at as u64 + 1));
+        if let Some(at) = &compared {
+            let total = self.format.integer(self.compared.len() as u64);
+            detail.push(words.compare_place.fill(&[("at", at), ("total", &total)]).to_string());
+        }
         detail.push(tip.as_str().to_owned());
         let mut tile = Tile::new(family.name.to_string()).detail(detail.join(words.detail_join.as_str()));
 
@@ -177,7 +184,7 @@ impl<'a> Card<'a> {
             tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
         };
 
-        let caption = Caption { mark: (kind, tone), quiet, name: &family.name, file, styles, source, partly, chips, auto, favourite, card };
+        let caption = Caption { mark: (kind, tone), quiet, name: &family.name, file, styles, source, partly, chips, auto, favourite, compared, card };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
@@ -235,6 +242,8 @@ struct Caption<'a> {
     /// The automatic tags, in muted words.
     auto: Vec<&'a str>,
     favourite: bool,
+    /// The family's place in the comparison while comparing, as its numbered mark shows it.
+    compared: Option<String>,
     card: bool,
 }
 
@@ -293,9 +302,17 @@ impl Caption<'_> {
             for word in late.iter().chain(&self.auto).copied().chain(self.partly) {
                 line.text(draw, word, TypeRole::Caption, muted, gap);
             }
-            if self.favourite {
-                let side = tokens.size.icon.md;
-                let x = if rtl { rect.left() + band.inset + tight + action / 2.0 } else { rect.right() - band.inset - tight - action / 2.0 };
+            // A compared family's number takes the star's place while comparing.
+            let side = tokens.size.icon.md;
+            let x = if rtl { rect.left() + band.inset + tight + action / 2.0 } else { rect.right() - band.inset - tight - action / 2.0 };
+            if let Some(number) = &self.compared {
+                let centre = Pos2::new(x, line.centre);
+                draw.fill(&PaintShape::Circle(centre, side / 2.0), style.color(tokens.color.accent.solid));
+                let run = TextRun::new(number.as_str()).role(TypeRole::Caption).color(style.color(tokens.color.text.on_accent));
+                let layout = draw.layout(&run, f32::INFINITY);
+                let baseline = draw.line_baseline(line.centre, TypeRole::Caption);
+                draw.galley(Pos2::new(centre.x - layout.size().x / 2.0, baseline - layout.first_baseline), &layout);
+            } else if self.favourite {
                 let at = Rect::from_center_size(Pos2::new(x, line.centre), Vec2::splat(side));
                 draw.icon(at, &IconSpec::from(IconId::new("star_filled")));
             }

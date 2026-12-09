@@ -22,6 +22,8 @@ use crate::words::LibraryWords;
 pub struct Shown {
     pub sidebar: bool,
     pub details: bool,
+    /// The details pane shows the comparison.
+    pub comparing: bool,
 }
 
 /// The bodies of the two splits: the outer one puts the details pane after the rest, the inner
@@ -106,7 +108,7 @@ pub fn panes<S>(
                     ShellRegion::pane(pane)
                         .id(details_pane_id())
                         .surface(SurfaceKind::Panel)
-                        .label(words.details.clone())
+                        .label(if shown.comparing { words.comparison.clone() } else { words.details.clone() })
                         .show(ui, |ui, _| details(ui, state));
                 }
                 _ => {

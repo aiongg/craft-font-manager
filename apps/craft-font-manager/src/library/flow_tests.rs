@@ -668,7 +668,7 @@ fn typing_in_the_tester_edits_its_text_in_the_face_and_widens_its_line() {
 }
 
 #[test]
-fn compared_families_fill_their_place_up_to_the_limit_and_escape_goes_back() {
+fn compared_families_fill_the_comparison_up_to_the_limit_and_its_place_closes_onto_the_one_before() {
     let (fonts, ledger) = (temp_folder("compare"), temp_folder("compare-ledger"));
     std::fs::write(fonts.0.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
@@ -685,17 +685,14 @@ fn compared_families_fill_their_place_up_to_the_limit_and_escape_goes_back() {
     };
     fx.settle();
 
-    // Compare: the comparison's place shows each of the three.
+    // Compare turns compare mode on with the three selected.
     shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Compare, FireSource::Menu);
     fx.settle();
     {
         let held = shared.borrow();
         let library = held.as_ref().expect("open");
-        assert_eq!(library.place, Place::Compare);
+        assert!(library.comparing());
         assert_eq!(library.compare.members().len(), 3);
-    }
-    for name in &names {
-        assert!(on_screen(&fx, name), "{name} is in the comparison: {:?}", seen(&fx));
     }
 
     // Three more fill it; a seventh is refused with a notice, and the six stay saved.
@@ -704,7 +701,7 @@ fn compared_families_fill_their_place_up_to_the_limit_and_escape_goes_back() {
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
         library.menu_target = Some(Target::Families(keys));
-        library.run(fx.ctx(), LibraryCommand::AddToComparison, FireSource::Menu);
+        library.run(fx.ctx(), LibraryCommand::CompareFamilies, FireSource::Menu);
     };
     add(&mut fx, vec![ghost("Fourth"), ghost("Fifth"), ghost("Sixth")]);
     fx.settle();
@@ -719,10 +716,119 @@ fn compared_families_fill_their_place_up_to_the_limit_and_escape_goes_back() {
         assert_eq!(library.settings.lock().get().compare.members.len(), compare::MOST);
     }
 
-    // Escape closes the comparison onto the place shown before it.
+    // Show Comparison gives the comparison its own place and ends compare mode.
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ShowComparison, FireSource::Menu);
+    fx.settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").place, Place::Compare);
+    for name in &names {
+        assert!(on_screen(&fx, name), "{name} is in the comparison: {:?}", seen(&fx));
+    }
+
+    // Escape closes the comparison onto the place shown before it, out of compare mode.
     shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseComparison, FireSource::Key);
     fx.settle();
-    assert_eq!(shared.borrow().as_ref().expect("open").place, before);
+    let held = shared.borrow();
+    let library = held.as_ref().expect("open");
+    assert_eq!(library.place, before);
+    assert!(!library.comparing(), "compare mode ended with the comparison's own place");
+}
+
+/// The family list's tile whose accessible name starts with `name` and a comma.
+fn family_tile(fx: &Fixture, name: &str) -> craft::ui::testing::Target {
+    let tree = fx.tree();
+    let list = tree.bounds_of(NodeKey::of(view::families_id())).expect("the families show");
+    let prefix = format!("{name}, ");
+    let node = tree.keys().into_iter().find(|&key| {
+        tree.name_of(key).is_some_and(|named| named.starts_with(&prefix)) && tree.bounds_of(key).is_some_and(|rect| list.contains_rect(rect))
+    });
+    node.and_then(|node| fx.target(node)).unwrap_or_else(|| panic!("{name}'s tile is in the list"))
+}
+
+/// The names of the tiles the comparison's sheet shows.
+fn sheet_names(fx: &Fixture) -> Vec<String> {
+    let tree = fx.tree();
+    let Some(sheet) = tree.bounds_of(NodeKey::of(compare::members_id())) else { return Vec::new() };
+    let inside = |key| tree.bounds_of(key).is_some_and(|rect| sheet.contains_rect(rect) && rect != sheet);
+    tree.keys().into_iter().filter(|&key| inside(key)).filter_map(|key| tree.name_of(key).map(str::to_owned)).collect()
+}
+
+#[test]
+fn in_compare_mode_clicks_put_families_in_the_comparison_beside_the_list_and_take_them_out_and_escape_leaves() {
+    let (fonts, ledger) = (temp_folder("compare-mode"), temp_folder("compare-mode-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let (hack, ubuntu) = {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        (family(library, "Hack"), family(library, "Ubuntu"))
+    };
+    let members =
+        |shared: &Shared| -> Vec<FamilyKey> { shared.borrow().as_ref().expect("open").compare.members().iter().map(|m| m.family.clone()).collect() };
+    let on_list = |fx: &Fixture| fx.focused_stop().is_some_and(|(id, _)| id == view::families_id());
+
+    // The toolbar's Compare button turns compare mode on; with nothing selected the comparison is empty.
+    let toggle = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some("Compare") && tree.role_of(key) != Some(Role::MENU_ITEM));
+        node.and_then(|node| fx.target(node)).expect("the toolbar has the Compare button")
+    };
+    fx.click(&toggle).settle();
+    run_fired(&mut fx, &shared);
+    assert!(shared.borrow().as_ref().expect("open").comparing(), "the button turns compare mode on");
+    assert!(members(&shared).is_empty());
+
+    fx.click(&family_tile(&fx, "Hack")).settle();
+    run_fired(&mut fx, &shared);
+    fx.click(&family_tile(&fx, "Ubuntu")).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(members(&shared), [hack.clone(), ubuntu.clone()], "each click adds its family");
+    let sheet = sheet_names(&fx);
+    for name in ["Hack, ", "Ubuntu, "] {
+        assert!(sheet.iter().any(|shown| shown.starts_with(name)), "the pane beside the list shows {name}: {sheet:?}");
+    }
+
+    fx.click(&family_tile(&fx, "Hack")).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(members(&shared), std::slice::from_ref(&ubuntu), "a click on a member takes it out");
+    assert!(fake.registered().is_empty(), "single clicks activate nothing");
+    assert!(on_list(&fx), "the keys stay on the families");
+
+    // Escape is Close Comparison's key; the window here has no keymap, so the command runs as the key
+    // would fire it.
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseComparison, FireSource::Key);
+    fx.settle();
+    {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        assert!(!library.comparing(), "Escape leaves compare mode");
+        assert!(!library.panes_shown().comparing, "the details pane shows the details again");
+    }
+    assert_eq!(members(&shared), [ubuntu], "the comparison stays");
+    assert!(on_list(&fx), "and the keys stay on the families");
+}
+
+#[test]
+fn compare_in_a_family_s_menu_turns_compare_mode_on_with_that_family() {
+    let (fonts, ledger) = (temp_folder("compare-menu"), temp_folder("compare-menu-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let hack = family(shared.borrow().as_ref().expect("open"), "Hack");
+
+    fx.advance(1.0);
+    let at = family_tile(&fx, "Hack").center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let item = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some("Compare") && tree.role_of(key) == Some(Role::MENU_ITEM));
+        node.and_then(|node| fx.target(node)).unwrap_or_else(|| panic!("the family menu has Compare: {:?}", seen(&fx)))
+    };
+    fx.click(&item).settle();
+    run_fired(&mut fx, &shared);
+    let held = shared.borrow();
+    let library = held.as_ref().expect("open");
+    assert!(library.comparing(), "Compare turns compare mode on");
+    assert_eq!(library.compare.members().iter().map(|m| &m.family).collect::<Vec<_>>(), [&hack], "with the family the menu was on");
 }
 
 /// Settles `fx` until `done` or the read wait runs out.
