@@ -61,6 +61,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
                 centred(ui, notice);
             }
             Place::Library(_) => families(ui, library, &words),
+            Place::Compare => super::compare::show(ui, library, &words),
         }
     });
 }
@@ -100,6 +101,7 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
             Problem::NotFolders => words.not_folders.as_str().to_owned(),
             Problem::Change(e) => words.change_failed.fill(&[("error", &why(e))]).to_string(),
             Problem::Recovery(e) => words.recovery_failed.fill(&[("error", &why(e))]).to_string(),
+            Problem::ComparisonFull => super::compare::full_text(words, env.format()),
         };
         if Notice::new(Tone::Bad, message).layout(NoticeLayout::Bar).dismiss().show(ui).dismissed {
             library.ask(Action::Dismiss);
@@ -193,7 +195,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     let mut factor = before;
     let shown = match &library.place {
         Place::Library(shown) => shown.clone(),
-        Place::Source(_) => View::All,
+        Place::Source(_) | Place::Compare => View::All,
     };
     if families.is_empty() {
         if library.shown != (0, 0) {

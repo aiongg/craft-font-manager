@@ -12,6 +12,7 @@ use craft::ui::runtime::focus::{self, FocusTarget};
 use super::activation::{Change, Target};
 use craft_font_activation::Request as ActivationRequest;
 
+use super::compare::MOST;
 use super::marks_ui::{self, Request};
 use super::smart_ui::Ask;
 use super::view::{SIZE_STEP, SIZES};
@@ -93,6 +94,31 @@ pub enum LibraryCommand {
     /// Show the About window.
     #[command(label = "About Craft Font Manager", icon = "info")]
     About,
+    // The comparison.
+    /// Compare the selected families, or the families a family menu was opened on.
+    #[command(label = "Compare", icon = "font_similar")]
+    Compare,
+    /// Add the selected families, or the families a family menu was opened on, to the comparison.
+    #[command(label = "Add to Comparison", icon = "plus")]
+    AddToComparison,
+    /// Show the comparison.
+    #[command(label = "Show Comparison", icon = "font_similar")]
+    ShowComparison,
+    /// Take the selected members, or the member a tile's action was on, out of the comparison.
+    #[command(label = "Remove from Comparison", icon = "close")]
+    RemoveFromComparison,
+    /// Move the comparison's lead member one place earlier.
+    #[command(label = "Move Earlier in Comparison", icon = "arrow_up")]
+    MoveEarlierInComparison,
+    /// Move the comparison's lead member one place later.
+    #[command(label = "Move Later in Comparison", icon = "arrow_down")]
+    MoveLaterInComparison,
+    /// Empty the comparison; its place leaves the sidebar.
+    #[command(label = "Clear Comparison", icon = "close")]
+    ClearComparison,
+    /// Go back from the comparison to the place shown before it.
+    #[command(label = "Close Comparison", icon = "chevron_left", default = "Escape")]
+    CloseComparison,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -101,6 +127,10 @@ struct StatesKey {
     writable: bool,
     in_library: bool,
     selected: bool,
+    /// The place shows samples: a library view or the comparison.
+    samples: bool,
+    /// The details pane has a family to show.
+    lead: bool,
     sidebar_shown: bool,
     details_shown: bool,
     /// The sample size and text are their defaults.
@@ -113,6 +143,20 @@ struct StatesKey {
     failed: bool,
     /// Why activation can't be changed.
     refused: Option<String>,
+    /// The selected families, the comparison's members, whether its sheet shows, and whether a
+    /// member is selected in it with others before and after it.
+    compare: CompareKey,
+}
+
+/// What the comparison commands' states were made from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompareKey {
+    selected: usize,
+    members: usize,
+    shown: bool,
+    picked: bool,
+    earlier: bool,
+    later: bool,
 }
 
 /// The command states the window hands the runtime each frame.
@@ -134,6 +178,8 @@ impl Commands {
             writable: library.marks().read_only().is_none(),
             in_library: matches!(library.place, Place::Library(_)),
             selected: !library.selection.items.is_empty(),
+            samples: library.shows_samples(),
+            lead: library.shown_lead().is_some(),
             sidebar_shown: library.sidebar_shown(),
             details_shown: library.details_family().is_some(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
@@ -142,6 +188,18 @@ impl Commands {
             missing: library.activation_ui.has_missing(),
             failed: library.activation_ui.has_failed(),
             refused: library.activation.refused(words).map(|why| why.as_str().to_owned()),
+            compare: {
+                let compare = &library.compare;
+                let at = compare.lead_at();
+                CompareKey {
+                    selected: library.selection.items.len(),
+                    members: compare.members().len(),
+                    shown: library.place == Place::Compare,
+                    picked: !compare.selection.items.is_empty(),
+                    earlier: at.is_some_and(|at| at > 0),
+                    later: at.is_some_and(|at| at + 1 < compare.members().len()),
+                }
+            },
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -158,13 +216,13 @@ impl Commands {
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
-            states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.in_library && key.selected));
+            states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown));
-            states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.in_library && !key.preview_default));
+            states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
             states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
             states.set(LibraryCommand::ShowTiles, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::Tiles));
-            states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.in_library && key.zoom.0));
-            states.set(LibraryCommand::ZoomOut, CommandState::new().enabled(key.in_library && key.zoom.1));
+            states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.samples && key.zoom.0));
+            states.set(LibraryCommand::ZoomOut, CommandState::new().enabled(key.samples && key.zoom.1));
             states.set(LibraryCommand::ForgetMissing, CommandState::new().enabled(key.missing));
             states.set(LibraryCommand::RetryActivation, CommandState::new().enabled(key.failed));
             // A context menu gives these a target of its own, so they don't wait for a selection.
@@ -175,6 +233,20 @@ impl Commands {
             for command in [LibraryCommand::Activate, LibraryCommand::Deactivate, LibraryCommand::ToggleActive, LibraryCommand::DeactivateAll] {
                 states.set(command, activation.clone());
             }
+            let compare = &key.compare;
+            let fits = compare.selected <= MOST;
+            let start = CommandState::new().enabled(key.in_library && compare.selected >= 2 && fits);
+            states.set(
+                LibraryCommand::Compare,
+                if fits { start } else { start.hint(words.compare_full.fill(&[("most", &MOST.to_string())]).to_string()) },
+            );
+            states.set(LibraryCommand::AddToComparison, CommandState::new().enabled(key.in_library && key.selected && compare.members > 0));
+            states.set(LibraryCommand::ShowComparison, CommandState::new().enabled(compare.members > 0 && !compare.shown));
+            states.set(LibraryCommand::RemoveFromComparison, CommandState::new().enabled(compare.shown && compare.picked));
+            states.set(LibraryCommand::MoveEarlierInComparison, CommandState::new().enabled(compare.shown && compare.earlier));
+            states.set(LibraryCommand::MoveLaterInComparison, CommandState::new().enabled(compare.shown && compare.later));
+            states.set(LibraryCommand::ClearComparison, CommandState::new().enabled(compare.members > 0));
+            states.set(LibraryCommand::CloseComparison, CommandState::new().enabled(compare.shown));
         });
     }
 }
@@ -191,6 +263,8 @@ impl Library {
                 Place::Library(_) => {
                     focus::request(ctx, FocusTarget::Id(super::topbar::search_id()));
                 }
+                // The search field filters the library's views; the comparison has none to filter.
+                Place::Compare => {}
             },
             LibraryCommand::ToggleFavourite => {
                 let faces = super::view::faces_of(&self.snapshot, &self.selection.items);
@@ -222,7 +296,7 @@ impl Library {
                 self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
             }
             LibraryCommand::ShowDetails => self.show_details(source == FireSource::Menu),
-            LibraryCommand::CloseDetails => self.details.closed_on = self.selection_lead(),
+            LibraryCommand::CloseDetails => self.details.closed_on = self.shown_lead(),
             LibraryCommand::ResetPreview => {
                 self.view.size = SAMPLE_SIZE;
                 self.view.sample.clear();
@@ -238,6 +312,28 @@ impl Library {
                 self.save_view();
             }
             LibraryCommand::About => self.ask(Action::About),
+            LibraryCommand::Compare => {
+                let keys = self.compare_target(source);
+                self.start_comparison(keys);
+            }
+            LibraryCommand::AddToComparison => {
+                let keys = self.compare_target(source);
+                self.add_to_comparison(keys);
+            }
+            LibraryCommand::ShowComparison => self.show_comparison(),
+            LibraryCommand::RemoveFromComparison => {
+                let menu = if source == FireSource::Menu { self.menu_target.take() } else { None };
+                let keys = match menu {
+                    Some(Target::Families(keys)) => keys,
+                    _ => self.compare.selection.items.clone(),
+                };
+                self.remove_from_comparison(&keys);
+            }
+            LibraryCommand::MoveEarlierInComparison | LibraryCommand::MoveLaterInComparison => {
+                self.step_lead_member(command == LibraryCommand::MoveLaterInComparison);
+            }
+            LibraryCommand::ClearComparison => self.clear_comparison(),
+            LibraryCommand::CloseComparison => self.close_comparison(),
         }
     }
 }

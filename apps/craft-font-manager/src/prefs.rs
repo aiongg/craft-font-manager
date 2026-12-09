@@ -28,6 +28,8 @@ pub struct Prefs {
     pub details: DetailsPrefs,
     /// The Tester tab's text, size and alignment.
     pub tester: TesterPrefs,
+    /// The families being compared.
+    pub compare: ComparePrefs,
 }
 
 /// The library sidebar: `[sidebar]`.
@@ -91,6 +93,35 @@ impl Default for TesterPrefs {
     fn default() -> Self {
         TesterPrefs { text: None, size: SAMPLE_SIZE, align: SampleAlign::default() }
     }
+}
+
+/// The comparison: `[compare]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComparePrefs {
+    /// The families compared, in the sheet's order.
+    pub members: Vec<CompareMember>,
+    /// How the sheet lays out its members.
+    pub layout: CompareLayout,
+}
+
+/// A family in the comparison: `[[compare.members]]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompareMember {
+    /// The family's key, its folded name.
+    pub family: String,
+    /// The style shown; none shows the family's sample face.
+    pub style: Option<String>,
+}
+
+/// How the comparison sheet lays out its members.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CompareLayout {
+    /// One member per full-width band, the text on one line at the exact size.
+    #[default]
+    Rows,
 }
 
 /// What the app does with active fonts: `[activation]`.

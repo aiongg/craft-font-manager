@@ -483,6 +483,18 @@ craft::ui::words! {
         // Details: the Tester tab.
         tester_style: "fontLibrary.testerStyle" = "Style";
         tester_reset: "fontLibrary.testerReset" = "Reset Text";
+        // The comparison.
+        comparison: "fontLibrary.comparison" = "Comparison";
+        compare_controls: "fontLibrary.compareControls" = "Comparison controls";
+        compare_member: template "fontLibrary.compareMember" = "{family}, {style}";
+        compare_style: template "fontLibrary.compareStyle" = "Style of {family}";
+        compare_remove_member: template "fontLibrary.compareRemoveMember" = "Remove {family} from the comparison";
+        compare_full: template "fontLibrary.compareFull" = "A comparison holds at most {most} families.";
+        compare_started: count "fontLibrary.compareStarted" = "Comparing {n} family" | "Comparing {n} families";
+        compare_added: count "fontLibrary.compareAdded" = "{n} family added to the comparison" | "{n} families added to the comparison";
+        compare_removed: count "fontLibrary.compareRemoved" = "{n} family removed from the comparison" | "{n} families removed from the comparison";
+        compare_moved: template "fontLibrary.compareMoved" = "{family} moved to place {at} of {total}";
+        compare_cleared: "fontLibrary.compareCleared" = "Comparison cleared";
     }
 }
 

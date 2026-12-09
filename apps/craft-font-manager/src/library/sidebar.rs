@@ -50,6 +50,8 @@ pub enum Row {
     View(View),
     /// A source the Fonts panel shows.
     Source(Source),
+    /// The comparison.
+    Compare,
 }
 
 /// What the sidebar keeps between frames.
@@ -127,6 +129,7 @@ fn row_of(place: &Place) -> Row {
     match place {
         Place::Library(view) => Row::View(view.clone()),
         Place::Source(source) => Row::Source(*source),
+        Place::Compare => Row::Compare,
     }
 }
 
@@ -159,6 +162,12 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
         (View::NeedsAttention, &words.attention_view),
     ] {
         rows.push(view(view_, label.clone(), 0));
+    }
+    // The comparison's place shows while it has members.
+    let compared = library.compare.members().len();
+    if compared > 0 {
+        let count = Some(compared as u32);
+        rows.push(Entry { key: Row::Compare, label: words.comparison.clone(), depth: 0, group: false, count, unavailable: false });
     }
 
     // An empty section stays open and shows one hint row in place of its items.
@@ -355,6 +364,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                     }
                 });
             }
+            Some(Row::Compare) => {
+                Menu::context(words.comparison.clone(), &out.response).show(ui, |ui, _| {
+                    MenuItem::command(LibraryCommand::ClearComparison).show(ui);
+                });
+            }
             Some(Row::Head(Head::SmartFilters)) => {
                 Menu::context(words.smart_menu.clone(), &out.response).show(ui, |ui, _| {
                     MenuItem::command(LibraryCommand::NewSmartFilter).show(ui);
@@ -390,6 +404,7 @@ fn place_of(row: &Row) -> Option<Place> {
         Row::Head(_) | Row::Hint(_) => None,
         Row::View(view) => Some(Place::Library(view.clone())),
         Row::Source(source) => Some(Place::Source(*source)),
+        Row::Compare => Some(Place::Compare),
     }
 }
 

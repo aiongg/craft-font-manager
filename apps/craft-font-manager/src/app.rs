@@ -23,7 +23,7 @@ use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
 
 use crate::fonts::FontsView;
 use crate::library::commands::{Commands, LibraryCommand};
-use crate::library::{self, Library, Place};
+use crate::library::{self, Library};
 use crate::look::SuiteLook;
 use crate::menus::Menus;
 use crate::prefs::{self, Prefs};
@@ -132,7 +132,7 @@ impl ShellApp for FontManager {
         let cancel = env.words::<CommonWords>().cancel.clone();
         let focused = ui.ctx().input(|input| input.focused);
         self.views.library.sync(focused);
-        let in_library = matches!(self.views.library.place, Place::Library(_));
+        let in_library = self.views.library.shows_samples();
         self.menus.frame(ui);
         let settings = &self.settings;
         let menus = &self.menus;
