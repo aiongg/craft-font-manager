@@ -15,7 +15,7 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::TypeRole;
 use craft_font_library::{FaceFlags, FaceRecord, Family, FamilyKey, Snapshot};
 
-use super::panel::{self, Drawn, Look};
+use super::panel::{self, Choice, Drawn, Look};
 use crate::library::faces::sample_face;
 use crate::library::facts_cache::Facts;
 use crate::library::features_ui::SampleFaces;
@@ -131,7 +131,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     panel::tab(
         ui,
         &mut (&mut *preview, &mut prefs),
-        |ui, (preview, prefs)| sample_card(ui, &shown, prefs, &preview.coords, &mut style),
+        |ui, (preview, prefs), wide| sample_card(ui, &shown, wide, prefs, &preview.coords, &mut style),
         |ui, (preview, _), sizing| {
             // In two columns the axes scroll on their own; a narrow tab scrolls as a whole.
             let stack = Stack::new().sizing(sizing).gap(Gap::Item);
@@ -168,19 +168,16 @@ fn sliders(ui: &mut Ui, words: &LibraryWords, face: &FaceRecord, axes: &[FontAxi
     }
 }
 
-/// The sample card: the sample's choices, and the sample at the values of `coords`, as tall as
-/// its text. `style` draws the file picker.
-fn sample_card(ui: &mut Ui, shown: &Shown<'_>, prefs: &mut VariablePrefs, coords: &BTreeMap<Tag, f32>, style: &mut impl FnMut(&mut Ui)) {
+/// The sample card: the sample's choices, and the sample at the values of `coords`. `style` draws
+/// the file picker.
+fn sample_card(ui: &mut Ui, shown: &Shown<'_>, wide: bool, prefs: &mut VariablePrefs, coords: &BTreeMap<Tag, f32>, style: &mut impl FnMut(&mut Ui)) {
     let words = shown.words;
-    panel::card(ui, |ui| {
-        let sources = [
-            Entry::new(VariableSample::Sample, words.variable_sample_text.clone()),
-            Entry::new(VariableSample::Text, words.features_your_text.clone()),
-        ];
-        panel::controls(ui, words, &sources, &mut prefs.sample, &mut prefs.size, style);
-        let current: Vec<(Tag, f32)> = coords.iter().map(|(&tag, &value)| (tag, value)).collect();
-        panel::sample(ui, &shown.drawn, Look { features: &shown.features, coords: &current }, prefs.size);
-    });
+    let sources =
+        [Entry::new(VariableSample::Sample, words.variable_sample_text.clone()), Entry::new(VariableSample::Text, words.features_your_text.clone())];
+    let current: Vec<(Tag, f32)> = coords.iter().map(|(&tag, &value)| (tag, value)).collect();
+    let look = Look { features: &shown.features, coords: &current };
+    let choice = Choice { sources: &sources, source: &mut prefs.sample, size: &mut prefs.size };
+    panel::sample_card(ui, words, wide, choice, style, &shown.drawn, look);
 }
 
 /// The sample at `points` at the axes' defaults and at the values of `coords`, side by side.
