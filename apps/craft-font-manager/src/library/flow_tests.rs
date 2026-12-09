@@ -38,7 +38,7 @@ use crate::words::LibraryWords;
 const READ_WAIT: Duration = Duration::from_secs(20);
 
 /// A folder of its own under the system's temporary folder, removed when dropped.
-pub(super) struct TempFolder(PathBuf);
+pub(super) struct TempFolder(pub(super) PathBuf);
 
 impl Drop for TempFolder {
     fn drop(&mut self) {

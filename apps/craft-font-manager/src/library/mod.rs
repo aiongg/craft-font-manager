@@ -54,8 +54,10 @@ use folders::FolderNode;
 
 /// The purpose the folder picker remembers its last folder under.
 const PICK_PURPOSE: &str = "library-folder";
-/// How often the window looks whether the installed fonts' first scan has ended.
-const INSTALLED_WAIT: Duration = Duration::from_millis(250);
+/// How often the window looks whether the installed fonts' first scan has ended, at first and
+/// after `INSTALLED_QUICK`, when the scan is a long one.
+const INSTALLED_WAIT: (Duration, Duration) = (Duration::from_millis(250), Duration::from_secs(1));
+const INSTALLED_QUICK: Duration = Duration::from_secs(10);
 
 /// What the window's body shows: a view of the library, the Fonts panel's catalogue, or the
 /// comparison.
@@ -345,7 +347,8 @@ impl Library {
             self.service.set_installed(files);
         } else if !self.installed.ready() {
             // Nothing wakes the window when the catalog's first scan ends.
-            self.repaint.request_repaint_after(INSTALLED_WAIT);
+            let wait = if self.installed.since().elapsed() < INSTALLED_QUICK { INSTALLED_WAIT.0 } else { INSTALLED_WAIT.1 };
+            self.repaint.request_repaint_after(wait);
         }
         let library = self.service.library_snapshot();
         self.snapshot = self.service.snapshot();

@@ -897,7 +897,8 @@ impl RuleCx<'_> {
             Field::Added => {
                 let compare = compare_op(&rule.op)?;
                 let day = self.day(value).ok_or(Problem::BadValue)?;
-                Ok(by_facet(&|f| compare(f.added, day)))
+                // A family only the system has was never added: Recent leaves it out too.
+                Ok(by_facet(&|f| f.origins != Origins::SYSTEM && compare(f.added_own, day)))
             }
             Field::Tag | Field::Collection => {
                 let negate = has_op(&rule.op)?;

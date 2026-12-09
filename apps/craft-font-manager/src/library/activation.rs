@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use craft::font_catalog::Source;
 use craft::font_catalog::{Catalog, FontEnv, font_store_dir};
@@ -103,23 +104,24 @@ impl Setup {
             link_dir: self.link_dir.clone(),
             ledger: self.scratch.is_none().then(|| LedgerStore::new(&self.dir)),
             seen: None,
-            sent: Vec::new(),
+            since: Instant::now(),
         }
     }
 }
 
 /// The fonts installed on the system and in the font store, as the library service reads them:
-/// every installed file outside the library's folders and outside what activation put in place.
+/// every installed file outside what activation put in place. The service sets aside the files in
+/// the library's folders itself, so removing a folder needs no new list.
 pub struct InstalledFonts {
     catalog: Arc<Catalog>,
     places: Places,
     link_dir: Option<PathBuf>,
     /// The activation ledger, whose files are the library's own.
     ledger: Option<LedgerStore>,
-    /// The catalog generation and library folders the list was last made for.
+    /// The catalog generation and library folders the list was last sent for.
     seen: Option<(u64, Vec<PathBuf>)>,
-    /// The list last sent.
-    sent: Vec<(PathBuf, Origin)>,
+    /// When the catalog's first scan was asked for.
+    since: Instant,
 }
 
 impl InstalledFonts {
@@ -128,9 +130,16 @@ impl InstalledFonts {
         self.catalog.is_ready()
     }
 
+    /// When the catalog's first scan was asked for.
+    pub fn since(&self) -> Instant {
+        self.since
+    }
+
     /// The installed files and where each came from, when the catalog's first scan is done and
-    /// the catalog or the library folders `roots` changed since the last list, and the list with
-    /// them; `None` while there is nothing new to send.
+    /// the catalog or the library folders `roots` changed since the last list; `None` while there
+    /// is nothing new to send. The first list goes out even when empty, so it clears the cached
+    /// one, and an unchanged list goes out again when the catalog moved: the service looks at
+    /// each file again, and reads one rewritten in place.
     pub fn changed(&mut self, roots: &[PathBuf]) -> Option<Vec<(PathBuf, Origin)>> {
         if !self.catalog.is_ready() {
             return None;
@@ -150,17 +159,13 @@ impl InstalledFonts {
                 Source::System => Origin::System,
                 _ => continue,
             };
-            let ours = roots.iter().chain(&self.link_dir).any(|dir| path.starts_with(dir)) || own.contains(&path);
+            let ours = self.link_dir.as_ref().is_some_and(|dir| path.starts_with(dir)) || own.contains(&path);
             if !ours {
                 files.push((path, origin));
             }
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
         files.dedup_by(|a, b| a.0 == b.0);
-        if files == self.sent {
-            return None;
-        }
-        self.sent = files.clone();
         Some(files)
     }
 
@@ -503,4 +508,32 @@ fn faces_in(snapshot: &Snapshot, path: &Path) -> Vec<FaceId> {
         .filter(|face| snapshot.copies(face).iter().any(|copy| snapshot.files.get(copy.file as usize).is_some_and(|f| f.key.path.starts_with(path))))
         .map(|face| face.id)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
+
+    use super::{Disabled, Setup};
+    use crate::library::flow_tests::temp_folder;
+
+    #[test]
+    fn the_installed_list_goes_out_first_even_empty_and_again_once_a_file_changes_in_place() {
+        let (ledger, system) = (temp_folder("installed-list-ledger"), temp_folder("installed-list-system"));
+        let mut none = Setup::with_installed(Box::new(Disabled), ledger.0.clone(), Vec::new()).installed_fonts();
+        none.catalog.rescan();
+        assert_eq!(none.changed(&[]), Some(Vec::new()), "an empty first list clears the cached one");
+
+        let file = system.0.join("Installed.ttf");
+        std::fs::write(&file, HACK_REGULAR).expect("an installed font is written");
+        let mut fonts = Setup::with_installed(Box::new(Disabled), ledger.0.clone(), vec![file.clone()]).installed_fonts();
+        fonts.catalog.rescan();
+        let first = fonts.changed(&[]).expect("the first list goes out");
+        assert!(first.iter().any(|(path, _)| *path == file), "the list holds the installed file: {first:?}");
+        assert_eq!(fonts.changed(&[]), None, "nothing moved, nothing goes out");
+
+        std::fs::write(&file, UBUNTU_LIGHT).expect("the installed font is rewritten in place");
+        fonts.catalog.rescan();
+        assert_eq!(fonts.changed(&[]), Some(first), "the same list goes out again, so the file is read again");
+    }
 }

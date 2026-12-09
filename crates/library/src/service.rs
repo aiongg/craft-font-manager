@@ -39,6 +39,9 @@ const MAX_HINT_DELAY: Duration = Duration::from_secs(2);
 const SETTLING: Duration = Duration::from_secs(5);
 /// How often a long scan publishes what it has read so far.
 const PARTIAL_PUBLISH: Duration = Duration::from_secs(1);
+/// How often it does while it reads only installed fonts: each publish rebuilds the views over
+/// every family, and the installed fonts only fill in faces already listed.
+const PARTIAL_PUBLISH_INSTALLED: Duration = Duration::from_secs(5);
 /// How often a long scan reports its progress.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 /// How long the worker analyzes files before it looks for messages again.
@@ -358,8 +361,8 @@ impl Worker {
         self.save();
     }
 
-    /// Analyzes the files waiting for it, for one slice of time; publishes what it found once a
-    /// second and when the last one is done.
+    /// Analyzes the files waiting for it, for one slice of time; publishes what it found now and
+    /// then, and when the last one is done.
     fn analyze_some(&mut self) {
         if !self.analyzing() {
             return;
@@ -376,7 +379,8 @@ impl Worker {
                 self.cache_behind();
             }
         }
-        if !self.analyzing() || self.published_at.elapsed() >= PARTIAL_PUBLISH {
+        let every = if self.to_analyze.is_empty() { PARTIAL_PUBLISH_INSTALLED } else { PARTIAL_PUBLISH };
+        if !self.analyzing() || self.published_at.elapsed() >= every {
             self.publish();
         }
     }
