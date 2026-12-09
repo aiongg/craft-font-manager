@@ -1,7 +1,6 @@
 //! Sample text: the text a family shows, chosen from the scripts it covers, and the preview toolbar's
 //! presets.
 
-use craft::i18n::{Direction, base_direction};
 use craft_font_library::traits::{SCRIPT_EMOJI, SCRIPT_LATIN, script_codes};
 
 use crate::prefs::LibraryView;
@@ -35,20 +34,43 @@ const BY_SCRIPT: &[(&str, &str)] = &[
 /// The right-to-left scripts with a sentence, in the order a family's sample prefers them.
 const RTL_SCRIPTS: &[&str] = &["Arab", "Hebr"];
 
+/// The scripts written right to left, by ISO 15924 code.
+const RTL_CODES: &[&str] = &["Adlm", "Arab", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"];
+
 /// The view's choices that change which sentence a family shows.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Pick<'a> {
-    /// Families that cover a right-to-left script show its sentence.
+pub struct Pick {
+    /// With an empty sample text, families that cover a right-to-left script show its sentence.
     pub rtl: bool,
-    /// An ISO 15924 script code; every family shows that script's sentence. Empty: none chosen.
-    pub script: &'a str,
 }
 
-impl<'a> Pick<'a> {
+impl Pick {
     /// What `view` chose.
-    pub fn of(view: &'a LibraryView) -> Self {
-        Pick { rtl: view.rtl, script: &view.filters.language }
+    pub fn of(view: &LibraryView) -> Self {
+        Pick { rtl: view.rtl }
     }
+}
+
+/// Whether `text` is one of the presets: the sentence, alphabet or numerals, or a script's
+/// sentence. A language choice replaces a preset, never text the user typed.
+pub fn is_preset(text: &str) -> bool {
+    [PANGRAM, ALPHABET, NUMERALS].contains(&text) || BY_SCRIPT.iter().any(|(_, sentence)| *sentence == text)
+}
+
+/// The sample text and reading direction choosing the language `code` (an ISO 15924 script code,
+/// any case; empty for any language) gives when the sample text is `text`: the script's sentence
+/// in place of an empty text or a preset, and right to left for a right-to-left script. Any
+/// language, or a script without a sentence, takes a preset away, so each family shows its own
+/// sample.
+pub fn for_language(code: &str, text: &str) -> (String, bool) {
+    let code = code.trim();
+    let rtl = RTL_CODES.iter().any(|rtl| rtl.eq_ignore_ascii_case(code));
+    let replaceable = text.is_empty() || is_preset(text);
+    if !replaceable {
+        return (text.to_owned(), rtl);
+    }
+    let sentence = if code.eq_ignore_ascii_case("Latn") { Some(PANGRAM) } else { for_script(code) };
+    (sentence.unwrap_or_default().to_owned(), rtl)
 }
 
 /// The scripts the Samples menu offers a sentence for, in the order of its list.
@@ -61,31 +83,30 @@ pub fn for_script(script: &str) -> Option<&'static str> {
 
 /// The sample of a family that covers the script set `scripts` (bits of
 /// `craft_font_library::traits`) and maps the characters `own` (its own-character sample, empty
-/// when it has none), when the sample text is `text`: `text` (or the pangram while it is empty)
-/// for a family with Latin or whose scripts are not known yet, else a sentence in the first of its
-/// scripts there is one for, else `own`, so a sample never comes out as boxes. A script `pick`ed
-/// gives its sentence to every family; with `pick.rtl`, a family that covers a right-to-left script
-/// gives that script's sentence unless `text` already reads right to left.
-pub fn for_family<'a>(text: &'a str, scripts: u128, own: &'a str, pick: Pick<'_>) -> &'a str {
-    if let Some(sentence) = for_script(pick.script) {
-        return sentence;
+/// when it has none), when the sample text is `text`: `text` whenever it is not empty, since the
+/// families that can't show it are left out or shown dimmed. With an empty text, its own sample:
+/// the pangram for a family with Latin or whose scripts are not known yet, else a sentence in the
+/// first of its scripts there is one for, else `own`, so a sample never comes out as boxes; with
+/// `pick.rtl`, a family that covers a right-to-left script gives that script's sentence.
+pub fn for_family<'a>(text: &'a str, scripts: u128, own: &'a str, pick: Pick) -> &'a str {
+    if !text.is_empty() {
+        return text;
     }
-    if pick.rtl && base_direction(text) != Some(Direction::Rtl) {
+    if pick.rtl {
         let covered = script_codes().filter(|(_, bit)| scripts & bit != 0).map(|(code, _)| code);
         if let Some(sentence) = covered.filter(|code| RTL_SCRIPTS.contains(code)).find_map(for_script) {
             return sentence;
         }
     }
-    let latin = || if text.is_empty() { PANGRAM } else { text };
     // An emoji font often carries a few ASCII characters, which the Latin sample would draw as boxes.
     if scripts & SCRIPT_EMOJI != 0 {
-        return for_script("Zsye").unwrap_or_else(latin);
+        return for_script("Zsye").unwrap_or(PANGRAM);
     }
     if scripts & SCRIPT_LATIN != 0 || (scripts == 0 && own.is_empty()) {
-        return latin();
+        return PANGRAM;
     }
     let sentence = script_codes().filter(|(_, bit)| scripts & bit != 0).find_map(|(code, _)| for_script(code));
-    sentence.or_else(|| Some(own).filter(|own| !own.is_empty())).unwrap_or_else(latin)
+    sentence.or_else(|| Some(own).filter(|own| !own.is_empty())).unwrap_or(PANGRAM)
 }
 
 #[cfg(test)]
@@ -94,44 +115,36 @@ mod tests {
     use craft_font_library::traits::{SCRIPT_ARABIC, SCRIPT_CYRILLIC, SCRIPT_GREEK};
 
     #[test]
-    fn the_sample_follows_the_scripts_a_family_covers() {
+    fn typed_text_shows_in_every_family_and_an_empty_one_follows_the_scripts_a_family_covers() {
         let mine = "Hamburgefonstiv";
-        assert_eq!(for_family(mine, SCRIPT_LATIN | SCRIPT_CYRILLIC, "", Pick::default()), mine);
+        for scripts in [SCRIPT_LATIN, SCRIPT_CYRILLIC, SCRIPT_LATIN | SCRIPT_EMOJI, 0] {
+            assert_eq!(for_family(mine, scripts, "ᚠ", Pick { rtl: true }), mine);
+        }
         assert_eq!(for_family("", SCRIPT_LATIN, "", Pick::default()), PANGRAM);
-        // Not analyzed yet: the user's text.
-        assert_eq!(for_family(mine, 0, "", Pick::default()), mine);
-        let cyrillic = for_family(mine, SCRIPT_CYRILLIC, "", Pick::default());
-        let arabic = for_family(mine, SCRIPT_ARABIC, "", Pick::default());
-        assert_ne!(cyrillic, mine);
+        assert_eq!(for_family("", 0, "", Pick::default()), PANGRAM);
+        let cyrillic = for_family("", SCRIPT_CYRILLIC, "", Pick::default());
         assert!(cyrillic.chars().any(|c| ('\u{400}'..='\u{4FF}').contains(&c)));
-        assert!(arabic.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c)));
         // The first covered script with a sentence: Greek comes before Cyrillic.
         assert!(for_family("", SCRIPT_CYRILLIC | SCRIPT_GREEK, "", Pick::default()).chars().any(|c| ('\u{370}'..='\u{3FF}').contains(&c)));
-
         // An emoji font with incidental ASCII still gets the emoji sample.
-        assert!(for_family(mine, SCRIPT_LATIN | SCRIPT_EMOJI, "", Pick::default()).contains('😀'));
-
+        assert!(for_family("", SCRIPT_LATIN | SCRIPT_EMOJI, "", Pick::default()).contains('😀'));
         // A family none of whose scripts has a sentence shows its own characters; Latin still wins.
-        assert_eq!(for_family(mine, 0, "ᚠ ᚢ ᚦ", Pick::default()), "ᚠ ᚢ ᚦ");
-        assert_eq!(for_family(mine, 1 << 100, "ᚠ ᚢ ᚦ", Pick::default()), "ᚠ ᚢ ᚦ");
-        assert_eq!(for_family(mine, 1 << 100, "", Pick::default()), mine);
-        assert_eq!(for_family(mine, SCRIPT_LATIN, "ᚠ", Pick::default()), mine);
+        assert_eq!(for_family("", 1 << 100, "ᚠ ᚢ ᚦ", Pick::default()), "ᚠ ᚢ ᚦ");
+        assert_eq!(for_family("", SCRIPT_LATIN, "ᚠ", Pick::default()), PANGRAM);
+        // Right to left, a family that covers Arabic shows the Arabic sentence.
+        let arabic = |text: &str| text.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c));
+        assert!(arabic(for_family("", SCRIPT_LATIN | SCRIPT_ARABIC, "", Pick { rtl: true })));
+        assert!(!arabic(for_family("", SCRIPT_LATIN | SCRIPT_ARABIC, "", Pick::default())));
     }
 
     #[test]
-    fn right_to_left_and_a_chosen_script_pick_the_sentence() {
-        let both = SCRIPT_LATIN | SCRIPT_ARABIC;
-        let arabic = |text: &str| text.chars().any(|c| ('\u{600}'..='\u{6FF}').contains(&c));
-        let rtl = Pick { rtl: true, script: "" };
-        // Off, a family with Latin shows the user's text; on, it shows the Arabic sentence.
-        assert_eq!(for_family("Hello", both, "", Pick::default()), "Hello");
-        assert!(arabic(for_family("Hello", both, "", rtl)));
-        assert!(arabic(for_family("", both, "", rtl)));
-        // Latin alone has nothing right to left to show; text already right to left stays.
-        assert_eq!(for_family("Hello", SCRIPT_LATIN, "", rtl), "Hello");
-        assert_eq!(for_family("שלום", both, "", rtl), "שלום");
-        // A chosen script sets every family's sample.
-        let hebrew = for_family("Hello", SCRIPT_LATIN, "", Pick { rtl: false, script: "hebr" });
-        assert!(hebrew.chars().any(|c| ('\u{590}'..='\u{5FF}').contains(&c)));
+    fn a_language_replaces_a_preset_but_never_typed_text() {
+        let (hebrew, rtl) = for_language("hebr", "");
+        assert!(rtl && hebrew.chars().any(|c| ('\u{590}'..='\u{5FF}').contains(&c)));
+        let (greek, rtl) = for_language("Grek", &hebrew);
+        assert!(!rtl && greek.chars().any(|c| ('\u{370}'..='\u{3FF}').contains(&c)));
+        assert_eq!(for_language("Arab", "Hello"), ("Hello".to_owned(), true));
+        assert_eq!(for_language("", &greek), (String::new(), false));
+        assert_eq!(for_language("", "Hello"), ("Hello".to_owned(), false));
     }
 }

@@ -162,6 +162,19 @@ impl Families {
     pub(super) fn family(&self, at: usize) -> Option<&Family> {
         self.results.indices().get(at).and_then(|&i| self.snapshot.families.get(i as usize))
     }
+
+    /// How the family at `at` meets the sample text.
+    pub(super) fn fit(&self, at: usize) -> cards::Fit {
+        self.results
+            .indices()
+            .get(at)
+            .map_or_else(cards::Fit::default, |&i| cards::Fit { missing: self.results.missing(i), dimmed: !self.results.can_show(i) })
+    }
+
+    /// How many families the place, search and filters keep that can't show the sample text.
+    pub(super) fn unfit(&self) -> u32 {
+        self.results.unfit()
+    }
 }
 
 impl DisplayOrder<FamilyKey> for Families {
@@ -219,6 +232,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         library.hidden = hidden;
         ui.ctx().request_repaint();
     }
+    unfit_line(ui, library, words, families.unfit());
     announce_count(ui, library, words, families.len());
     library.refresh_sources(words);
     let snapshot = Arc::clone(&families.snapshot);
@@ -283,10 +297,11 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         compared: &compared,
         spots: &spots,
     };
-    let mut out = grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| families.family(at)) {
-        Some(family) => card.tile(family),
-        None => Tile::new(Label::Empty),
-    });
+    let mut out =
+        grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| Some((families.family(at)?, families.fit(at)))) {
+            Some((family, fit)) => card.tile(family, fit),
+            None => Tile::new(Label::Empty),
+        });
     cards::follow_mark_press(ui.ctx(), library, spots, &mut out.response, unpicked);
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {
@@ -349,6 +364,23 @@ fn announce_count(ui: &Ui, library: &mut Library, words: &LibraryWords, shown: u
         announce(ui.ctx(), words.shown_now.text(n, &Env::of(ui).format().integer(n)).to_string(), Politeness::Polite);
     }
     library.announced = Some(filters);
+}
+
+/// The line over the families while the sample text leaves fonts out: how many can't show it,
+/// and a link that shows them, dimmed, or hides them again.
+fn unfit_line(ui: &mut Ui, library: &mut Library, words: &LibraryWords, unfit: u32) {
+    if unfit == 0 {
+        return;
+    }
+    let count = u64::from(unfit);
+    let text = words.unfit_families.text(count, &Env::of(ui).format().integer(count));
+    let link = if library.show_unfit { &words.hide_unfit } else { &words.show_unfit };
+    Row::new().label(text.clone()).gap(Gap::Item).show(ui, |ui, _| {
+        craft::ui::display::Text::new(text.clone()).show(ui);
+        if Link::new(link.clone()).show(ui).clicked() {
+            library.show_unfit = !library.show_unfit;
+        }
+    });
 }
 
 /// Whether `view` lists only families with a face in the library's folders, so it stays empty

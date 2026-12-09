@@ -8,6 +8,7 @@ use std::sync::Arc;
 use craft::font_catalog::is_private_family;
 use serde::{Deserialize, Serialize};
 
+use crate::coverage::Coverage;
 use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, ScannedFace, fold};
 use crate::id::FaceId;
 use crate::scan::FileEntry;
@@ -302,6 +303,23 @@ impl Snapshot {
     /// The faces of `family`.
     pub fn faces_of(&self, family: &Family) -> &[FaceRecord] {
         self.faces.get(family.faces.start as usize..family.faces.end as usize).unwrap_or_default()
+    }
+
+    /// The face a family's sample is drawn in: the upright one nearest the regular weight and
+    /// width.
+    pub fn sample_face(&self, family: &Family) -> Option<&FaceRecord> {
+        const REGULAR: (i32, i32) = (400, 1000);
+        self.faces_of(family).iter().min_by_key(|face| {
+            let italic = face.flags.contains(FaceFlags::ITALIC);
+            (italic, (i32::from(face.weight) - REGULAR.0).abs(), (i32::from(face.width) - REGULAR.1).abs())
+        })
+    }
+
+    /// The characters the face a family's sample is drawn in maps; `None` until it is analyzed,
+    /// when it can't be, or when it maps nothing.
+    pub fn sample_coverage(&self, family: &Family) -> Option<&Coverage> {
+        let (_, scanned) = self.preferred(self.sample_face(family)?)?;
+        scanned.traits.as_ref().map(|traits| &traits.coverage).filter(|coverage| !coverage.is_empty())
     }
 
     /// Every copy of `face`, the preferred one first.

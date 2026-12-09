@@ -167,7 +167,8 @@ pub struct LibraryView {
     pub inverted: bool,
     /// Where samples sit across their row or tile.
     pub align: SampleAlign,
-    /// Families that cover a right-to-left script show that script's sentence, set from the right.
+    /// The chosen language reads right to left: with an empty sample text, families that cover a
+    /// right-to-left script show that script's sentence.
     pub rtl: bool,
     /// Symbol, maths and emoji families show in All Fonts, the installed fonts and Recently Added.
     pub show_non_text: bool,
@@ -195,9 +196,12 @@ pub struct Filters {
     pub status: ShowFonts,
     /// Category ids ([`Category::id`]).
     pub categories: Vec<String>,
-    /// The Language select's choice, an ISO 15924 script code: only families that cover it show,
-    /// each in that script's sentence. Empty shows every family.
+    /// The Language select's choice, an ISO 15924 script code: only families that cover it show.
+    /// Choosing one sets the sample text to that script's sentence, unless the user typed their
+    /// own, and the reading direction. Empty shows every family.
     pub language: String,
+    /// Only families that can draw every character of the sample text show.
+    pub every_char: bool,
     /// Properties a family must all have.
     pub properties: Vec<Property>,
 }
@@ -214,6 +218,7 @@ impl Filters {
             || self.status != ShowFonts::All
             || !self.categories().is_empty()
             || !self.language.trim().is_empty()
+            || self.every_char
             || !self.properties.is_empty()
     }
 

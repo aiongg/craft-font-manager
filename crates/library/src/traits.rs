@@ -8,6 +8,7 @@ use skrifa::raw::TableProvider;
 use skrifa::raw::types::Tag;
 use skrifa::{FontRef, MetadataProvider};
 
+use crate::coverage::Coverage;
 use crate::face::{FaceFlags, ScannedFace};
 
 /// The design class of a face.
@@ -162,6 +163,8 @@ pub struct Traits {
     /// A short sample made only of characters the face maps, separated by spaces; empty when the
     /// face has Latin letters, which a sample text can use.
     pub own_sample: String,
+    /// The characters the face maps.
+    pub coverage: Coverage,
 }
 
 macro_rules! bits {
@@ -535,6 +538,8 @@ struct CmapCounts {
     emoji: u32,
     /// Letters of any script (Unicode Alphabetic).
     letters: u32,
+    /// The mapped code points.
+    coverage: Coverage,
 }
 
 /// Every probe's blocks as (first, last, script bit number), by first code point.
@@ -557,10 +562,12 @@ fn script_of(c: u32) -> Option<usize> {
 
 fn read_cmap(font: &FontRef<'_>) -> CmapCounts {
     let mut counts = CmapCounts::default();
+    let mut mapped = Vec::new();
     for (c, glyph) in font.charmap().mappings() {
         if glyph.to_u32() == 0 {
             continue;
         }
+        mapped.push(c);
         counts.mapped += 1;
         counts.non_ascii += u32::from(c >= 0x80);
         let private = matches!(c, 0xE000..=0xF8FF | 0xF_0000..=0x10_FFFD);
@@ -572,6 +579,7 @@ fn read_cmap(font: &FontRef<'_>) -> CmapCounts {
             *slot += 1;
         }
     }
+    counts.coverage = Coverage::from_code_points(mapped);
     counts
 }
 
@@ -832,13 +840,15 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
     let (x_height, contrast) = if letters { read_shape(&font, face, panose) } else { (None, None) };
     let class =
         classify(&face.family, family_class, panose, fixed_pitch, scripts & CJK_SCRIPTS != 0).filter(|class| letters || *class != Class::Mono);
-    let counts = read_cmap(&font);
+    let mut counts = read_cmap(&font);
     let tables = read_kind_tables(&font);
     let words = name_words(&face.family);
+    let category = categorize(&words, &counts, scripts, tables, panose, family_class, class);
+    let primary_script = primary_of(&words, scripts, &counts.scripts, tables.code_pages);
     let mut traits = Traits {
         class,
-        category: categorize(&words, &counts, scripts, tables, panose, family_class, class),
-        primary_script: primary_of(&words, scripts, &counts.scripts, tables.code_pages),
+        category,
+        primary_script,
         auto_tags: 0,
         scripts,
         contrast,
@@ -849,6 +859,7 @@ pub fn analyze(data: &[u8], index: u32, face: &ScannedFace) -> Option<Traits> {
         variable: face.flags.contains(FaceFlags::VARIABLE),
         colour: tables.colour,
         own_sample: if letters { String::new() } else { own_sample(&font) },
+        coverage: std::mem::take(&mut counts.coverage),
     };
     traits.auto_tags = tags_of(&traits);
     Some(traits)

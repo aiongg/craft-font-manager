@@ -586,6 +586,13 @@ craft::ui::words! {
         /// A filter chip's description; its name is the filter's.
         remove_filter: "fontLibrary.removeFilter" = "Remove this filter";
         clear_all: "fontLibrary.clearAll" = "Clear All";
+        // Task A6, fonts that can't show the sample text: the line over the families, a row's
+        // caption and the filter column's checkbox under Language.
+        unfit_families: count "fontLibrary.unfitFamilies" = "{n} font can't show this text" | "{n} fonts can't show this text";
+        show_unfit: "fontLibrary.showUnfit" = "Show them";
+        hide_unfit: "fontLibrary.hideUnfit" = "Hide them";
+        missing_chars: count "fontLibrary.missingChars" = "Missing {n} character" | "Missing {n} characters";
+        every_char: "fontLibrary.everyChar" = "Only fonts with every character";
     }
 }
 

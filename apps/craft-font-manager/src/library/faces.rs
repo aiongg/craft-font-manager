@@ -10,12 +10,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use craft::egui::{Galley, Pos2, Rect};
+use craft::egui::{Color32, Galley, Pos2, Rect};
 use craft::i18n::{Direction, base_direction};
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
-use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, HAlign};
+use craft::ui::primitives::{ContentPainterCx, DocRun, DocText, FacesCx, HAlign, PaintShape, StrokeWidth};
 use craft::ui::style::DataColor;
-use craft_font_library::{FaceFlags, FaceRecord, Family, Snapshot};
+use craft_font_library::{Coverage, FaceRecord, Family, Snapshot};
 
 use crate::prefs::SampleAlign;
 
@@ -90,15 +90,9 @@ fn read_shared(files: &Mutex<HashMap<PathBuf, Weak<[u8]>>>, path: &Path) -> Opti
     Some(bytes)
 }
 
-/// The regular weight, and the normal width as `FaceRecord::width` holds it.
-const REGULAR: (i32, i32) = (400, 1000);
-
-/// The face a family's sample is drawn in: the upright one nearest the regular weight and width.
+/// The face a family's sample is drawn in ([`Snapshot::sample_face`]).
 pub fn sample_face<'a>(snapshot: &'a Snapshot, family: &Family) -> Option<&'a FaceRecord> {
-    snapshot.faces_of(family).iter().min_by_key(|face| {
-        let italic = face.flags.contains(FaceFlags::ITALIC);
-        (italic, (i32::from(face.weight) - REGULAR.0).abs(), (i32::from(face.width) - REGULAR.1).abs())
-    })
+    snapshot.sample_face(family)
 }
 
 /// A sample's text and the face, size, ink, features and variation it is drawn in. Every sample
@@ -115,12 +109,15 @@ pub struct Sample<'a> {
     pub features: &'a [([u8; 4], u32)],
     /// Variation coordinates over the face's own, (axis tag, value).
     pub coords: &'a [([u8; 4], f32)],
+    /// The characters the face maps: each other character of the text is drawn as a marked empty
+    /// box in its place, never in another font. `None` leaves them to the interface fonts.
+    pub covers: Option<&'a Coverage>,
 }
 
 impl<'a> Sample<'a> {
     /// `text` in `font` at `points` in `color`, with the face's default features and variation.
     pub fn new(text: &'a str, font: &'a FontRef, points: f32, color: DataColor) -> Self {
-        Sample { text, font, points, color, features: &[], coords: &[] }
+        Sample { text, font, points, color, features: &[], coords: &[], covers: None }
     }
 }
 
@@ -154,6 +151,10 @@ struct Laid {
     galley: Arc<Galley>,
     /// The first line's baseline, from the layout's top.
     first_baseline: f32,
+    /// The character that stands in for each character the face lacks, whose glyphs get a box.
+    gap: Option<char>,
+    /// The ink the boxes are drawn in.
+    color: DataColor,
 }
 
 impl Laid {
@@ -170,11 +171,71 @@ pub fn text_width(painter: &ContentPainterCx<'_>, sample: Sample<'_>) -> f32 {
 /// The one layout of a sample's text: `sample` at `size` points, broken by `breaks`. Each
 /// sample's direction is its own text's, whatever the interface's.
 fn lay_out(painter: &ContentPainterCx<'_>, sample: &Sample<'_>, size: f32, breaks: Breaks) -> Laid {
-    let run = DocRun::new(sample.text, sample.font.clone(), size, sample.color).coords(sample.coords).features(sample.features);
-    let runs = [run];
+    let face = |text: &'_ str| DocRun::new(text.to_owned(), sample.font.clone(), size, sample.color).coords(sample.coords).features(sample.features);
+    let gap = sample.covers.and_then(|covers| stand_in_for(sample.text, covers));
+    let runs: Vec<DocRun<'_>> = match (gap, sample.covers) {
+        (Some(gap), Some(covers)) => {
+            // Runs of what the face draws, and a clear stand-in in the interface face for each
+            // character it lacks, which the interface fonts would otherwise draw.
+            let stand_in = DocRun::new(gap.to_string(), FontRef::proportional(), size, DataColor::new(Color32::TRANSPARENT));
+            let mut runs = Vec::new();
+            let mut from = 0;
+            for (at, c) in sample.text.char_indices() {
+                if lacks(covers, c) {
+                    if from < at {
+                        runs.push(face(&sample.text[from..at]));
+                    }
+                    runs.push(stand_in.clone());
+                    from = at + c.len_utf8();
+                }
+            }
+            if from < sample.text.len() {
+                runs.push(face(&sample.text[from..]));
+            }
+            runs
+        }
+        _ => vec![DocRun::new(sample.text, sample.font.clone(), size, sample.color).coords(sample.coords).features(sample.features)],
+    };
     let doc = DocText { wrap: breaks.wrap, align: breaks.side.align(), elide: breaks.elide, ..DocText::new(&runs) };
     let laid = painter.layout(&doc);
-    Laid { galley: laid.galley, first_baseline: laid.first_baseline }
+    Laid { galley: laid.galley, first_baseline: laid.first_baseline, gap, color: sample.color }
+}
+
+/// Whether the face of `covers` lacks `c`, which then shows as a box. Spaces and controls are
+/// left to the layout.
+fn lacks(covers: &Coverage, c: char) -> bool {
+    !c.is_whitespace() && !c.is_control() && !covers.contains(c)
+}
+
+/// The character that stands in for those of `text` the face of `covers` lacks: one the face
+/// lacks too, so each of its glyphs in the layout is a stand-in. `None` when the face has
+/// every character of `text`, or every candidate.
+fn stand_in_for(text: &str, covers: &Coverage) -> Option<char> {
+    const CANDIDATES: [char; 3] = ['\u{25A1}', '\u{FFFD}', '\u{2610}'];
+    if !text.chars().any(|c| lacks(covers, c)) {
+        return None;
+    }
+    CANDIDATES.into_iter().find(|c| !covers.contains(*c))
+}
+
+/// Draws a marked empty box over each stand-in of `laid`, laid out with its top left at `at`.
+fn paint_gaps(painter: &ContentPainterCx<'_>, clip: Rect, at: Pos2, laid: &Laid) {
+    let Some(gap) = laid.gap else { return };
+    painter.clipped(clip, |cx| {
+        cx.with_draw(|draw| {
+            for placed in &laid.galley.rows {
+                for glyph in placed.row.glyphs.iter().filter(|glyph| glyph.chr == gap) {
+                    let baseline = at + placed.pos.to_vec2() + glyph.pos.to_vec2();
+                    let width = glyph.advance_width * 0.8;
+                    let height = glyph.font_ascent * 0.7;
+                    let left = baseline.x + (glyph.advance_width - width) / 2.0;
+                    let rect = Rect::from_min_max(Pos2::new(left, baseline.y - height), Pos2::new(left + width, baseline.y));
+                    draw.stroke(&PaintShape::Rect(rect, Default::default()), StrokeWidth::Thin, laid.color);
+                    draw.stroke(&PaintShape::Path(vec![rect.left_bottom(), rect.right_top()]), StrokeWidth::Thin, laid.color);
+                }
+            }
+        });
+    });
 }
 
 /// The text the interface face's line is laid out with for a band's baseline: any letter gives
@@ -278,7 +339,8 @@ pub fn paint_wrapped_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: 
     let block = Rect::from_min_size(Pos2::new(rect.left(), top), craft::egui::vec2(rect.width(), height));
     let x = rect.left() + (rect.width() - laid.size().x).max(0.0) * side.share();
     let clip = block.intersect(painter.painter.clip_rect());
-    painter.painter.with_clip_rect(clip).galley(Pos2::new(x, top), laid.galley, painter.ink());
+    painter.painter.with_clip_rect(clip).galley(Pos2::new(x, top), Arc::clone(&laid.galley), painter.ink());
+    paint_gaps(painter, clip, Pos2::new(x, top), &laid);
 }
 
 /// A sample laid out as a block of lines, and where the block's top left sits.
@@ -342,7 +404,8 @@ fn place(painter: &ContentPainterCx<'_>, rect: Rect, line: SampleLine, text: &st
     let side = if free < 0.0 { side_of(SampleAlign::Start, text) } else { side_of(align, text) };
     let at = Pos2::new(rect.left() + free * side.share(), rect.top() + line.baseline - line.laid.first_baseline);
     let clip = rect.intersect(painter.painter.clip_rect());
-    painter.painter.with_clip_rect(clip).galley(at, line.laid.galley, painter.ink());
+    painter.painter.with_clip_rect(clip).galley(at, Arc::clone(&line.laid.galley), painter.ink());
+    paint_gaps(painter, clip, at, &line.laid);
 }
 
 #[cfg(test)]

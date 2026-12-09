@@ -20,6 +20,7 @@ use std::ops::RangeInclusive;
 use craft::behavior::{IconId, Selection};
 use craft::egui::{Context, Id, Pos2, Rect, Vec2};
 use craft::i18n::{Direction, Format};
+use craft::theme::Opacity;
 use craft::theme::variant::Tone;
 use craft::ui::contract::CollectionResponse;
 use craft::ui::list::ThumbAspect;
@@ -125,6 +126,15 @@ impl Band {
     }
 }
 
+/// How a family meets the sample text.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Fit {
+    /// How many distinct characters of the text it can't draw.
+    pub missing: u32,
+    /// It can't show the text and is shown anyway, dimmed.
+    pub dimmed: bool,
+}
+
 /// What every family's tile reads.
 pub(super) struct Card<'a> {
     pub snapshot: &'a Snapshot,
@@ -156,7 +166,7 @@ impl<'a> Card<'a> {
     /// a row's tags and looks, and its favourite star, over its sample in its own face; a card
     /// takes its styles and source under the sample. Its description names all of these and the
     /// automatic tags too.
-    pub(super) fn tile(&self, family: &'a Family) -> Tile<'a> {
+    pub(super) fn tile(&self, family: &'a Family, fit: Fit) -> Tile<'a> {
         let words = self.words;
         let card = self.shape.layout == Layout::Tiles;
         let face = sample_face(self.snapshot, family);
@@ -185,8 +195,11 @@ impl<'a> Card<'a> {
             activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format)
         };
         let source = self.sources.family(&family.key);
+        let missing =
+            (fit.missing > 0).then(|| words.missing_chars.text(u64::from(fit.missing), &self.format.integer(u64::from(fit.missing))).to_string());
         let mut detail = vec![styles.clone()];
         detail.extend(source.map(str::to_owned));
+        detail.extend(missing.clone());
         detail.extend(chips.iter().cloned());
         detail.extend(auto.iter().map(|word| (*word).to_owned()));
         detail.extend(partly.map(str::to_owned));
@@ -211,12 +224,28 @@ impl<'a> Card<'a> {
         let chips = if card { Vec::new() } else { chips };
         // The quiet mark of a family activation can't change takes no click.
         let toggles = (!quiet).then(|| (family.key.clone(), self.spots));
-        let caption =
-            Caption { mark: (kind, tone), quiet, toggles, name: &family.name, styles, source, join, chips, partly, looks, favourite, compared, card };
+        let caption = Caption {
+            mark: (kind, tone),
+            quiet,
+            toggles,
+            name: &family.name,
+            styles,
+            source,
+            join,
+            chips,
+            partly,
+            missing,
+            looks,
+            favourite,
+            compared,
+            card,
+        };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
+        // Only the user's text can miss characters: a family's own sample is in a script it covers.
+        let covers = if self.view.sample.is_empty() { None } else { self.snapshot.sample_coverage(family) };
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
-        tile.thumb(ThumbAspect::from_ratio(self.shape.aspect), move |cx, rect| {
+        let paint = move |cx: &ContentPainterCx<'_>, rect: Rect| {
             let style = cx.style_cx();
             let tokens = style.tokens;
             let band = caption.paint(cx, rect);
@@ -240,13 +269,20 @@ impl<'a> Card<'a> {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
                 Shown::Ready(font) => {
-                    let sample = Sample::new(text, &font, points, DataColor::new(ink.egui()));
+                    let sample = Sample { covers, ..Sample::new(text, &font, points, DataColor::new(ink.egui())) };
                     if card { paint_wrapped_sample(cx, area, sample, align) } else { paint_line(cx, area, sample, align) }
                 }
                 // The sample shows once the face lands; the registry wakes the window.
                 Shown::Loading => {}
                 Shown::TooLarge => stand_in(cx, area, &family.name, &words.too_large, (ink, note)),
                 Shown::Unavailable => stand_in(cx, area, &family.name, &words.unreadable, (ink, note)),
+            }
+        };
+        tile.thumb(ThumbAspect::from_ratio(self.shape.aspect), move |cx, rect| {
+            if fit.dimmed {
+                cx.faded(Opacity::DISABLED, |cx| paint(cx, rect));
+            } else {
+                paint(cx, rect);
             }
         })
     }
@@ -347,6 +383,8 @@ struct Caption<'a> {
     /// A row's user tags, as chips.
     chips: Vec<String>,
     partly: Option<&'a str>,
+    /// How many characters of the sample text the family can't draw, in words.
+    missing: Option<String>,
     /// A row's automatic looks, in muted words.
     looks: Vec<&'a str>,
     favourite: bool,
@@ -362,6 +400,7 @@ enum Part {
     Source,
     Chip(usize),
     Partly,
+    Missing,
     Look(usize),
 }
 
@@ -374,6 +413,7 @@ impl Part {
             Part::Chip(_) => 2,
             Part::Source => 3,
             Part::Styles => 4,
+            Part::Missing => 5,
         }
     }
 }
@@ -445,10 +485,10 @@ impl Caption<'_> {
         band
     }
 
-    /// A row's line after the mark: the name, then the styles and source, the tags, the partly
-    /// word and the looks, as many as the line has room for. The looks give way first, the last
-    /// of them first, then the partly word, the tags, the source and the styles; the name is cut
-    /// short last.
+    /// A row's line after the mark: the name, then the styles and source, the missing characters,
+    /// the tags, the partly word and the looks, as many as the line has room for. The looks give
+    /// way first, the last of them first, then the partly word, the tags, the source, the styles
+    /// and the missing characters; the name is cut short last.
     fn row(&self, draw: &Draw<'_>, style: &StyleCx<'_>, line: &mut Line, (normal, muted): (StyleColor, StyleColor), gap: f32) {
         let width = |text: &str, role: TypeRole| draw.layout(&TextRun::new(text).role(role), f32::INFINITY).size().x;
         let pad = 2.0 * style.tokens.space.gap.tight;
@@ -465,6 +505,9 @@ impl Caption<'_> {
         let mut parts: Vec<(Part, f32)> = vec![(Part::Styles, styles_width + gap)];
         if source.is_some() {
             parts.push((Part::Source, source_width));
+        }
+        if let Some(word) = &self.missing {
+            parts.push((Part::Missing, width(word, TypeRole::Caption) + gap));
         }
         parts.extend(self.chips.iter().enumerate().map(|(at, chip)| (Part::Chip(at), width(chip, TypeRole::Caption) + pad + gap)));
         if let Some(word) = self.partly {
@@ -490,6 +533,9 @@ impl Caption<'_> {
                 }
             }
         }
+        if let Some(word) = self.missing.as_deref().filter(|_| kept(Part::Missing)) {
+            line.text(draw, word, TypeRole::Caption, muted, gap, f32::INFINITY);
+        }
         for (at, chip) in self.chips.iter().enumerate() {
             if kept(Part::Chip(at)) {
                 line.chip(draw, chip, style, gap);
@@ -506,7 +552,7 @@ impl Caption<'_> {
 
     /// A card's foot line under the sample: the styles and the source in muted words, the source
     /// cut short at the line's end; left out when less than a badge's width of it would show, and
-    /// then the styles cut short.
+    /// then the styles cut short. The missing characters' words take the source's place.
     fn foot(&self, draw: &Draw<'_>, rect: Rect, band: &Band, muted: StyleColor, (gap, rtl): (f32, bool)) {
         let caption = band.foot - band.inset;
         let mut line = Line {
@@ -519,7 +565,8 @@ impl Caption<'_> {
         };
         let lead = format!("{}{}", self.styles, self.join);
         let room = line.left() - draw.layout(&TextRun::new(lead.as_str()).role(TypeRole::Caption), f32::INFINITY).size().x;
-        let both = self.source.filter(|_| room >= band.badge).map(|source| format!("{lead}{source}"));
+        let after = self.missing.as_deref().or(self.source);
+        let both = after.filter(|_| room >= band.badge).map(|after| format!("{lead}{after}"));
         line.text(draw, both.as_deref().unwrap_or(&self.styles), TypeRole::Caption, muted, gap, f32::INFINITY);
     }
 }
