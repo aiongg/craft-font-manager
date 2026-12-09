@@ -31,7 +31,7 @@ use craft_font_library::traits::{
 use craft_font_library::{FaceId, Family, FamilyKey, MarkId, Results, SidebarItem, Snapshot, View};
 
 use super::activation::{Change, Target};
-use super::cards::{Card, Shape};
+use super::cards::{self, Card, MarkSpots, Shape};
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, FamilyMarks, Request};
 use super::{Action, DraggedFaces, Library, Place, Problem, Why};
@@ -242,6 +242,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let pane_closed = !comparing && library.details_family().is_none();
     let dragged = Arc::clone(&snapshot);
     let shape = Shape::of(&StyleCx::of_env(ui.ctx(), &env), view.layout, ui.available_width(), view.size);
+    let unpicked = cards::before_press(ui.ctx(), &library.selection);
     let grid = TileGrid::new(words.families.clone())
         .id(families_id())
         .type_ahead(true)
@@ -262,6 +263,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let activation = Arc::clone(library.activation.index());
     let user_tags: Vec<(MarkId, String)> = library.marks.data().tags.iter().map(|tag| (tag.id, tag.name.clone())).collect();
     let index = library.marks.index();
+    let spots = MarkSpots::default();
     let card = Card {
         snapshot: &snapshot,
         view: &view,
@@ -276,11 +278,13 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         index,
         sources: &library.sources,
         compared: &compared,
+        spots: &spots,
     };
-    let out = grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| families.family(at)) {
+    let mut out = grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| families.family(at)) {
         Some(family) => card.tile(family),
         None => Tile::new(Label::Empty),
     });
+    cards::follow_mark_press(ui.ctx(), library, spots, &mut out.response, unpicked);
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {
         // The preview toolbar read the old counts before this pass changed them.
@@ -319,7 +323,8 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         }
         // A tile's one action, the star, acts on the selection when the tile is in it, as the family
         // menu does. The tile grid stacks actions down from the corner over the sample, so
-        // activation stays with a double click, the details pane, the menu and the keys.
+        // activation stays with the caption's mark (`cards::follow_mark_press`), a double click,
+        // the details pane, the menu and the keys.
         if let CollectionEvent::Item(key, TilePartEvent::Action(_)) = event {
             let keys = if library.selection.contains(key) { library.selection.items.clone() } else { vec![key.clone()] };
             let faces = faces_of(&snapshot, &keys);
