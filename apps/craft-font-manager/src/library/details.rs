@@ -544,17 +544,23 @@ fn marks(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Famil
     }
 }
 
-/// The Info tab: the family's facts, then each face's: its style, PostScript name, version, file,
-/// file size, format, copies and what the integrity check found.
-fn info(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
+/// The Info tab: the family's facts, then each face's: its PostScript name, version, format, file,
+/// file size, what the integrity check found and its other copies.
+fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let env = Env::of(ui);
     let units = env.units();
-    let format = env.format();
     let faces = snapshot.faces_of(family);
     Section::new(words.details_family.clone()).initially_open(true).show(ui, |ui, _| family_facts(ui, library, snapshot, family, words));
+    let mut copy = None;
     for face in faces {
         let Some((file, scanned)) = snapshot.preferred(face) else { continue };
-        let copies = snapshot.copies(face).len() as u64;
+        let others: Vec<String> = snapshot
+            .copies(face)
+            .iter()
+            .skip(1)
+            .filter_map(|&copy| snapshot.scanned(copy))
+            .filter_map(|(file, _)| file.key.path.parent().map(|folder| folder.display().to_string()))
+            .collect();
         let findings = match &file.check {
             Some(Check::Ok) => Some(words.fact_no_findings.as_str().to_owned()),
             Some(Check::Warn(issues) | Check::Damaged(issues)) => {
@@ -565,13 +571,23 @@ fn info(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, wo
         let facts = [
             (&words.fact_postscript, scanned.postscript_name.clone()),
             (&words.fact_version, scanned.version.clone()),
+            (&words.fact_format, format_of(snapshot, face)),
             (&words.fact_file, Some(file.key.path.display().to_string())),
             (&words.fact_size, Some(units.file_size(file.key.stamp.len))),
-            (&words.fact_format, format_of(snapshot, face)),
-            (&words.fact_copies, (copies > 1).then(|| format.integer(copies))),
             (&words.fact_checks, findings),
+            (&words.fact_other_copies, (!others.is_empty()).then(|| others.join("\n"))),
         ];
-        Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| fact_grid(ui, &facts));
+        Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| {
+            fact_grid(ui, &facts);
+            if let Some(name) = scanned.postscript_name.as_ref()
+                && Button::new(words.copy_postscript.clone()).variant(Variant::GHOST).show(ui).clicked()
+            {
+                copy = Some(name.to_string());
+            }
+        });
+    }
+    if let Some(name) = copy {
+        library.ask(Action::CopyText(name));
     }
 }
 

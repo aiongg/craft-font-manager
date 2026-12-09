@@ -19,7 +19,7 @@ use super::Library;
 use super::activation::{Change, Target};
 use super::faces::{Sample, Shown, paint_line};
 use super::samples;
-use crate::prefs::SampleAlign;
+use crate::prefs::{DetailsTab, SampleAlign};
 use crate::words::LibraryWords;
 
 /// What the Styles tab keeps between frames: the selected faces, of the family it showed last.
@@ -35,6 +35,13 @@ const SAMPLE_ASPECT: f32 = 2.0;
 const SAMPLE_SHARE: f32 = 0.7;
 /// The part number of a row's toggle.
 const TOGGLE: TrailingPart = TrailingPart::new(0);
+/// The part number of a damaged row's link to the Info tab.
+const DETAILS: TrailingPart = TrailingPart::new(1);
+/// The width of the details pane at its usual size: the samples are the list size up to here and
+/// grow with the width beyond it.
+const PANE_WIDTH: f32 = 420.0;
+/// The most a sample grows over the list size, reached at twice the pane's usual width.
+const GROWTH_CAP: f32 = 2.0;
 
 fn list_id() -> Id {
     Id::unique("library-styles")
@@ -86,10 +93,12 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
     let view = library.view.clone();
     let rows = Rows(faces.iter().map(|face| face.id).collect());
     let mut toggled: Vec<(FaceId, bool)> = Vec::new();
+    let mut show_info = false;
     let unavailable = &library.status().unavailable;
     let scripts = faces.iter().fold(0, |all, face| all | face.scripts);
     let text = samples::for_family(&view.sample, scripts, &family.own_sample, samples::Pick::of(&view));
-    let band_points = (view.size * 1.6).max(1.0);
+    let points = view.size * (ui.available_width() / PANE_WIDTH).clamp(1.0, GROWTH_CAP);
+    let band_points = (points * 1.6).max(1.0);
     let band = ThumbSize::Custom(craft::ui::list::ThumbPoints::new(band_points as u16));
     // The sample takes the width the name, state and toggle leave.
     let aspect = (ui.available_width() * SAMPLE_SHARE / band_points).max(SAMPLE_ASPECT);
@@ -125,17 +134,25 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
             let sample_face = Arc::clone(&snapshot);
             let loader = loader.clone();
             let record = (*face).clone();
-            let points = view.size;
-            let mut row = ListRow::new(face.style.to_string())
-                .state(icx.row.clone())
-                .detail(detail)
-                .detail_tone(line.tone)
-                .thumb_aspect(band, ThumbAspect::from_ratio(aspect), move |cx, rect| {
+            let damaged = is_damaged(&snapshot, face, face_state);
+            if damaged {
+                detail = words.style_damaged_row.as_str().to_owned();
+            }
+            let mut row = ListRow::new(face.style.to_string()).state(icx.row.clone()).detail(detail).detail_tone(line.tone).trailing_tone(line.tone);
+            // A damaged style has no sample: its row says why instead.
+            if !damaged {
+                row = row.thumb_aspect(band, ThumbAspect::from_ratio(aspect), move |cx, rect| {
                     if let Shown::Ready(font) = loader.shown(cx, &sample_face, &record) {
                         paint_line(cx, rect, Sample::new(text, &font, points, DataColor::new(cx.ink())), SampleAlign::Start);
                     }
-                })
-                .trailing_tone(line.tone);
+                });
+            } else {
+                row = row.trailing_part(
+                    DETAILS,
+                    TrailingFace::Strong(words.style_details.clone()),
+                    words.style_details_label.fill(&[("family", &full)]),
+                );
+            }
             // An installed face has no toggle: activation never changes it.
             if installed.is_none() {
                 row = row
@@ -158,6 +175,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                     toggled.push((*id, change == Change::Activate));
                 }
             }
+            CollectionEvent::Item(_, RowEvent::Trailing { part, .. }) if *part == DETAILS => show_info = true,
             CollectionEvent::Item(id, RowEvent::Trailing { part, .. }) if *part == TOGGLE => {
                 if let Some(change) = toggle_for(face_state(&snapshot, state, *id)) {
                     toggled.push((*id, change == Change::Activate));
@@ -167,6 +185,9 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
         }
     }
     library.styles.selection = selection;
+    if show_info {
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Info);
+    }
     for (id, activate) in toggled {
         let change = if activate { Change::Activate } else { Change::Deactivate };
         library.change_activation(&Target::Faces(vec![id]), change);
@@ -181,6 +202,12 @@ fn face_state<'a>(snapshot: &Snapshot, state: &'a ActivationState, face: FaceId)
         Some(record) if !record.in_library() => &INSTALLED,
         _ => state.face(face),
     }
+}
+
+/// Whether `face` can't be activated for its file's damage.
+fn is_damaged(snapshot: &Snapshot, face: &FaceRecord, state: &FaceState) -> bool {
+    matches!(state, FaceState::Blocked(Blocked::Damaged(_)))
+        || snapshot.preferred(face).is_some_and(|(file, _)| matches!(file.check, Some(Check::Damaged(_))))
 }
 
 /// What a toggle of a face in `state` does: `None` while it can't change.

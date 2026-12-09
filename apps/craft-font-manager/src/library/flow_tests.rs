@@ -1515,3 +1515,36 @@ fn the_status_bar_counts_the_families_and_the_selected_ones() {
     fx.settle();
     assert!(on_screen(&fx, "2 families · 1 selected"), "the status bar counts the selection: {:?}", seen(&fx));
 }
+
+#[test]
+fn copy_postscript_name_in_the_info_tab_puts_the_style_s_name_on_the_clipboard() {
+    let (fonts, ledger) = (temp_folder("copy-ps"), temp_folder("copy-ps-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Info);
+    }
+    fx.settle();
+    assert!(on_screen(&fx, "Copy PostScript Name"), "each style file has the button: {:?}", seen(&fx));
+    // The pane is taller than the window: scroll the button into view.
+    let pane = fx.by_label("Details").expect("the pane is named").rect.center();
+    fx.frame(vec![pointer::moved(pane)]);
+    fx.frame(vec![craft::egui::Event::MouseWheel {
+        unit: craft::egui::MouseWheelUnit::Point,
+        delta: craft::egui::vec2(0.0, -400.0),
+        phase: craft::egui::TouchPhase::Move,
+        source: craft::egui::MouseWheelSource::Wheel,
+        modifiers: craft::egui::Modifiers::NONE,
+    }]);
+    fx.settle();
+    let button = fx.by_label("Copy PostScript Name").expect("still there");
+    let at = button.rect.center();
+    let mut copied = Vec::new();
+    for events in [vec![pointer::moved(at)], vec![pointer::press(at)], vec![pointer::release(at)], Vec::new(), Vec::new()] {
+        fx.frame(events);
+        copied.extend(fx.copied().iter().cloned());
+    }
+    assert!(copied.iter().any(|text| text.starts_with("Hack-")), "the PostScript name of a Hack style is copied: {copied:?}");
+}
