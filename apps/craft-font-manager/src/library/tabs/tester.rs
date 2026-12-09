@@ -26,6 +26,7 @@ use craft_font_library::{Family, FamilyKey, Snapshot};
 
 use crate::library::Library;
 use crate::library::faces::{Block, Sample, Shown, lay_out_block, sample_face};
+use crate::library::features_ui;
 use crate::library::preview::Preview;
 use crate::library::samples;
 use crate::prefs::SampleAlign;
@@ -64,6 +65,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
         let styles: Vec<Entry<_>> = faces.iter().map(|face| Entry::new(face.id, Label::from(face.style.to_string()))).collect();
         Select::new(words.tester_style.clone(), Bind::bound(&mut face_id), &styles).enabled(styles.len() > 1).show(ui);
+        features_ui::button(ui, library, words, key, preview);
         SliderField::new(words.size.clone(), Bind::bound(&mut size), SIZES).unit_kind(UnitKind::Points).show(ui);
         // The closed select shows the alignment's icon alone; the list and the accessible value name it.
         let aligns = [
@@ -90,7 +92,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     }
 
     let Some(face) = faces.iter().find(|face| face.id == face_id) else { return };
-    let sentence = samples::for_family(&library.view.sample, family.scripts, &family.own_sample);
+    let sentence = samples::for_family(&library.view.sample, family.scripts, &family.own_sample, samples::Pick::of(&library.view));
     let text = prefs.text.clone().unwrap_or_else(|| sentence.to_owned());
     let footer_key = ui.scope_id().with("tester footer");
     let selection_key = ui.scope_id().with("tester selection");
