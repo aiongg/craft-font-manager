@@ -31,6 +31,7 @@ pub mod toolbar;
 pub mod topbar;
 pub mod view;
 
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,7 +43,8 @@ use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::{Folder, Format};
 use craft::settings::{SaveStatus, SharedSettings};
 use craft_font_library::{
-    Counts, FaceId, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot, Status, View,
+    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, GroupKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request,
+    Snapshot, Status, View,
 };
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
@@ -150,6 +152,13 @@ pub struct Library {
     pub(crate) selection: Selection<FamilyKey>,
     /// How many families the body shows and how many of them are selected, for the sample bar.
     pub(crate) shown: (usize, usize),
+    /// How many symbol, maths and emoji families the view hides, for the sample bar.
+    pub(crate) hidden: usize,
+    /// The groups the user closed; kept for the session only.
+    pub(crate) closed_groups: HashSet<GroupKey>,
+    /// The script, category, covering and hiding filters last shown, so a change to them says how
+    /// many families show.
+    pub(crate) announced: Option<(String, String, bool, bool)>,
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
     /// The marks of the shown families.
@@ -248,6 +257,9 @@ impl Library {
             search: String::new(),
             selection: Selection::default(),
             shown: (0, 0),
+            hidden: 0,
+            closed_groups: HashSet::new(),
+            announced: None,
             families: None,
             marks_cache: marks_ui::MarksCache::default(),
             faces,
@@ -277,6 +289,12 @@ impl Library {
     /// The collections of the index fonts are downloaded from, in its order.
     pub fn set_collections(&mut self, collections: Arc<[sources::Collection]>) {
         self.sources.set_collections(collections);
+    }
+
+    /// The categories and main scripts the font index gives its families; they replace what the
+    /// files say.
+    pub fn set_class_hints(&mut self, hints: Arc<ClassHints>) {
+        self.service.set_class_hints(hints);
     }
 
     /// Works out the source names of the families shown, once per snapshot.
@@ -376,8 +394,12 @@ impl Library {
             Place::Library(_) => {
                 let families = self.families();
                 self.shown = (families.len(), self.selection.items.len());
+                self.hidden = self.facet_counts().hidden as usize;
             }
-            Place::Compare => self.shown = (self.compare.members().len(), self.compare.selection.items.len()),
+            Place::Compare => {
+                self.shown = (self.compare.members().len(), self.compare.selection.items.len());
+                self.hidden = 0;
+            }
             Place::Catalogue { .. } => {}
         }
         compare::follow_place(self);
@@ -535,12 +557,7 @@ impl Library {
     /// order. The query engine keeps its last answer, and the list is made again only when the
     /// answer changes.
     pub(crate) fn families(&mut self) -> view::Families {
-        let view = match &self.place {
-            Place::Library(view) => view.clone(),
-            Place::Catalogue { .. } | Place::Compare => View::All,
-        };
-        let request =
-            Request { view, query: self.search.clone(), sort: self.view.sort.into(), script: self.view.script.clone(), ..Request::default() };
+        let request = self.request();
         let results = self.query.results(&self.snapshot, &self.marks, &request);
         match &self.families {
             Some(families) if families.holds(&results) => families.clone(),
@@ -555,6 +572,38 @@ impl Library {
                 families
             }
         }
+    }
+
+    /// What the body asks the query engine for: the picked view, the search, the order, the
+    /// script and category filters, the hiding and the grouping.
+    fn request(&self) -> Request {
+        let view = match &self.place {
+            Place::Library(view) => view.clone(),
+            Place::Catalogue { .. } | Place::Compare => View::All,
+        };
+        let shown = &self.view;
+        Request {
+            view,
+            query: self.search.clone(),
+            sort: shown.sort.into(),
+            script: shown.script.clone(),
+            script_covers: shown.script_covers,
+            category: shown.category(),
+            show_non_text: shown.show_non_text,
+            group: shown.group.into(),
+        }
+    }
+
+    /// How many families each script and category choice would show, and how many the view hides.
+    pub(crate) fn facet_counts(&mut self) -> &FacetCounts {
+        let request = self.request();
+        self.query.facet_counts(&self.snapshot, &self.marks, &request)
+    }
+
+    /// Clears the script and category filters.
+    pub(crate) fn clear_filters(&mut self) {
+        self.view.script.clear();
+        self.view.category.clear();
     }
 
     /// The folder tree of the library folders.

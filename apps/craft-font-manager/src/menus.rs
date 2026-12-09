@@ -136,6 +136,8 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         kind(LibraryCommand::ToggleSidebar, false),
         library(LibraryCommand::ShowDetails),
         Node::Separator,
+        library(LibraryCommand::ClearFilters),
+        Node::Separator,
         library(LibraryCommand::ZoomIn),
         library(LibraryCommand::ZoomOut),
         library(LibraryCommand::ResetPreview),

@@ -244,14 +244,17 @@ impl Snapshot {
     }
 
     /// Gives the families `hints` names (by folded name, wherever their faces are) the category
-    /// and main script it holds for them.
+    /// and main script it holds for them. A slab serif stays a slab serif where the hint says
+    /// serif: catalogues file slab serifs as serifs.
     pub fn apply_hints(&mut self, hints: &ClassHints) {
         if hints.is_empty() {
             return;
         }
         for family in &mut self.families {
             let Some(&(category, script)) = hints.get(&family.key) else { continue };
-            if let Some(category) = category {
+            if let Some(category) = category
+                && !(category == Category::Serif && family.category == Category::Slab)
+            {
                 family.category = category;
             }
             if script != 0 {

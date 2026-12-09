@@ -226,8 +226,8 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
     };
 }
 
-/// The family's facts: format, designer, foundry, version, scripts, when it was added and how it
-/// looks. Facts with no value are left out.
+/// The family's facts: format, designer, foundry, version, category, main script, scripts, when
+/// it was added and how it looks. Facts with no value are left out.
 fn about(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let faces = snapshot.faces_of(family);
     let scanned = sample_face(snapshot, family).and_then(|face| snapshot.preferred(face)).map(|(_, scanned)| scanned);
@@ -242,6 +242,8 @@ fn about(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, w
         (&words.fact_designer, scanned.and_then(|face| face.designer.clone())),
         (&words.fact_foundry, scanned.and_then(|face| face.manufacturer.clone())),
         (&words.fact_version, scanned.and_then(|face| face.version.clone())),
+        (&words.fact_category, Some(words.category_name(family.category).as_str().to_owned())),
+        (&words.fact_main_script, main_script(family.primary_script, words)),
         (&words.fact_scripts, scripts(family.scripts, words)),
         (&words.fact_colour, colour(ui, library, snapshot, family, words)),
         (&words.fact_added, added(ui, faces)),
@@ -306,6 +308,11 @@ fn scripts(scripts: u128, words: &LibraryWords) -> Option<String> {
     let names: Vec<String> =
         script_codes().filter(|(_, bit)| scripts & bit != 0).map(|(code, _)| words.script_name(code).as_str().to_owned()).collect();
     (!names.is_empty()).then(|| names.join(words.outcome_join.as_str()))
+}
+
+/// The name of the main script `bit`, when it is one.
+fn main_script(bit: u128, words: &LibraryWords) -> Option<String> {
+    script_codes().find(|&(_, have)| have == bit && bit != 0).map(|(code, _)| words.main_script_name(code).as_str().to_owned())
 }
 
 /// The day the library first saw the first of `faces`, in the user's date format.

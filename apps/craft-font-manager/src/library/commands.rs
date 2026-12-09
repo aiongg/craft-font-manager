@@ -81,6 +81,9 @@ pub enum LibraryCommand {
     /// Set the sample size and the sample text back to their defaults.
     #[command(label = "Reset Preview", icon = "reset")]
     ResetPreview,
+    /// Show every script and category again.
+    #[command(label = "Clear Filters", icon = "funnel")]
+    ClearFilters,
     /// Show the families as a list.
     #[command(label = "List", icon = "list", kind = "radio", group = "library.layout")]
     ShowList,
@@ -144,6 +147,8 @@ struct StatesKey {
     details_shown: bool,
     /// The sample size and text are their defaults.
     preview_default: bool,
+    /// The script or category filter is on.
+    filtered: bool,
     layout: Layout,
     /// The sample size can grow, and shrink.
     zoom: (bool, bool),
@@ -196,6 +201,7 @@ impl Commands {
             sidebar_shown: library.sidebar_shown(),
             details_shown: library.details_family().is_some(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
+            filtered: library.view.filtered(),
             layout: library.view.layout,
             zoom: (f64::from(library.view.size) < *SIZES.end(), f64::from(library.view.size) > *SIZES.start()),
             missing: library.activation_ui.has_missing(),
@@ -234,6 +240,7 @@ impl Commands {
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
+            states.set(LibraryCommand::ClearFilters, CommandState::new().enabled(key.in_library && key.filtered));
             states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
             states.set(LibraryCommand::ShowTiles, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::Tiles));
             states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.samples && key.zoom.0));
@@ -329,6 +336,10 @@ impl Library {
             LibraryCommand::ResetPreview => {
                 self.view.size = SAMPLE_SIZE;
                 self.view.sample.clear();
+                self.save_view();
+            }
+            LibraryCommand::ClearFilters => {
+                self.clear_filters();
                 self.save_view();
             }
             LibraryCommand::ShowList | LibraryCommand::ShowTiles => {
