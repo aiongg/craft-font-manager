@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use craft::behavior::press::MULTI_CLICK_TIME;
 use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::{Key, Modifiers, vec2};
 use craft::host::{AppInfo, Host};
@@ -62,6 +63,7 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
         let settings = &settings;
         AppShell::new(WindowKey::main())
             .body(move |ui, _, library: &mut Library| {
+                library.release_held_details(ui.ctx());
                 let shown = library.panes_shown();
                 layout::panes(
                     ui,
@@ -422,6 +424,24 @@ fn a_double_click_on_a_family_toggles_its_activation_and_enter_shows_its_details
 }
 
 #[test]
+fn a_click_on_a_family_opens_the_details_pane_once_a_double_click_can_no_longer_follow() {
+    let (fonts, ledger) = (temp_folder("click-details"), temp_folder("click-details-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let tile = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("Hack, ")));
+        node.and_then(|node| fx.target(node)).expect("Hack's tile is on screen")
+    };
+    fx.click(&tile).settle();
+    let details = |shared: &Shared| shared.borrow().as_ref().expect("open").panes_shown().details;
+    assert!(!details(&shared), "the pane waits while a second click could follow");
+    fx.advance(MULTI_CLICK_TIME).settle();
+    assert!(details(&shared), "the pane opens on the clicked family");
+    assert!(fake.registered().is_empty(), "one click activates nothing");
+}
+
+#[test]
 fn after_a_click_on_a_family_the_arrows_move_through_the_families_and_enter_and_escape_cross_to_details() {
     let (fonts, ledger) = (temp_folder("family-keys"), temp_folder("family-keys-ledger"));
     let fake = Arc::new(Fake::default());
@@ -443,7 +463,8 @@ fn after_a_click_on_a_family_the_arrows_move_through_the_families_and_enter_and_
         (family(library, "Hack"), family(library, "Ubuntu"))
     };
 
-    fx.click(&tile).settle();
+    // The details pane opens once a double click can no longer follow.
+    fx.click(&tile).advance(MULTI_CLICK_TIME).settle();
     run_fired(&mut fx, &shared);
     assert_eq!(lead(&shared), Some(hack), "the click selects Hack");
     let pane = fx.by_label("Details").expect("the details pane shows").rect;

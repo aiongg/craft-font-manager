@@ -5,7 +5,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
+use craft::behavior::press::MULTI_CLICK_TIME;
 use craft::behavior::{ColumnWidth, IconId, Mixed, Selection, SelectionChange, keyed};
 use craft::egui::{Context, Ui};
 use craft::i18n::{DateStyle, DateTime, TimeZone};
@@ -21,6 +23,7 @@ use craft::ui::primitives::{IconSpec, TextRun};
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
+use craft::ui::runtime::frame;
 use craft::ui::sections::{Panel, Section};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
@@ -43,6 +46,10 @@ use crate::words::LibraryWords;
 pub struct State {
     /// The family the user closed the pane on; selecting another one shows it again.
     pub(crate) closed_on: Option<FamilyKey>,
+    /// The family a click picked while the pane was closed, and the clock time the pane may show
+    /// it: until then the pane stays closed, so a double click's second click lands where the first
+    /// did.
+    pub(crate) held: Option<(FamilyKey, f64)>,
     /// Show Details asked for the keys: the activation line takes the focus when the pane shows.
     pub(crate) focus: bool,
     /// The style, coordinates, features and text the preview tabs share.
@@ -71,7 +78,27 @@ impl Library {
             self.selection.lead = Some(key);
         }
         self.details.closed_on = None;
+        self.details.held = None;
         self.details.focus = true;
+    }
+
+    /// Keeps the closed pane closed on `key`, which a click just picked, for the double-click
+    /// time.
+    pub(crate) fn hold_details(&mut self, ctx: &Context, key: FamilyKey) {
+        self.details.held = Some((key, frame::clock(ctx) + MULTI_CLICK_TIME));
+        ctx.request_repaint_after(Duration::from_secs_f64(MULTI_CLICK_TIME));
+    }
+
+    /// Lets the pane show once the double-click time after the click has passed. Call each frame
+    /// before the panes are laid out.
+    pub fn release_held_details(&mut self, ctx: &Context) {
+        let Some((_, until)) = &self.details.held else { return };
+        let left = until - frame::clock(ctx);
+        if left <= 0.0 {
+            self.details.held = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_secs_f64(left));
+        }
     }
 
     /// Close Details: its key in the details pane takes the keys back to the list's lead and
