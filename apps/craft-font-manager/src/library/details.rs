@@ -131,7 +131,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let snapshot = Arc::clone(&library.snapshot);
     let Some(family) = snapshot.family(&key) else { return };
     let remembered = library.settings.lock().get().details.tab;
-    let tabs = tabs_for(&snapshot, family, &words);
+    let tabs = tabs_for(library, &snapshot, family, &words);
     // A remembered tab the family lacks shows Styles without forgetting the choice.
     let mut tab = if tabs.iter().any(|entry| entry.tab == remembered) { remembered } else { DetailsTab::Styles };
     let mut picked_tab = None;
@@ -166,6 +166,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             DetailsTab::Glyphs => bounded(ui, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Waterfall => tabs::waterfall::show(ui, library, &words, &key, &mut preview),
             DetailsTab::Tester => bounded(ui, |ui| tabs::tester::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Features => tabs::features::show(ui, library, &words, &key, &mut preview),
             DetailsTab::Variable => tabs::variable::show(ui, library, &words, &key, &mut preview),
         }
     });
@@ -186,13 +187,14 @@ struct TabEntry {
 
 /// The tabs the pane has for `family`, in order. A preview tab whose module isn't ready for the
 /// family is absent.
-fn tabs_for(snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Vec<TabEntry> {
+fn tabs_for(library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Vec<TabEntry> {
     let entry = |tab, label: &Label| TabEntry { tab, label: label.clone() };
     let candidates = [
         (DetailsTab::Styles, true, &words.details_styles_tab),
         (DetailsTab::Glyphs, tabs::glyphs::ready(snapshot, family), &words.details_glyphs_tab),
         (DetailsTab::Waterfall, tabs::waterfall::ready(snapshot, family), &words.details_waterfall_tab),
         (DetailsTab::Tester, tabs::tester::ready(snapshot, family), &words.details_tester_tab),
+        (DetailsTab::Features, tabs::features::ready(library, snapshot, family), &words.details_features_tab),
         (DetailsTab::Variable, tabs::variable::ready(snapshot, family) && has_variable_face(snapshot, family), &words.details_variable_tab),
         (DetailsTab::Info, true, &words.details_info_tab),
     ];

@@ -10,6 +10,7 @@ use craft_font_library::{FaceId, FaceRecord};
 
 use crate::library::preview::Preview;
 
+pub mod features;
 pub mod glyphs;
 pub mod tester;
 pub mod variable;

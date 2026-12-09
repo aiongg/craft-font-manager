@@ -40,8 +40,8 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let mut face = default;
     Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
         face = super::style_select(ui, words.waterfall_style.clone(), &faces, default, preview);
-        features_ui::button(ui, library, words, key, preview);
     });
+    features_ui::on_line(ui, library, words, key, preview);
 
     let view = &library.view;
     let (inverted, text) = (view.inverted, samples::for_family(&view.sample, family.scripts, &family.own_sample, samples::Pick::of(view)));

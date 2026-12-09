@@ -1056,3 +1056,39 @@ fn a_library_folder_shows_with_its_parent_and_renaming_it_shows_its_new_name_unt
     let back = sidebar_row(&fx, &folder).map(|(_, name)| name);
     assert_eq!(back.as_deref(), Some(own.as_str()), "the folder shows its own label again");
 }
+
+#[test]
+fn a_feature_checked_in_the_features_tab_shows_in_the_waterfall_tab_with_a_line_to_clear_it() {
+    let (fonts, ledger) = (temp_folder("features"), temp_folder("features-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let set_tab = |tab| {
+        let held = shared.borrow();
+        held.as_ref().expect("open").settings.lock().update(|prefs| prefs.details.tab = tab);
+    };
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Ubuntu"));
+    }
+    set_tab(DetailsTab::Features);
+    // The tab is in the pane once the face's tables have been read.
+    let started = Instant::now();
+    while fx.by_label("Fractions").is_none() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let check = fx.by_label("Fractions").expect("listed");
+    fx.click(&check).settle();
+    assert!(
+        shared.borrow().as_ref().expect("open").details.preview.features.get(b"frac").is_some_and(|&value| value != 0),
+        "the choice is in the preview"
+    );
+    set_tab(DetailsTab::Waterfall);
+    fx.settle();
+    assert!(on_screen(&fx, "Features on: Fractions"), "the Waterfall tab names the feature: {:?}", seen(&fx));
+    let clear = fx.by_label("Clear").expect("the line has a link to clear the features");
+    fx.click(&clear).settle();
+    assert!(shared.borrow().as_ref().expect("open").details.preview.features.is_empty(), "the features are cleared");
+}

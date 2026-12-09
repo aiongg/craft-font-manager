@@ -416,6 +416,7 @@ craft::ui::words! {
         details_waterfall_tab: "fontLibrary.detailsWaterfallTab" = "Waterfall";
         details_tester_tab: "fontLibrary.detailsTesterTab" = "Tester";
         details_variable_tab: "fontLibrary.detailsVariableTab" = "Variable";
+        details_features_tab: "fontLibrary.detailsFeaturesTab" = "Features";
         // The Waterfall tab.
         waterfall_style: "fontLibrary.waterfallStyle" = "Style";
         waterfall_line: template "fontLibrary.waterfallLine" = "{size} pt: {text}";
@@ -444,6 +445,7 @@ craft::ui::words! {
         features: "fontLibrary.features" = "Features";
         features_reset: "fontLibrary.featuresReset" = "Reset";
         features_none: "fontLibrary.featuresNone" = "This font has no features to turn on";
+        features_on: template "fontLibrary.featuresOn" = "Features on: {names}";
         fg_figures: "fontLibrary.fgFigures" = "Figures";
         fg_case: "fontLibrary.fgCase" = "Case";
         fg_ligatures: "fontLibrary.fgLigatures" = "Ligatures";

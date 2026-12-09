@@ -59,8 +59,8 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         face = super::style_select(ui, words.variable_style.clone(), &faces, default, preview);
         // The popover lists the features of the style this tab shows.
         preview.face.get_or_insert(face.id);
-        features_ui::button(ui, library, words, key, preview);
     });
+    features_ui::on_line(ui, library, words, key, preview);
     match library.facts.get(&snapshot, face) {
         Facts::Loading => {
             Text::new(words.variable_loading.clone()).shade(Shade::Muted).show(ui);
