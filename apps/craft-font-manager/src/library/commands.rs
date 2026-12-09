@@ -362,9 +362,7 @@ impl Library {
             LibraryCommand::RetryActivation => self.activation.request(ActivationRequest::RetryActivation),
             LibraryCommand::RestoreActivationBackup => self.activation.request(ActivationRequest::RestoreBackup),
             LibraryCommand::Settings => self.activation_ui.settings.open = true,
-            LibraryCommand::ToggleSidebar => {
-                self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
-            }
+            LibraryCommand::ToggleSidebar => self.toggle_sidebar(),
             LibraryCommand::ToggleFilters => {
                 self.view.filter_column = !self.view.filter_column;
                 self.save_view();

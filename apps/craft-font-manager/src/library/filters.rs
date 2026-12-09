@@ -43,8 +43,12 @@ pub(super) fn of(view: &LibraryView) -> Filters {
 /// sidebar starts, narrower in a middle too narrow for samples beside it.
 pub(super) fn columns(ui: &Ui, room: f32) -> Vec<ColumnWidth> {
     let column = Env::of(ui).tokens.size.dock.column;
-    let width = if room < column * 2.5 { column * 0.6 } else { column * 0.7 };
-    vec![ColumnWidth::Fixed(width), ColumnWidth::fill(1.0)]
+    vec![ColumnWidth::Fixed(width(column, room)), ColumnWidth::fill(1.0)]
+}
+
+/// The column's width in a middle `room` wide under the dock column width `column`.
+pub(super) fn width(column: f32, room: f32) -> f32 {
+    if room < column * 2.5 { column * 0.6 } else { column * 0.7 }
 }
 
 /// Shows the column, which scrolls when it is taller than the room.
@@ -106,23 +110,67 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
 }
 
-/// The names of the choices that narrow the families, in the column's order.
-pub(super) fn names(library: &Library, words: &LibraryWords) -> Vec<Label> {
+/// One choice that narrows the families, which its chip above the list takes out.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Choice {
+    /// A ticked source, by its id.
+    Source(String),
+    /// The status other than Any.
+    Status,
+    /// A ticked Category row.
+    Categories(&'static [Category]),
+    /// The chosen language.
+    Language,
+    /// A ticked property.
+    Property(Property),
+}
+
+impl Choice {
+    /// Takes the choice out of `filters`, leaving the others.
+    pub(super) fn remove(&self, filters: &mut Filters) {
+        match self {
+            Choice::Source(id) => filters.sources.retain(|each| each != id),
+            Choice::Status => filters.status = ShowFonts::All,
+            Choice::Categories(row) => filters.categories.retain(|id| !row.iter().any(|c| c.id() == id)),
+            Choice::Language => filters.language.clear(),
+            Choice::Property(property) => filters.properties.retain(|each| each != property),
+        }
+    }
+}
+
+/// The choices that narrow the families, each with its name, in the column's order.
+pub(super) fn chosen(library: &Library, words: &LibraryWords) -> Vec<(Choice, Label)> {
     let filters = &library.view.filters;
-    let ticked = filters.sources();
-    let mut names: Vec<Label> = sources(library, words).into_iter().filter(|(source, _)| ticked.contains(source)).map(|(_, name)| name).collect();
+    let known = sources(library, words);
+    let mut chosen: Vec<(Choice, Label)> = Vec::new();
+    for (source, name) in &known {
+        let id = prefs::source_id(source);
+        if filters.sources.contains(&id) {
+            chosen.push((Choice::Source(id), name.clone()));
+        }
+    }
+    // A ticked folder the library no longer lists still narrows, so it gets a chip by its path.
+    for id in filters.sources.iter().filter(|id| !known.iter().any(|(source, _)| prefs::source_id(source) == **id)) {
+        chosen.push((Choice::Source(id.clone()), Label::from(id.clone())));
+    }
     match filters.status {
         ShowFonts::All => {}
-        ShowFonts::Active => names.push(words.badge_active.clone()),
-        ShowFonts::Inactive => names.push(words.badge_inactive.clone()),
+        ShowFonts::Active => chosen.push((Choice::Status, words.badge_active.clone())),
+        ShowFonts::Inactive => chosen.push((Choice::Status, words.badge_inactive.clone())),
     }
     let categories = filters.categories();
-    names.extend(CATEGORY_ROWS.into_iter().filter(|row| row.iter().any(|c| categories.contains(c))).map(|row| category_row_name(row, words).clone()));
-    if let Some(code) = canonical_script(&filters.language) {
-        names.push(words.script_name(code));
+    for row in CATEGORY_ROWS.into_iter().filter(|row| row.iter().any(|c| categories.contains(c))) {
+        chosen.push((Choice::Categories(row), category_row_name(row, words).clone()));
     }
-    names.extend(Property::ALL.into_iter().filter(|p| filters.properties.contains(p)).map(|p| property_name(p, words).clone()));
-    names
+    let language = filters.language.trim();
+    if !language.is_empty() {
+        let name = canonical_script(language).map_or_else(|| Label::from(language.to_owned()), |code| words.script_name(code));
+        chosen.push((Choice::Language, name));
+    }
+    for property in Property::ALL.into_iter().filter(|p| filters.properties.contains(p)) {
+        chosen.push((Choice::Property(property), property_name(property, words).clone()));
+    }
+    chosen
 }
 
 /// Every source the Source section lists with its name: the system's fonts, the downloaded

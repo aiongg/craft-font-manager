@@ -196,6 +196,8 @@ pub struct Library {
     pub(crate) compare: compare::State,
     /// What the details pane's Glyphs tab keeps between frames.
     pub(crate) glyphs: glyphs::Glyphs,
+    /// What the window's width left room for.
+    room: layout::Room,
 }
 
 impl Library {
@@ -278,6 +280,7 @@ impl Library {
             topbar: topbar::State::default(),
             compare,
             glyphs,
+            room: layout::Room::default(),
         }
     }
 
@@ -326,16 +329,17 @@ impl Library {
         }
     }
 
-    /// Which side panes show beside the families; while comparing, the details pane shows the
-    /// comparison.
+    /// Which side panes and filter column the user shows beside the families, room or not; while
+    /// comparing, the details pane shows the comparison.
     pub fn panes_shown(&self) -> layout::Shown {
         let comparing = self.comparing();
-        layout::Shown { sidebar: self.sidebar_shown(), details: comparing || self.details_family().is_some(), comparing }
-    }
-
-    /// Whether the sidebar shows beside the families.
-    pub fn sidebar_shown(&self) -> bool {
-        self.settings.lock().get().sidebar.shown
+        layout::Shown {
+            sidebar: self.settings.lock().get().sidebar.shown,
+            sidebar_over: self.room.opened_over(),
+            filters: self.view.filter_column && matches!(self.place, Place::Library(_)),
+            details: comparing || self.details_family().is_some(),
+            comparing,
+        }
     }
 
     /// The selected family the details pane is about: the selection's lead, or its last family.

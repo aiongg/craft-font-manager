@@ -64,7 +64,7 @@ fn window(library: Shared, host: Arc<Host>, settings: SharedSettings<Prefs>) -> 
         AppShell::new(WindowKey::main())
             .body(move |ui, _, library: &mut Library| {
                 library.release_held_details(ui.ctx());
-                let shown = library.panes_shown();
+                let shown = library.fit_panes(ui);
                 layout::panes(
                     ui,
                     settings,
@@ -1172,4 +1172,80 @@ fn a_click_on_a_family_s_activation_mark_toggles_it_and_leaves_the_selection_alo
     let library = held.as_ref().expect("open");
     assert_eq!(library.selection.items, [ubuntu], "the selection stays on Ubuntu");
     assert!(!library.selection.contains(&hack));
+}
+
+#[test]
+fn a_filter_chip_takes_out_its_own_choice_and_the_chips_go_with_the_last_one() {
+    let (fonts, ledger) = (temp_folder("chips"), temp_folder("chips-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.view.filters.categories = vec![craft_font_library::Category::Mono.id().to_owned()];
+        library.view.filters.status = crate::prefs::ShowFonts::Inactive;
+        library.run(fx.ctx(), LibraryCommand::ToggleFilters, FireSource::Key);
+    }
+    fx.settle();
+    assert!(fx.by_label("Filters").is_none(), "the filter column is closed");
+    let mono = fx.by_label("Mono").expect("a chip names the category");
+    assert!(fx.by_label("Inactive").is_some(), "a chip names the status");
+
+    fx.click(&mono).settle();
+    {
+        let held = shared.borrow();
+        let filters = &held.as_ref().expect("open").view.filters;
+        assert!(filters.categories.is_empty(), "the chip took out its category");
+        assert_eq!(filters.status, crate::prefs::ShowFonts::Inactive, "and left the status");
+    }
+    assert!(fx.by_label("Mono").is_none() && fx.by_label("Inactive").is_some(), "the chip went and the other stays");
+
+    // Focus moved on to the status chip, which the keyboard takes out.
+    fx.key(Key::Space, Modifiers::NONE).settle();
+    assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the keyboard took out the status");
+    assert!(fx.by_label("Inactive").is_none() && fx.by_label("Clear All").is_none(), "no chips show without a filter");
+}
+
+#[test]
+fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_rail_shows_over_the_families() {
+    let (fonts, ledger) = (temp_folder("narrow"), temp_folder("narrow-ledger"));
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    let families = |fx: &Fixture| fx.by_label("Font families").expect("the families show").rect;
+    let height = 720.0;
+    assert!(fx.by_label("Filters").is_some() && fx.by_label("Library sidebar").is_some(), "a wide window shows both");
+
+    // Narrow the window until the filter column gives way.
+    let mut width = 1120.0;
+    let mut column = fx.by_label("Filters").expect("shown").rect.width();
+    let mut before = families(&fx).width();
+    while fx.by_label("Filters").is_some() {
+        assert!(width > 200.0, "the filter column gives way before the window is tiny");
+        column = fx.by_label("Filters").expect("shown").rect.width();
+        before = families(&fx).width();
+        width -= 20.0;
+        fx.room(vec2(width, height)).settle();
+    }
+    assert!(fx.by_label("Library sidebar").is_some(), "the sidebar stays while the filter column goes");
+    let after = families(&fx).width();
+    assert!(after > before && after > column, "the families take the column's room: {before} to {after}, column {column}");
+    assert!(shared.borrow().as_ref().expect("open").view.filter_column, "the user's choice to show the column stays");
+
+    // Narrower still, the sidebar gives way; the rail's button shows it over the families.
+    while fx.by_label("Library sidebar").is_some() {
+        assert!(width > 100.0, "the sidebar gives way before the window is tiny");
+        width -= 20.0;
+        fx.room(vec2(width, height)).settle();
+    }
+    assert!(families(&fx).width() > 0.0, "the families still show");
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSidebar, FireSource::Key);
+    fx.settle();
+    let sidebar = fx.by_label("Library sidebar").expect("the rail's button shows the sidebar").rect;
+    assert!(sidebar.intersect(families(&fx)).width() > 1.0, "over the families");
+    assert!(prefs.lock().get().sidebar.shown, "the saved choice to show the sidebar stays");
+
+    // A wide window shows every region again beside the families.
+    fx.room(vec2(1120.0, height)).settle();
+    assert!(fx.by_label("Filters").is_some(), "the filter column comes back");
+    let sidebar = fx.by_label("Library sidebar").expect("the sidebar comes back").rect;
+    assert!(sidebar.intersect(families(&fx)).width() < 1.0, "beside the families");
 }

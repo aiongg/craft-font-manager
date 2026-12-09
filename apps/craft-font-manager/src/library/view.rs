@@ -192,7 +192,7 @@ pub(super) fn families_id() -> Id {
 
 /// The filter column, when it shows, beside the families of the picked view.
 pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    if !library.view.filter_column {
+    if !library.filter_column_shown() {
         family_list(ui, library, words);
         return;
     }
@@ -209,7 +209,6 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     sidebar_matches(ui, library, words);
     let size = library.view.size;
     library.view.size = if size.is_finite() { size.clamp(*SIZES.start() as f32, *SIZES.end() as f32) } else { SAMPLE_SIZE };
-    filter_notice(ui, library, words);
     let families = library.families();
     let hidden = library.facet_counts().hidden as usize;
     if library.hidden != hidden {
@@ -346,20 +345,6 @@ fn announce_count(ui: &Ui, library: &mut Library, words: &LibraryWords, shown: u
         announce(ui.ctx(), words.shown_now.text(n, &Env::of(ui).format().integer(n)).to_string(), Politeness::Polite);
     }
     library.announced = Some(filters);
-}
-
-/// The notice that says a filter is on while the filter column is hidden, with a way to clear
-/// them.
-fn filter_notice(ui: &mut Ui, library: &Library, words: &LibraryWords) {
-    if library.view.filter_column || !library.view.filtered() {
-        return;
-    }
-    let names = super::filters::names(library, words);
-    let names: Vec<&str> = names.iter().map(Label::as_str).collect();
-    Notice::new(Tone::Info, words.filter_notice.fill(&[("filters", &names.join(words.detail_join.as_str()))]))
-        .layout(NoticeLayout::Bar)
-        .action(NoticeAction::command(LibraryCommand::ClearFilters))
-        .show(ui);
 }
 
 /// Whether `view` lists only families with a face in the library's folders, so it stays empty

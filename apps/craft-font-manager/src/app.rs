@@ -149,7 +149,7 @@ impl ShellApp for FontManager {
             .body_label(fonts)
             .body(|ui, _, views: &mut Views| {
                 views.library.release_held_details(ui.ctx());
-                let shown = views.library.panes_shown();
+                let shown = views.library.fit_panes(ui);
                 library::layout::panes(
                     ui,
                     settings,
