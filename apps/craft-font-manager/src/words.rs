@@ -515,6 +515,9 @@ craft::ui::words! {
         compare_axes: "fontLibrary.compareAxes" = "Axes";
         /// `{feature}` the feature's name, such as "small capitals".
         compare_no_feature: template "fontLibrary.compareNoFeature" = "No {feature}";
+        // The comparison's members, named with their feature notes.
+        /// A member's tile; `{note}` the features it lacks, such as "No small capitals".
+        compare_member_noted: template "fontLibrary.compareMemberNoted" = "{family}, {style}, {note}";
     }
 }
 
