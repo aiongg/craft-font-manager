@@ -560,11 +560,19 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             .filter_map(|(file, _)| file.key.path.parent().map(|folder| folder.display().to_string()))
             .collect();
         let findings = match &file.check {
-            Some(Check::Ok) => Some(words.fact_no_findings.as_str().to_owned()),
-            Some(Check::Warn(issues) | Check::Damaged(issues)) => {
+            Some(Check::Ok | Check::Warn(_)) => Some(words.fact_no_findings.as_str().to_owned()),
+            Some(Check::Damaged(issues)) => {
                 Some(issues.iter().map(|issue| styles::issue_text(issue, words)).collect::<Vec<_>>().join(words.outcome_join.as_str()))
             }
             None => None,
+        };
+        // What the check noted that doesn't stop the font working, for people who make fonts.
+        let notes = match &file.check {
+            Some(Check::Warn(issues)) => {
+                let lines: Vec<String> = issues.iter().map(|issue| styles::issue_text(issue, words)).collect();
+                Some(lines.join("\n"))
+            }
+            _ => None,
         };
         let facts = [
             (&words.fact_postscript, scanned.postscript_name.clone()),
@@ -573,6 +581,7 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             (&words.fact_file, Some(file.key.path.display().to_string())),
             (&words.fact_size, Some(units.file_size(file.key.stamp.len))),
             (&words.fact_checks, findings),
+            (&words.fact_technical_notes, notes),
             (&words.fact_other_copies, (!others.is_empty()).then(|| others.join("\n"))),
         ];
         Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| {

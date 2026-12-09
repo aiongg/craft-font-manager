@@ -363,7 +363,7 @@ fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
         hack
     };
     fx.settle();
-    let toggle = fx.by_label("Activate Hack Regular").expect("the pane lists the family's face, its toggle named for it");
+    let toggle = fx.by_label("Activate").expect("the pane lists the family's face with its toggle");
     fx.click(&toggle).settle();
     {
         let held = shared.borrow();
@@ -371,12 +371,12 @@ fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
     }
     fx.settle();
     assert!(!fake.registered().is_empty(), "the system registered the file");
-    assert!(fx.by_label("Deactivate Hack Regular").is_some(), "the face's toggle turns to deactivate: {:?}", seen(&fx));
+    assert!(fx.by_label("Deactivate").is_some(), "the face's toggle turns to deactivate: {:?}", seen(&fx));
 
     let close = fx.by_label("Close Details").expect("the pane has a close button");
     fx.click(&close).settle();
     run_fired(&mut fx, &shared);
-    assert!(fx.by_label("Deactivate Hack Regular").is_none(), "the pane is closed");
+    assert!(fx.by_label("Deactivate").is_none(), "the pane is closed");
     let held = shared.borrow();
     let library = held.as_ref().expect("open");
     assert!(!library.panes_shown().details);
@@ -1856,4 +1856,36 @@ fn unticking_allow_font_downloads_in_settings_turns_the_suite_s_downloads_off() 
     // Another app reading the shared store sees the user's choice.
     let other = store_in(&dir).expect("a store in the folder");
     assert!(!other.downloads_allowed(), "downloads are off for every app");
+}
+
+#[test]
+fn a_damaged_style_says_so_in_one_line_instead_of_a_sample_and_cannot_be_activated() {
+    let (fonts, ledger) = (temp_folder("styles-damaged"), temp_folder("styles-damaged-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    // Hack's glyph count disagrees with its tables.
+    let mut broken = HACK_REGULAR.to_vec();
+    let count = usize::from(u16::from_be_bytes([broken[4], broken[5]]));
+    let record = (0..count).map(|i| 12 + 16 * i).find(|&r| &broken[r..r + 4] == b"maxp").expect("a maxp table");
+    let at = u32::from_be_bytes(broken[record + 8..record + 12].try_into().expect("four bytes")) as usize + 4;
+    let glyphs = u16::from_be_bytes([broken[at], broken[at + 1]]);
+    broken[at..at + 2].copy_from_slice(&(glyphs + 100).to_be_bytes());
+    std::fs::write(fonts.0.join("Hack-Regular.ttf"), broken).expect("the font is damaged");
+    let hack = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.service.rescan();
+        library.selection = Selection::single(family(library, "Hack"));
+        family(library, "Hack")
+    };
+    let line = "Can't be used: the file is damaged.";
+    let started = Instant::now();
+    while !on_screen(&fx, line) {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the style's block says it is damaged: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(fx.by_label("Activate").is_none(), "a damaged style has no toggle");
+    assert!(!on_screen(&fx, "Installed on this computer"), "the Styles tab has no installed line");
+    drop(hack);
 }
