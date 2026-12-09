@@ -343,8 +343,9 @@ fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
     assert!(!fake.registered().is_empty(), "the system registered the file");
     assert!(fx.by_label("Deactivate Hack Regular").is_some(), "the face's toggle turns to deactivate: {:?}", seen(&fx));
 
-    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseDetails, FireSource::Key);
-    fx.settle();
+    let close = fx.by_label("Close Details").expect("the pane has a close button");
+    fx.click(&close).settle();
+    run_fired(&mut fx, &shared);
     assert!(fx.by_label("Deactivate Hack Regular").is_none(), "the pane is closed");
     let held = shared.borrow();
     let library = held.as_ref().expect("open");
@@ -417,6 +418,59 @@ fn a_double_click_on_a_family_toggles_its_activation_and_enter_shows_its_details
     run_fired(&mut fx, &shared);
     assert!(focus_in_pane(&fx), "Enter takes the keys into the details pane");
     assert!(!fake.registered().is_empty(), "Enter leaves Hack active");
+}
+
+#[test]
+fn after_a_click_on_a_family_the_arrows_move_through_the_families_and_enter_and_escape_cross_to_details() {
+    let (fonts, ledger) = (temp_folder("family-keys"), temp_folder("family-keys-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let tile = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("Hack, ")));
+        node.and_then(|node| fx.target(node)).expect("Hack's tile is on screen")
+    };
+    let on_list = |fx: &Fixture| fx.focused_stop().is_some_and(|(id, _)| id == view::families_id());
+    let focus_in = |fx: &Fixture, area: craft::egui::Rect| {
+        let tree = fx.tree();
+        fx.focused_stop().and_then(|(id, _)| tree.bounds_of(NodeKey::of(id))).is_some_and(|rect| area.contains_rect(rect))
+    };
+    let lead = |shared: &Shared| shared.borrow().as_ref().and_then(Library::selection_lead);
+    let (hack, ubuntu) = {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        (family(library, "Hack"), family(library, "Ubuntu"))
+    };
+
+    fx.click(&tile).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(lead(&shared), Some(hack), "the click selects Hack");
+    let pane = fx.by_label("Details").expect("the details pane shows").rect;
+    assert!(on_list(&fx), "the click leaves the keys on the families");
+
+    fx.key(Key::ArrowDown, Modifiers::NONE).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(lead(&shared), Some(ubuntu.clone()), "Down moves to the next family");
+    assert_eq!(shared.borrow().as_ref().expect("open").selection.items, std::slice::from_ref(&ubuntu), "and selects it");
+    assert!(on_list(&fx), "the keys stay on the families");
+
+    fx.key(Key::Enter, Modifiers::NONE).settle();
+    run_fired(&mut fx, &shared);
+    assert!(focus_in(&fx, pane), "Enter takes the keys into the details pane");
+
+    // Escape is Close Details' key; the window here has no keymap, so the command runs as the key
+    // would fire it.
+    let close = |fx: &mut Fixture| {
+        shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::CloseDetails, FireSource::Key);
+        fx.settle();
+    };
+    close(&mut fx);
+    assert!(on_list(&fx), "Escape takes the keys back to the families");
+    assert_eq!(lead(&shared), Some(ubuntu), "on the family they left");
+    assert!(shared.borrow().as_ref().expect("open").panes_shown().details, "the details pane stays open");
+    close(&mut fx);
+    assert!(!shared.borrow().as_ref().expect("open").panes_shown().details, "Escape on the families closes the pane");
+    assert!(on_list(&fx), "and the keys stay on the families");
 }
 
 /// `font` with one byte of its glyph data changed: a different face with the same names.

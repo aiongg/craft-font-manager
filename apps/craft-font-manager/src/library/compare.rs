@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, ReorderKeys, Selection};
-use craft::egui::{Pos2, Rect, Ui, UiBuilder};
+use craft::egui::{Id, Pos2, Rect, Ui, UiBuilder};
 use craft::font_manager::axes::{AxesButton, AxisValues};
 use craft::i18n::{Direction, Format};
 use craft::ui::bars::{Bar, BarKind};
@@ -315,6 +315,12 @@ impl Library {
     }
 }
 
+/// The id of the comparison's grid. It is fixed, so the grid keeps the keyboard focus when the
+/// details pane opens or closes beside it.
+pub(super) fn members_id() -> Id {
+    Id::unique("library-comparison")
+}
+
 /// Remembers the place shown before the comparison. Call once per frame.
 pub(super) fn follow_place(library: &mut Library) {
     if library.place != Place::Compare && library.compare.before.as_ref() != Some(&library.place) {
@@ -569,6 +575,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 
     let source = Members(&members);
     let grid = TileGrid::new(words.comparison.clone())
+        .id(members_id())
         .selection(Bind::bound(&mut library.compare.selection))
         .zoom(GridZoom::Fixed(1.0))
         .column_rule(ColumnRule::Exactly(across))
