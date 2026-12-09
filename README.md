@@ -63,9 +63,8 @@ shows only for families it applies to.
 The preview tabs share one style choice, the axis positions set in Variable, and the OpenType
 features turned on with the Features button, so each tab shows the same in-between style.
 
-The sample bar sets the text of every sample. Its script menu shows each family in a chosen
-script's sentence, and right-to-left shows families that cover Arabic, Hebrew or another
-right-to-left script in that script, set from the right.
+The preview toolbar over the families sets the text and size of every sample. Its Samples menu
+offers preset texts, and its script menu shows each family in a chosen script's sentence.
 
 **Compare** (in the toolbar, or the menu of a selection) puts two to six families on one sheet, in rows
 or in columns, with the same text, size and features. Each member has its own style and, for a

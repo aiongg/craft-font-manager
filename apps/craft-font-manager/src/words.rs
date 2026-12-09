@@ -323,7 +323,6 @@ craft::ui::words! {
         about_blurb: "fontLibrary.aboutBlurb" = "The fonts of the Craft App Suite, and the font collections to add to them.";
         sort_filter: "fontLibrary.sortFilter" = "Sort and Filter";
         rail: "fontLibrary.rail" = "Window actions";
-        sample_bar: "fontLibrary.sampleBar" = "Sample bar";
         samples: "fontLibrary.samples" = "Samples";
         act_remove_deactivates: count "fontLibrary.actRemoveDeactivates" = "{n} active font in this folder will be deactivated." | "{n} active fonts in this folder will be deactivated.";
         // The toolbar and the selection bar.
@@ -433,8 +432,7 @@ craft::ui::words! {
         colour_sbix: "fontLibrary.colourSbix" = "Bitmap (sbix)";
         colour_cbdt: "fontLibrary.colourCbdt" = "Bitmap (CBDT)";
         colour_svg: "fontLibrary.colourSvg" = "SVG (not shown)";
-        // Right-to-left samples and the script menu.
-        rtl: "fontLibrary.rtl" = "Right to Left";
+        // The script menu.
         script_filter: "fontLibrary.scriptFilter" = "Script";
         all_scripts: "fontLibrary.allScripts" = "All scripts";
         script_option: template "fontLibrary.scriptOption" = "{name} ({count})";
@@ -572,6 +570,12 @@ craft::ui::words! {
         show_section: "fontLibrary.showSection" = "Show";
         show_all: "fontLibrary.showAll" = "All fonts";
         clear_filters_link: "fontLibrary.clearFiltersLink" = "Clear filters";
+        // The preview toolbar over the families.
+        preview_bar: "fontLibrary.previewBar" = "Preview toolbar";
+        type_to_preview: "fontLibrary.typeToPreview" = "Type to preview…";
+        /// How many families show of the place's: `{shown}` a number, `{families}` the place's count
+        /// of families ("412 families").
+        shown_of: template "fontLibrary.shownOf" = "{shown} of {families}";
     }
 }
 

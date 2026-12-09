@@ -64,7 +64,10 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
                 centred(ui, notice);
             }
             Place::Library(_) => families(ui, library, &words),
-            Place::Compare => super::compare::show(ui, library, &words),
+            Place::Compare => {
+                super::toolbar::preview(ui, library, &words);
+                super::compare::show(ui, library, &words);
+            }
         }
     });
 }
@@ -280,7 +283,7 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     });
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {
-        // The sample bar read the old counts before this pass changed them.
+        // The preview toolbar read the old counts before this pass changed them.
         library.shown = counts;
         ui.ctx().request_repaint();
     }
