@@ -44,6 +44,36 @@ collections to add to them. A native Rust app on the craft-libs framework, MIT O
 The app follows the theme, mode and sizes chosen in any Craft app, and shows its interface in the
 system's language where it has translations (English otherwise).
 
+## Looking at a family
+
+The details pane beside the library has a tab for each way to look at the selected family. A tab
+shows only for families it applies to.
+
+| Tab | Shows |
+|---|---|
+| Styles | Every style in its own face, with a switch to activate it |
+| Info | What the files say: names, designer, licence, scripts, languages, colour tables, problems found |
+| Glyphs | Every character and glyph. Search by character, code point or glyph name; double-click or Enter copies a character, and a cell's menu copies its character or code point |
+| Waterfall | The sample at sizes from 8 to 120 points |
+| Tester | Text you type, set in the font, at the size and alignment you choose |
+| Variable | The axes of a variable style as sliders, its named instances, and Reset |
+
+The preview tabs share one style choice, the axis positions set in Variable, and the OpenType
+features turned on with the Features button, so each tab shows the same in-between style.
+
+The sample bar sets the text of every sample. Its script menu shows each family in a chosen
+script's sentence, and right-to-left shows families that cover Arabic, Hebrew or another
+right-to-left script in that script, set from the right.
+
+**Compare** (in the toolbar, or the menu of a selection) puts two to six families on one sheet, in rows
+or in columns, with the same text, size and features. Each member has its own style and, for a
+variable style, its own axes. **Guides** draws the baseline, x-height and cap-height across each
+member. A member without a feature that is turned on says so under its name ("No Small
+capitals").
+
+Colour fonts draw in colour when their glyphs are COLR, sbix or CBDT. SVG glyphs are not drawn;
+such a font shows its outline glyphs, and Info names the SVG table as not shown.
+
 ## Activation
 
 Activating a font makes it available to every program on the computer, from the file where it
