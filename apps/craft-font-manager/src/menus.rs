@@ -115,20 +115,35 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Item(it) => it.check(false).into(),
         other => other,
     };
-    let file = vec![
+    // macOS keeps Settings in the app menu, where the layout moves the item tagged with its role;
+    // Windows and Linux list it in File, before Quit.
+    let mac = cfg!(target_os = "macos");
+    let mut file = vec![
         library(LibraryCommand::AddFolder),
         Node::Separator,
         library(LibraryCommand::NewCollection),
         library(LibraryCommand::NewTag),
         library(LibraryCommand::NewSmartFilter),
-        tagged(QuitCommand::Quit.into(), ItemRole::Quit),
+        library(LibraryCommand::SaveSearch),
+        Node::Separator,
     ];
-    let edits = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
-    let clipboard = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste, EditCommands::SelectAll].map(|command| item(command.into()));
-    let mut edit = Vec::from(edits);
-    edit.push(Node::Separator);
-    edit.extend(clipboard);
-    edit.extend([Node::Separator, library(LibraryCommand::Find), tagged(LibraryCommand::Settings.into(), ItemRole::Settings)]);
+    if !mac {
+        file.push(library(LibraryCommand::Settings));
+        file.push(Node::Separator);
+    }
+    file.push(tagged(QuitCommand::Quit.into(), ItemRole::Quit));
+    let mut edit = vec![
+        library(LibraryCommand::CopyFamilyName),
+        Node::Separator,
+        item(EditCommands::Undo.into()),
+        item(EditCommands::Redo.into()),
+        Node::Separator,
+    ];
+    edit.extend([EditCommands::Cut, EditCommands::Copy, EditCommands::Paste, EditCommands::SelectAll].map(|command| item(command.into())));
+    edit.extend([Node::Separator, library(LibraryCommand::Find), library(LibraryCommand::RenamePlace)]);
+    if mac {
+        edit.push(tagged(LibraryCommand::Settings.into(), ItemRole::Settings));
+    }
     let view = vec![
         kind(LibraryCommand::ShowList, true),
         kind(LibraryCommand::ShowTiles, true),
@@ -136,6 +151,8 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         kind(LibraryCommand::ToggleSidebar, false),
         kind(LibraryCommand::ToggleFilters, false),
         library(LibraryCommand::ShowDetails),
+        library(LibraryCommand::OpenFont),
+        kind(LibraryCommand::Compare, false),
         Node::Separator,
         library(LibraryCommand::ClearFilters),
         Node::Separator,
@@ -147,7 +164,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::Activate),
         library(LibraryCommand::Deactivate),
         library(LibraryCommand::ToggleFavourite),
-        kind(LibraryCommand::Compare, false),
+        library(LibraryCommand::CompareFamilies),
         Node::Separator,
         library(LibraryCommand::DeactivateAll),
         Node::Separator,

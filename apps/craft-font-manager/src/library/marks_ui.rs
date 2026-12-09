@@ -18,6 +18,7 @@ use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{StyleColor, StyleCx};
 use craft_font_library::{FaceId, FamilyKey, MarkId, MarksError, MarksStore, Snapshot, View};
@@ -257,6 +258,11 @@ pub(super) fn start_rename(ctx: &Context, library: &mut Library) {
     }
 }
 
+/// Starts the rename of `row` once the sidebar has it.
+pub(super) fn ask_rename(library: &mut Library, row: Row) {
+    library.marks_ui.rename = Some(row);
+}
+
 /// The colours of the palette, from the theme's series: for chips and for menu swatches.
 pub(super) fn palette(ctx: &Context) -> Vec<(Srgba, StyleColor)> {
     StyleCx::with_root(ctx, |cx| cx.tokens.color.data.series.iter().map(|&colour| (Srgba::from(colour), cx.color(colour))).collect())
@@ -365,7 +371,7 @@ pub(super) fn family_menu(
     family_menu_over(ui, library, snapshot, Menu::context(words.family_menu.clone(), response), request.key.clone(), keys, words);
 }
 
-/// The family menu as `menu` shows it, over the families `keys`; Show Details shows `lead`.
+/// The family menu as `menu` shows it, over the families `keys`; Open Font shows `lead`.
 pub(super) fn family_menu_over(
     ui: &mut Ui,
     library: &mut Library,
@@ -386,7 +392,7 @@ pub(super) fn family_menu_over(
     let mut asks: Vec<Request> = Vec::new();
     menu.show(ui, |ui, _| {
         super::sidebar::activation_items(ui, library, words, Target::Families(keys.clone()));
-        if MenuItem::command(LibraryCommand::ShowDetails).show(ui).ran {
+        if MenuItem::command(LibraryCommand::OpenFont).show(ui).ran {
             library.menu_target = Some(Target::Families(vec![lead.clone()]));
         }
         if MenuItem::command(LibraryCommand::CompareFamilies).show(ui).ran {
@@ -412,6 +418,11 @@ pub(super) fn family_menu_over(
         let label = if matches!(favourite, Edit::Remove(..)) { &words.remove_favourite } else { &words.add_favourite };
         if item(label.clone(), off, words).show(ui).ran {
             asks.push(Request::Edit(favourite.clone()));
+        }
+        Divider::horizontal().show(ui);
+        if MenuItem::new(words.copy_name.clone()).icon(IconSpec::from(IconId::new("copy"))).show(ui).ran {
+            library.menu_target = Some(Target::Families(keys.clone()));
+            library.run(ui.ctx(), LibraryCommand::CopyFamilyName, FireSource::Menu);
         }
     });
     for ask in asks {
