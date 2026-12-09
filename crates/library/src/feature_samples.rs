@@ -2,8 +2,9 @@
 //! sample comes from the face's own tables: the characters whose glyphs the feature's GSUB and
 //! GPOS lookups cover, mapped back through the character map. Ligatures give their whole
 //! sequences ("fi", "ffl"), contextual rules the sequence they match, kerning its pairs. When the
-//! lookups give nothing a character map can name, a fixed sample per tag stands in, cut to the
-//! words the face can draw.
+//! lookups cover glyphs but none a character map can name, a fixed sample per tag stands in, cut
+//! to the words the face can draw. A feature whose lookups cover no glyph changes nothing and has
+//! no sample.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,8 +27,8 @@ const MAX_SINGLES: usize = 5;
 /// large face stays quick to read.
 const READ_LIMIT: usize = 512;
 
-/// The samples of `tags` in `font`, in the same order; `None` where neither the lookups nor the
-/// fixed table give one the face can draw.
+/// The samples of `tags` in `font`, in the same order; `None` where the feature's lookups cover no
+/// glyph, or neither they nor the fixed table give one the face can draw.
 pub(crate) fn samples(font: &FontRef, tags: &[[u8; 4]]) -> Vec<Option<String>> {
     let chars = Chars::of(font);
     let gsub = font.gsub().ok();
@@ -61,7 +62,8 @@ pub(crate) fn samples(font: &FontRef, tags: &[[u8; 4]]) -> Vec<Option<String>> {
                     let made = (!open_ended(tag)).then(|| fixed(font, tag)).flatten();
                     Some(made.filter(|made| made.chars().any(|c| found.covered.contains(&c))).unwrap_or(text))
                 }
-                None => fixed(font, tag),
+                None if found.glyphs => fixed(font, tag),
+                None => None,
             }
         })
         .collect()
@@ -165,6 +167,8 @@ struct Found {
     singles: Vec<Vec<char>>,
     /// Every character a coverage names.
     covered: HashSet<char>,
+    /// Some coverage names a glyph, mapped by a character or not.
+    glyphs: bool,
 }
 
 /// Where a sample came from.
@@ -196,6 +200,7 @@ impl Found {
             SubstitutionSubtables::Ligature(tables) => {
                 for table in tables.iter().flatten() {
                     let Ok(coverage) = table.coverage() else { continue };
+                    self.glyphs |= coverage.iter().next().is_some();
                     for (first, set) in coverage.iter().zip(table.ligature_sets().iter()).take(READ_LIMIT) {
                         let (Some(first), Ok(set)) = (chars.get(first), set) else { continue };
                         for ligature in set.ligatures().iter().flatten() {
@@ -233,6 +238,7 @@ impl Found {
     }
 
     fn cover(&mut self, chars: &Chars, coverage: Option<CoverageTable>) {
+        self.glyphs |= coverage.as_ref().is_some_and(|coverage| coverage.iter().next().is_some());
         let mut all = coverage.map(|coverage| chars.all_of(&coverage)).unwrap_or_default();
         self.covered.extend(all.iter().copied());
         all.truncate(MAX_SINGLES);
@@ -245,7 +251,9 @@ impl Found {
     fn sequence<'a>(&mut self, chars: &Chars, coverages: impl Iterator<Item = Option<CoverageTable<'a>>>) -> Option<String> {
         let mut text = String::new();
         for coverage in coverages {
-            let all = chars.all_of(&coverage?);
+            let coverage = coverage?;
+            self.glyphs |= coverage.iter().next().is_some();
+            let all = chars.all_of(&coverage);
             text.push(*all.first()?);
             self.covered.extend(all);
         }
@@ -287,6 +295,7 @@ impl Found {
         match table {
             PairPos::Format1(table) => {
                 let Ok(coverage) = table.coverage() else { return };
+                self.glyphs |= coverage.iter().next().is_some();
                 for (first, set) in coverage.iter().zip(table.pair_sets().iter()).take(READ_LIMIT) {
                     let (Some(first), Ok(set)) = (chars.get(first), set) else { continue };
                     for record in set.pair_value_records().iter().flatten().take(READ_LIMIT) {
@@ -298,6 +307,7 @@ impl Found {
                 }
             }
             PairPos::Format2(table) => {
+                self.glyphs |= table.coverage().is_ok_and(|coverage| coverage.iter().next().is_some());
                 let (Ok(first), Ok(second)) = (table.class_def1(), table.class_def2()) else { return };
                 let (first, second) = (chars.best_by_class(&first), chars.best_by_class(&second));
                 for (class1, record) in table.class1_records().iter().enumerate().take(READ_LIMIT) {
@@ -461,13 +471,18 @@ mod tests {
     }
 
     #[test]
-    fn a_feature_samples_what_its_lookups_cover_else_its_fixed_text() {
+    fn a_feature_samples_what_its_lookups_cover_and_one_without_lookups_has_none() {
         let font = FontRef::new(HACK_REGULAR).unwrap();
         let glyph = |c: char| u16::try_from(font.charmap().map(c).unwrap().to_u32()).unwrap();
         let data = with_tables(HACK_REGULAR, &[(b"GSUB", substituting(glyph('Q'), glyph('R')))]);
         assert_eq!(sample(&data, b"ss01").as_deref(), Some("Q"));
-        // `liga` has no lookups, so its fixed sample shows, cut to what the face has.
-        assert_eq!(sample(&data, b"liga").as_deref(), fixed_text(*b"liga"));
+        // `liga` has no lookups: it changes nothing, so it has no sample.
+        let facts = FaceFacts::read(&data, 0).expect("facts");
+        assert!(facts.feature(*b"liga").is_some_and(|liga| liga.sample.is_none()));
+        // A lookup on a glyph no character maps (glyph 0, the missing glyph) falls back to the
+        // fixed sample.
+        let data = with_tables(HACK_REGULAR, &[(b"GSUB", substituting(0, glyph('R')))]);
+        assert_eq!(sample(&data, b"ss01").as_deref(), fixed_text(*b"ss01"));
     }
 
     #[test]

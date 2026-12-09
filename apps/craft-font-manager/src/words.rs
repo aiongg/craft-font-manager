@@ -616,6 +616,39 @@ craft::ui::words! {
         glyphs_copy_name: "fontLibrary.glyphsCopyName" = "Copy Glyph Name";
         // Task status: the status bar along the bottom of the window.
         status_bar: "fontLibrary.statusBar" = "Status bar";
+        // Task C1, the Features tab: the live sample and its choices, the figure choices, the
+        // on-by-default note and the Always On section's names.
+        features_sample: "fontLibrary.featuresSample" = "Sample";
+        features_your_text: "fontLibrary.featuresYourText" = "Your text";
+        features_examples: "fontLibrary.featuresExamples" = "Font's examples";
+        features_show_default: "fontLibrary.featuresShowDefault" = "Show default";
+        features_on_by_default: "fontLibrary.featuresOnByDefault" = "on by default";
+        features_height: "fontLibrary.featuresHeight" = "Height";
+        features_spacing: "fontLibrary.featuresSpacing" = "Spacing";
+        features_default: "fontLibrary.featuresDefault" = "Default";
+        features_lining: "fontLibrary.featuresLining" = "Lining";
+        features_oldstyle: "fontLibrary.featuresOldstyle" = "Oldstyle";
+        features_proportional: "fontLibrary.featuresProportional" = "Proportional";
+        features_tabular: "fontLibrary.featuresTabular" = "Tabular";
+        fg_always_on: "fontLibrary.fgAlwaysOn" = "Always On";
+        f_clig: "fontLibrary.fClig" = "Contextual ligatures";
+        f_ccmp: "fontLibrary.fCcmp" = "Glyph composition";
+        f_locl: "fontLibrary.fLocl" = "Localized forms";
+        f_mark: "fontLibrary.fMark" = "Mark positioning";
+        f_mkmk: "fontLibrary.fMkmk" = "Mark-to-mark positioning";
+        f_rlig: "fontLibrary.fRlig" = "Required ligatures";
+        f_rclt: "fontLibrary.fRclt" = "Required contextual alternates";
+        f_curs: "fontLibrary.fCurs" = "Cursive positioning";
+        f_dist: "fontLibrary.fDist" = "Distances";
+        f_init: "fontLibrary.fInit" = "Initial forms";
+        f_medi: "fontLibrary.fMedi" = "Medial forms";
+        f_fina: "fontLibrary.fFina" = "Final forms";
+        f_isol: "fontLibrary.fIsol" = "Isolated forms";
+        f_script_forms: "fontLibrary.fScriptForms" = "Script forms";
+        f_numr: "fontLibrary.fNumr" = "Numerators";
+        f_dnom: "fontLibrary.fDnom" = "Denominators";
+        f_sinf: "fontLibrary.fSinf" = "Scientific inferiors";
+        feature_off: template "fontLibrary.featureOff" = "{name} off";
     }
 }
 
