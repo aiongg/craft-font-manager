@@ -316,7 +316,7 @@ impl Library {
                 self.settings.lock().update(|prefs| prefs.sidebar.shown = !prefs.sidebar.shown);
             }
             LibraryCommand::ShowDetails => self.show_details(source == FireSource::Menu),
-            LibraryCommand::CloseDetails => self.details.closed_on = self.shown_lead(),
+            LibraryCommand::CloseDetails => self.close_details(ctx, source),
             LibraryCommand::ResetPreview => {
                 self.view.size = SAMPLE_SIZE;
                 self.view.sample.clear();

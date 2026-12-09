@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use craft::behavior::{ColumnWidth, IconId, Mixed, Selection, SelectionChange, keyed};
-use craft::egui::Ui;
+use craft::egui::{Context, Ui};
 use craft::i18n::{DateStyle, DateTime, TimeZone};
 use craft::theme::variant::{Emphasis, Tone, Variant};
 use craft::ui::buttons::{Button, IconButton};
@@ -18,8 +18,9 @@ use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
 use craft::ui::primitives::{IconSpec, TextRun};
+use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::runtime::focus::FocusRequest;
+use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
 use craft::ui::sections::{Panel, Section};
 use craft::ui::style::{DataColor, TypeRole};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
@@ -71,6 +72,24 @@ impl Library {
         }
         self.details.closed_on = None;
         self.details.focus = true;
+    }
+
+    /// Close Details: its key in the details pane takes the keys back to the list's lead and
+    /// leaves the pane open; anywhere else, and from the pane's close button, it closes the pane.
+    pub(crate) fn close_details(&mut self, ctx: &Context, source: FireSource) {
+        let in_pane = source == FireSource::Key && focus::focus_in_scope(ctx, super::layout::details_pane_id()) == Some(true);
+        let list = match self.place {
+            Place::Library(_) => Some(super::view::families_id()),
+            Place::Compare => Some(super::compare::members_id()),
+            Place::Source(_) => None,
+        };
+        if in_pane
+            && let Some(list) = list
+            && focus::request(ctx, FocusTarget::Id(list))
+        {
+            return;
+        }
+        self.details.closed_on = self.shown_lead();
     }
 }
 

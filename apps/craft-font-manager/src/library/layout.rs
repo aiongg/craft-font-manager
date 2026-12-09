@@ -3,7 +3,7 @@
 
 use craft::behavior::Axis;
 use craft::behavior::dock::SplitSize;
-use craft::egui::{Rect, Ui, vec2};
+use craft::egui::{Id, Rect, Ui, vec2};
 use craft::settings::SharedSettings;
 use craft::ui::contract::{PaneEdge, Props as _, ShellPane, ShowContainer as _, SizeLimits, Sizing};
 use craft::ui::docking::SplitArea;
@@ -32,6 +32,11 @@ enum Pane {
     Middle,
     Rest,
     Details,
+}
+
+/// The id of the details pane, the focus scope that Escape leaves for the families.
+pub(super) fn details_pane_id() -> Id {
+    Id::unique("library-details-pane")
 }
 
 /// The sidebar's width limits under the theme's dock column width `column`: the width it starts
@@ -98,7 +103,11 @@ pub fn panes<S>(
             match pane {
                 Pane::Details => {
                     let pane = ShellPane::new("details").edge(PaneEdge::End).extent(rect.width()).at(rect);
-                    ShellRegion::pane(pane).surface(SurfaceKind::Panel).label(words.details.clone()).show(ui, |ui, _| details(ui, state));
+                    ShellRegion::pane(pane)
+                        .id(details_pane_id())
+                        .surface(SurfaceKind::Panel)
+                        .label(words.details.clone())
+                        .show(ui, |ui, _| details(ui, state));
                 }
                 _ => {
                     Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| rest(ui, settings, shown.sidebar, state, &mut sidebar, &mut middle));

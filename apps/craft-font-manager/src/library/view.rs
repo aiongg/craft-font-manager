@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, ItemSource};
-use craft::egui::Ui;
+use craft::egui::{Id, Ui};
 use craft::font_manager::Tab;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Link;
@@ -178,6 +178,12 @@ impl DisplayOrder<FamilyKey> for Families {
 
 impl ItemSource<FamilyKey> for Families {}
 
+/// The id of the families' grid. It is fixed, so the grid keeps the keyboard focus when the details
+/// pane opens or closes beside it and changes where the grid sits in the window.
+pub(super) fn families_id() -> Id {
+    Id::unique("library-families")
+}
+
 /// The toolbar over the families of the picked view, as a list or as tiles.
 pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     super::toolbar::show(ui, library, words);
@@ -208,6 +214,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     let dragged = Arc::clone(&snapshot);
     let shape = Shape::of(&StyleCx::of_env(ui.ctx(), &env), view.layout, ui.available_width(), view.size);
     let grid = TileGrid::new(words.families.clone())
+        .id(families_id())
         .type_ahead(true)
         .selection(Bind::bound(&mut library.selection))
         .zoom(GridZoom::Bound(Bind::bound(&mut factor), ZOOM))
