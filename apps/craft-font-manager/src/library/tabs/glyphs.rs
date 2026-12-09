@@ -171,7 +171,14 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let gap = ui.spacing().item_spacing;
     let mut out = GridOut::default();
     let mut copied: Option<String> = None;
-    let card_cell = |glyphs: &crate::library::glyphs::Glyphs| glyphs.selection.lead.and_then(|at| cells.get(at)).or(cells.first()).copied();
+    let card_cell = |glyphs: &crate::library::glyphs::Glyphs| {
+        glyphs
+            .selection
+            .lead
+            .and_then(|at| cells.get(at))
+            .or_else(|| cells.iter().find(|cell| !matches!(cell, GlyphCell::Char(c) if c.is_whitespace())))
+            .copied()
+    };
     if wide {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(vec2(room.x - CARD_WIDTH - gap.x, room.y), |ui| {
@@ -217,17 +224,21 @@ fn controls(ui: &mut Ui, words: &LibraryWords, source: &Source, styles: &[String
     let gw = env.words::<GlyphsWords>();
     let ids = ui.scope_id().with("glyph-controls");
     Row::new().id(ids).fill_width().wrap(true).show(ui, |ui, _| {
-        Text::new(words.glyphs_style.clone()).show(ui);
-        let entries: Vec<Entry<String>> = styles.iter().map(|name| Entry::new(name.clone(), name.clone())).collect();
-        Select::new(gw.style.clone(), Bind::bound(style), &entries).id(ids.with("style")).show(ui);
-        Text::new(words.glyphs_show.clone()).show(ui);
-        let entries: Vec<Entry<String>> = CATEGORIES
-            .iter()
-            .filter(|name| !LEFT_OUT.contains(name))
-            .map(|name| Entry::new((*name).to_owned(), gw.category_name(name).to_owned()))
-            .chain(source.categories("", "").into_iter().map(|(id, name)| Entry::new(id, name)))
-            .collect();
-        Select::new(gw.category.clone(), Bind::bound(category), &entries).id(ids.with("category")).show(ui);
+        Row::new().show(ui, |ui, _| {
+            Text::new(words.glyphs_style.clone()).show(ui);
+            let entries: Vec<Entry<String>> = styles.iter().map(|name| Entry::new(name.clone(), name.clone())).collect();
+            Select::new(gw.style.clone(), Bind::bound(style), &entries).id(ids.with("style")).show(ui);
+        });
+        Row::new().show(ui, |ui, _| {
+            Text::new(words.glyphs_show.clone()).show(ui);
+            let entries: Vec<Entry<String>> = CATEGORIES
+                .iter()
+                .filter(|name| !LEFT_OUT.contains(name))
+                .map(|name| Entry::new((*name).to_owned(), gw.category_name(name).to_owned()))
+                .chain(source.categories("", "").into_iter().map(|(id, name)| Entry::new(id, name)))
+                .collect();
+            Select::new(gw.category.clone(), Bind::bound(category), &entries).id(ids.with("category")).show(ui);
+        });
     });
 }
 
@@ -310,21 +321,24 @@ fn card(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: Option<GlyphCell
         GlyphCell::Glyph(id) => (words.glyphs_card_id.fill(&[("gid", &id.to_string())]).to_string(), info.name.clone()),
         _ => (String::new(), None),
     };
+    let side = if stacked { CARD_WIDTH - 40.0 } else { CARD_HEIGHT - 36.0 };
     let mut copied = None;
     if stacked {
-        Stack::new().show(ui, |ui, _| copied = card_body(ui, words, shown, cell, &code, name.as_deref()));
+        Stack::new().show(ui, |ui, _| copied = card_body(ui, words, shown, cell, &code, name.as_deref(), side));
     } else {
-        Row::new().show(ui, |ui, _| copied = card_body(ui, words, shown, cell, &code, name.as_deref()));
+        Row::new().show(ui, |ui, _| copied = card_body(ui, words, shown, cell, &code, name.as_deref(), side));
     }
     copied
 }
 
-fn card_body(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell, code: &str, name: Option<&str>) -> Option<String> {
+fn card_body(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell, code: &str, name: Option<&str>, side: f32) -> Option<String> {
     let ctx = ui.ctx().clone();
     let mut copied = None;
-    Picture::painter(words.glyphs_card.clone(), ThumbAspect::SQUARE, glyph_painter(&ctx, shown.source, shown.family, shown.style, cell))
-        .extent(PictureSize::Thumb(ThumbSize::Large))
-        .show(ui);
+    ui.allocate_ui(vec2(side, side), |ui| {
+        Picture::painter(words.glyphs_card.clone(), ThumbAspect::SQUARE, glyph_painter(&ctx, shown.source, shown.family, shown.style, cell))
+            .extent(PictureSize::Fill)
+            .show(ui);
+    });
     Stack::new().show(ui, |ui, _| {
         Text::new(code.to_owned()).show(ui);
         if let Some(name) = name {
