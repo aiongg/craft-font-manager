@@ -2,17 +2,21 @@
 //! family's activation summary for the views and the badges, and the changes the activation
 //! commands ask for.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use craft::font_catalog::Source;
 use craft::font_catalog::{Catalog, FontEnv};
 use craft::font_store::OsFontFolder;
 use craft::settings::paths;
 use craft::ui::contract::{Politeness, announce};
 use craft::ui::runtime::env::Label;
-use craft_font_activation::conflicts::{Places, system_catalog};
-use craft_font_activation::{ActivationService, ActivationState, Blocked, Config, Disabled, FaceState, OsFonts, ReadOnly, Refused, Request};
-use craft_font_library::{ActivationIndex, FaceActivity, FaceId, FamilyKey, Snapshot, Status, View};
+use craft_font_activation::conflicts::{Origin as PlaceOrigin, Places, system_catalog};
+use craft_font_activation::{
+    ActivationService, ActivationState, Artifact, Blocked, Config, Disabled, FaceState, LedgerStore, OsFonts, ReadOnly, Refused, Request,
+};
+use craft_font_library::{ActivationIndex, FaceActivity, FaceId, FamilyKey, Origin, Snapshot, Status, View};
 
 use super::Library;
 use crate::prefs::{self, DataPlace};
@@ -26,6 +30,9 @@ pub struct Setup {
     places: Places,
     link_dir: Option<PathBuf>,
     scratch: Option<Scratch>,
+    /// The fonts installed on the system and in the font store, which the library lists beside
+    /// its own.
+    installed: Arc<Catalog>,
 }
 
 impl Setup {
@@ -37,24 +44,26 @@ impl Setup {
             DataPlace::At { .. } => paths::data_dir(prefs::SETTINGS_ID).map(|dir| dir.join(craft_font_activation::FOLDER)),
         };
         let env = FontEnv::from_process();
-        let Some(dir) = dir else { return Setup::disabled(&env) };
         let store = OsFontFolder::for_env(&env).ok().map(|folder| folder.dir().to_path_buf());
         let places = Places::for_env(&env, store);
+        let installed = Arc::clone(Catalog::global());
+        let Some(dir) = dir else { return Setup::disabled(places, installed) };
         let (os, link_dir) = system_backend();
-        Setup { os, dir, catalog: system_catalog(), places, link_dir, scratch: None }
+        Setup { os, dir, catalog: system_catalog(), places, link_dir, scratch: None, installed }
     }
 
     /// Activation that changes nothing, with its ledger in a scratch folder that goes when the
     /// worker does.
-    fn disabled(env: &FontEnv) -> Setup {
+    fn disabled(places: Places, installed: Arc<Catalog>) -> Setup {
         let scratch = Scratch(std::env::temp_dir().join(format!("craft-font-manager-activation-{}", std::process::id())));
         Setup {
             os: Box::new(Disabled),
             dir: scratch.0.clone(),
             catalog: Catalog::of_files(Vec::new()),
-            places: Places::for_env(env, None),
+            places,
             link_dir: None,
             scratch: Some(scratch),
+            installed,
         }
     }
 
@@ -62,7 +71,100 @@ impl Setup {
     #[cfg(test)]
     pub fn with_installed(os: Box<dyn OsFonts>, dir: PathBuf, installed: Vec<PathBuf>) -> Setup {
         let env = FontEnv::from_process();
-        Setup { os, dir, catalog: Catalog::of_files(installed), places: Places::for_env(&env, None), link_dir: None, scratch: None }
+        Setup {
+            os,
+            dir,
+            catalog: Catalog::of_files(installed.clone()),
+            places: Places::for_env(&env, None),
+            link_dir: None,
+            scratch: None,
+            installed: Arc::new(Catalog::of_files(installed)),
+        }
+    }
+
+    /// What the library needs to list the installed fonts beside its own; the worker takes the
+    /// rest.
+    pub fn installed_fonts(&self) -> InstalledFonts {
+        let catalog = Arc::clone(&self.installed);
+        catalog.scan_in_background();
+        InstalledFonts {
+            catalog,
+            places: self.places.clone(),
+            link_dir: self.link_dir.clone(),
+            ledger: self.scratch.is_none().then(|| LedgerStore::new(&self.dir)),
+            seen: None,
+            sent: Vec::new(),
+        }
+    }
+}
+
+/// The fonts installed on the system and in the font store, as the library service reads them:
+/// every installed file outside the library's folders and outside what activation put in place.
+pub struct InstalledFonts {
+    catalog: Arc<Catalog>,
+    places: Places,
+    link_dir: Option<PathBuf>,
+    /// The activation ledger, whose files are the library's own.
+    ledger: Option<LedgerStore>,
+    /// The catalog generation and library folders the list was last made for.
+    seen: Option<(u64, Vec<PathBuf>)>,
+    /// The list last sent.
+    sent: Vec<(PathBuf, Origin)>,
+}
+
+impl InstalledFonts {
+    /// Whether the catalog's first scan has ended.
+    pub fn ready(&self) -> bool {
+        self.catalog.is_ready()
+    }
+
+    /// The installed files and where each came from, when the catalog's first scan is done and
+    /// the catalog or the library folders `roots` changed since the last list, and the list with
+    /// them; `None` while there is nothing new to send.
+    pub fn changed(&mut self, roots: &[PathBuf]) -> Option<Vec<(PathBuf, Origin)>> {
+        if !self.catalog.is_ready() {
+            return None;
+        }
+        let key = (self.catalog.generation(), roots.to_vec());
+        if self.seen.as_ref() == Some(&key) {
+            return None;
+        }
+        self.seen = Some(key);
+        let own = self.ledger_files();
+        let mut files: Vec<(PathBuf, Origin)> = Vec::new();
+        for face in self.catalog.scanned_faces() {
+            let Some(path) = face.path else { continue };
+            let origin = match face.source {
+                Source::Store => Origin::Store,
+                Source::System if self.places.origin(&path) == PlaceOrigin::FontStore => Origin::Store,
+                Source::System => Origin::System,
+                _ => continue,
+            };
+            let ours = roots.iter().chain(&self.link_dir).any(|dir| path.starts_with(dir)) || own.contains(&path);
+            if !ours {
+                files.push((path, origin));
+            }
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        files.dedup_by(|a, b| a.0 == b.0);
+        if files == self.sent {
+            return None;
+        }
+        self.sent = files.clone();
+        Some(files)
+    }
+
+    /// The files activation registered, and the links it made for them.
+    fn ledger_files(&self) -> HashSet<PathBuf> {
+        let Some(ledger) = self.ledger.as_ref().and_then(|store| store.load().ok()) else { return HashSet::new() };
+        let mut files = HashSet::new();
+        for file in ledger.files {
+            if let Artifact::Link { link, .. } = &file.artifact {
+                files.insert(link.clone());
+            }
+            files.insert(file.path);
+        }
+        files
     }
 }
 
@@ -136,7 +238,7 @@ pub struct Activation {
 impl Activation {
     /// Starts the worker of `setup` over `snapshot`; it calls `wake` when it publishes a state.
     pub fn start(setup: Setup, snapshot: Arc<Snapshot>, wake: craft_font_library::Wake) -> Activation {
-        let Setup { os, dir, catalog, places, link_dir, scratch } = setup;
+        let Setup { os, dir, catalog, places, link_dir, scratch, installed: _ } = setup;
         let generation = snapshot.generation;
         let service = ActivationService::start(Config { dir, os, catalog, places, link_dir, snapshot }, wake);
         Activation {
@@ -289,23 +391,44 @@ pub enum Change {
 }
 
 impl Library {
-    /// The faces `target` stands for now. A collection, a tag or the favourites gives the faces
-    /// it holds, a folder the faces with a copy in it, any other view all faces of its families.
+    /// The library faces `target` stands for now. A collection, a tag or the favourites gives the
+    /// faces it holds, a folder the faces with a copy in it, any other view all faces of its
+    /// families. Faces with no copy in the library's folders are left out: activation never
+    /// changes an installed font.
     pub(crate) fn target_faces(&mut self, target: &Target) -> Vec<FaceId> {
         let snapshot = Arc::clone(&self.snapshot);
+        let mut faces = self.faces_of_target(&snapshot, target);
+        faces.retain(|&face| snapshot.face(face).is_some_and(|face| face.in_library()));
+        faces
+    }
+
+    /// Whether the selection holds families and none of them has a face in the library.
+    pub(crate) fn selection_installed_only(&self) -> bool {
+        let installed = |key: &FamilyKey| self.snapshot.family(key).is_some_and(|family| !family.in_library());
+        !self.selection.items.is_empty() && self.selection.items.iter().all(installed)
+    }
+
+    /// Whether `target` holds faces and none of them is in the library.
+    pub(crate) fn installed_only(&mut self, target: &Target) -> bool {
+        let snapshot = Arc::clone(&self.snapshot);
+        let faces = self.faces_of_target(&snapshot, target);
+        !faces.is_empty() && faces.iter().all(|&face| snapshot.face(face).is_some_and(|face| !face.in_library()))
+    }
+
+    fn faces_of_target(&mut self, snapshot: &Snapshot, target: &Target) -> Vec<FaceId> {
         let present = |faces: &[FaceId]| faces.iter().copied().filter(|&face| snapshot.face(face).is_some()).collect();
         let data = self.marks.data();
         match target {
-            Target::Families(keys) => super::view::faces_of(&snapshot, keys),
+            Target::Families(keys) => super::view::faces_of(snapshot, keys),
             Target::Faces(faces) => present(faces),
             Target::View(View::Collection(id)) => data.collections.iter().find(|c| c.id == *id).map_or_else(Vec::new, |c| present(&c.members)),
             Target::View(View::Tag(id)) => data.tags.iter().find(|t| t.id == *id).map_or_else(Vec::new, |t| present(&t.members)),
             Target::View(View::Favourites) => present(&data.favourites),
-            Target::View(View::Folder(path)) => faces_in(&snapshot, path),
+            Target::View(View::Folder(path)) => faces_in(snapshot, path),
             Target::View(view) => {
-                let results = self.query.view(&snapshot, &self.marks, view);
-                let keys: Vec<FamilyKey> = results.keys(&snapshot).cloned().collect();
-                super::view::faces_of(&snapshot, &keys)
+                let results = self.query.view(snapshot, &self.marks, view);
+                let keys: Vec<FamilyKey> = results.keys(snapshot).cloned().collect();
+                super::view::faces_of(snapshot, &keys)
             }
         }
     }

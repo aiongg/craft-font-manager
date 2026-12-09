@@ -29,7 +29,7 @@ use super::activation::{Change, Target};
 use super::cards::{Card, Shape};
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, FamilyMarks, Request};
-use super::{Action, DraggedFaces, Library, Place, Problem, Source, Why, sidebar};
+use super::{Action, DraggedFaces, Library, Place, Problem, Why, sidebar};
 use crate::fonts::FontsView;
 use crate::prefs::{Layout, SAMPLE_SIZE};
 use crate::words::LibraryWords;
@@ -46,14 +46,11 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
         }
         notices(ui, library, &words);
         match library.place.clone() {
-            Place::Source(source) => {
-                fonts.set_tab(match source {
-                    Source::Catalogue => Tab::Catalogue,
-                    Source::Installed => Tab::Installed,
-                });
+            Place::Catalogue => {
+                fonts.set_tab(Tab::Catalogue);
                 fonts.show(ui);
             }
-            Place::Library(_) if library.marks().data().folders.is_empty() => {
+            Place::Library(view) if library_only(&view) && library.marks().data().folders.is_empty() => {
                 let notice = Notice::new(Tone::Neutral, words.empty_text.clone())
                     .layout(NoticeLayout::Centred)
                     .title(words.empty_title.clone())
@@ -201,7 +198,7 @@ pub(super) fn families(ui: &mut Ui, library: &mut Library, words: &LibraryWords)
     let mut factor = before;
     let shown = match &library.place {
         Place::Library(shown) => shown.clone(),
-        Place::Source(_) | Place::Compare => View::All,
+        Place::Catalogue | Place::Compare => View::All,
     };
     if families.is_empty() {
         if library.shown != (0, 0) {
@@ -297,6 +294,12 @@ fn script_notice(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
 }
 
+/// Whether `view` lists only families with a face in the library's folders, so it stays empty
+/// until there is a folder.
+fn library_only(view: &View) -> bool {
+    matches!(view, View::Folders | View::Folder(_) | View::Active | View::Inactive | View::NeedsAttention)
+}
+
 /// The notice in place of the families when the view `shown` lists none: what the view would
 /// hold and how to fill it. `searching` says a search left nothing.
 fn empty(ui: &mut Ui, shown: &View, searching: bool, words: &LibraryWords) {
@@ -307,6 +310,7 @@ fn empty(ui: &mut Ui, shown: &View, searching: bool, words: &LibraryWords) {
         View::SmartFilter(_) => (Some(&words.empty_filter_title), &words.empty_filter_text),
         View::Favourites => (Some(&words.empty_favourites_title), &words.empty_favourites_text),
         View::Active => (Some(&words.empty_active_title), &words.empty_active_text),
+        View::Installed(_) => (Some(&words.empty_installed_title), &words.empty_installed_text),
         _ => (None, &words.no_families),
     };
     let mut notice = Notice::new(Tone::Neutral, text.clone()).layout(NoticeLayout::Centred);

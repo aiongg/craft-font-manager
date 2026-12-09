@@ -81,7 +81,7 @@ impl Library {
         let list = match self.place {
             Place::Library(_) => Some(super::view::families_id()),
             Place::Compare => Some(super::compare::members_id()),
-            Place::Source(_) => None,
+            Place::Catalogue => None,
         };
         if in_pane
             && let Some(list) = list
@@ -221,9 +221,13 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
     Text::new(subtitle).shade(Shade::Muted).show(ui);
 }
 
-/// Where the family's files are: the library folder of its first face's preferred copy, or
-/// "Installed" for a family installed on the system.
+/// Where the family's files are: the library folder of its first face's preferred copy,
+/// "Installed" for a library family the system has installed too, or where a family with no face
+/// in the library is installed from.
 fn place_of(library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Option<String> {
+    if let Some(origin) = family.installed_origin() {
+        return Some(super::cards::source_label(origin, words).as_str().to_owned());
+    }
     let activity = library.activation.index().of(snapshot, &family.key);
     if activity.installed > 0 && activity.installed >= activity.faces {
         return Some(words.badge_installed.as_str().to_owned());

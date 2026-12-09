@@ -13,7 +13,7 @@ use craft::ui::list::{List, ListRow, RowEvent, ThumbAspect, ThumbSize, TrailingF
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::style::DataColor;
 use craft_font_activation::{ActivationState, Blocked, FaceState, Waiting};
-use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Snapshot};
+use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Origin, Snapshot};
 
 use super::Library;
 use super::activation::{Change, Target};
@@ -101,8 +101,12 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
         .selection(craft::ui::contract::Bind::bound(&mut selection))
         .show_items(ui, &rows, &mut |id, icx| {
             let Some(face) = faces.iter().find(|face| face.id == *id) else { return ListRow::new("") };
-            let face_state = state.face(face.id);
-            let line = describe(&snapshot, face, face_state, state, unavailable, words);
+            let face_state = face_state(&snapshot, state, face.id);
+            let mut line = describe(&snapshot, face, face_state, state, unavailable, words);
+            let installed = face.installed_origin();
+            if let Some(origin) = installed {
+                line.state = installed_words(origin, words).as_str().to_owned();
+            }
             let full = format!("{name} {}", face.style);
             let change = toggle_for(face_state);
             let (button, label) = match change {
@@ -110,7 +114,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                 _ => (&words.style_activate, &words.activate_family),
             };
             let mut detail = line.state.clone();
-            if let Some(why) = &refused {
+            if let Some(why) = refused.as_ref().filter(|_| installed.is_none()) {
                 detail = format!("{detail}{}{}", words.detail_join.as_str(), why.as_str());
             }
             let sample_face = Arc::clone(&snapshot);
@@ -126,9 +130,13 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                         paint_line(cx, rect, Sample::new(text, &font, points, DataColor::new(cx.ink())), SampleAlign::Start);
                     }
                 })
-                .trailing_tone(line.tone)
-                .trailing_part(TOGGLE, TrailingFace::Strong(button.clone()), label.fill(&[("family", &full)]))
-                .part_enabled(TOGGLE, change.is_some() && refused.is_none());
+                .trailing_tone(line.tone);
+            // An installed face has no toggle: activation never changes it.
+            if installed.is_none() {
+                row = row
+                    .trailing_part(TOGGLE, TrailingFace::Strong(button.clone()), label.fill(&[("family", &full)]))
+                    .part_enabled(TOGGLE, change.is_some() && refused.is_none());
+            }
             if let Some(icon) = state_icon(face_state) {
                 row = row.trailing_icon(IconId::new(icon), line.state.clone());
             }
@@ -141,12 +149,12 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
     for event in &events {
         match event {
             CollectionEvent::Activate(id) => {
-                if let Some(change) = toggle_for(state.face(*id)) {
+                if let Some(change) = toggle_for(face_state(&snapshot, state, *id)) {
                     toggled.push((*id, change == Change::Activate));
                 }
             }
             CollectionEvent::Item(id, RowEvent::Trailing { part, .. }) if *part == TOGGLE => {
-                if let Some(change) = toggle_for(state.face(*id)) {
+                if let Some(change) = toggle_for(face_state(&snapshot, state, *id)) {
                     toggled.push((*id, change == Change::Activate));
                 }
             }
@@ -157,6 +165,24 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
     for (id, activate) in toggled {
         let change = if activate { Change::Activate } else { Change::Deactivate };
         library.change_activation(&Target::Faces(vec![id]), change);
+    }
+}
+
+/// Where the activation of `face` stands: installed for a face with no copy in the library,
+/// which activation never sees.
+fn face_state<'a>(snapshot: &Snapshot, state: &'a ActivationState, face: FaceId) -> &'a FaceState {
+    static INSTALLED: FaceState = FaceState::Installed;
+    match snapshot.face(face) {
+        Some(record) if !record.in_library() => &INSTALLED,
+        _ => state.face(face),
+    }
+}
+
+/// What a Styles row says of a face with no copy in the library, by where it is installed from.
+fn installed_words(origin: Origin, words: &LibraryWords) -> &craft::ui::runtime::env::Label {
+    match origin {
+        Origin::System => &words.badge_installed_tip,
+        Origin::Store => &words.source_download,
     }
 }
 

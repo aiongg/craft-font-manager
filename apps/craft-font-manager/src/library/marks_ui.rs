@@ -294,11 +294,8 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
             let colours = palette(ui.ctx());
             let env = Env::of(ui);
             let format = env.format();
-            let mut target = None;
             Menu::context(words.mark_menu.clone(), response).show(ui, |ui, _| {
-                if super::sidebar::activation_items(ui) {
-                    target = Some(Target::View(mark.view()));
-                }
+                super::sidebar::activation_items(ui, library, words, Target::View(mark.view()));
                 Divider::horizontal().show(ui);
                 if item(words.rename.clone(), off, words).show(ui).ran {
                     request_rename(ui.ctx(), sidebar_list(), row);
@@ -319,9 +316,6 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
                     asks.push(Request::AskDelete(mark));
                 }
             });
-            if target.is_some() {
-                library.menu_target = target;
-            }
         }
         _ => {}
     }
@@ -387,12 +381,11 @@ pub(super) fn family_menu_over(
     let favourite = favourite_edit(&library.marks, faces.clone());
     let viewing = match &library.place {
         Place::Library(view) => Mark::of_view(view).filter(|mark| *mark != Mark::Favourite),
-        Place::Source(_) | Place::Compare => None,
+        Place::Catalogue | Place::Compare => None,
     };
     let mut asks: Vec<Request> = Vec::new();
-    let mut activation = false;
     menu.show(ui, |ui, _| {
-        activation = super::sidebar::activation_items(ui);
+        super::sidebar::activation_items(ui, library, words, Target::Families(keys.clone()));
         if MenuItem::command(LibraryCommand::ShowDetails).show(ui).ran {
             library.menu_target = Some(Target::Families(vec![lead.clone()]));
         }
@@ -425,9 +418,6 @@ pub(super) fn family_menu_over(
             asks.push(Request::Edit(favourite.clone()));
         }
     });
-    if activation {
-        library.menu_target = Some(Target::Families(keys));
-    }
     for ask in asks {
         library.ask(Action::Marks(ask));
     }

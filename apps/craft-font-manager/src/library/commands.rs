@@ -152,6 +152,8 @@ struct StatesKey {
     failed: bool,
     /// Why activation can't be changed.
     refused: Option<String>,
+    /// The selection holds installed families alone, which activation never changes.
+    installed_only: bool,
     /// The selected families, the comparison's members, whether its sheet shows, and whether a
     /// member is selected in it with others before and after it.
     compare: CompareKey,
@@ -199,6 +201,7 @@ impl Commands {
             missing: library.activation_ui.has_missing(),
             failed: library.activation_ui.has_failed(),
             refused: library.activation.refused(words).map(|why| why.as_str().to_owned()),
+            installed_only: library.selection_installed_only(),
             compare: {
                 let compare = &library.compare;
                 let at = compare.lead_at();
@@ -237,14 +240,20 @@ impl Commands {
             states.set(LibraryCommand::ZoomOut, CommandState::new().enabled(key.samples && key.zoom.1));
             states.set(LibraryCommand::ForgetMissing, CommandState::new().enabled(key.missing));
             states.set(LibraryCommand::RetryActivation, CommandState::new().enabled(key.failed));
-            // A context menu gives these a target of its own, so they don't wait for a selection.
+            // These don't wait for a selection: the keys act on none, and context menus show
+            // rows of their own (`sidebar::activation_items`).
             let activation = match &key.refused {
                 Some(why) => CommandState::new().enabled(false).hint(why.as_str()),
                 None => CommandState::new(),
             };
-            for command in [LibraryCommand::Activate, LibraryCommand::Deactivate, LibraryCommand::ToggleActive, LibraryCommand::DeactivateAll] {
-                states.set(command, activation.clone());
+            let on_selection = match key.installed_only {
+                true if key.refused.is_none() => CommandState::new().enabled(false).hint(words.installed_always.as_str()),
+                _ => activation.clone(),
+            };
+            for command in [LibraryCommand::Activate, LibraryCommand::Deactivate, LibraryCommand::ToggleActive] {
+                states.set(command, on_selection.clone());
             }
+            states.set(LibraryCommand::DeactivateAll, activation);
             let compare = &key.compare;
             let fits = compare.selected <= MOST;
             let start = CommandState::new().enabled(key.in_library && compare.selected >= 2 && fits);
@@ -277,7 +286,7 @@ impl Library {
         match command {
             LibraryCommand::Find => match self.place {
                 // The Fonts panel focuses its own search field.
-                Place::Source(_) => {
+                Place::Catalogue => {
                     fire(ctx, FontsCommand::Find, source);
                 }
                 Place::Library(_) => {

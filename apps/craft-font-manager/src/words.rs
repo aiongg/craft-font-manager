@@ -518,6 +518,15 @@ craft::ui::words! {
         // The comparison's members, named with their feature notes.
         /// A member's tile; `{note}` the features it lacks, such as "No small capitals".
         compare_member_noted: template "fontLibrary.compareMemberNoted" = "{family}, {style}, {note}";
+        // Installed fonts beside the library's own: the sidebar's sources, a family's source label,
+        // and why activation leaves them alone.
+        source_system: "fontLibrary.sourceSystem" = "System";
+        source_download: "fontLibrary.sourceDownload" = "Web Download";
+        source_downloads: "fontLibrary.sourceDownloads" = "Web Downloads";
+        your_folders: "fontLibrary.yourFolders" = "Your Folders";
+        installed_always: "fontLibrary.installedAlways" = "Installed fonts are always available";
+        empty_installed_title: "fontLibrary.emptyInstalledTitle" = "No installed fonts here";
+        empty_installed_text: "fontLibrary.emptyInstalledText" = "Fonts installed on this computer show here.";
     }
 }
 

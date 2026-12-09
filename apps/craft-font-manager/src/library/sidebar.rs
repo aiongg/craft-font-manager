@@ -1,29 +1,31 @@
 //! The sidebar: one tree of the library's views, the user's collections, smart filters and tags,
-//! the library folders with the folders below them, and the sources the Fonts panel shows.
+//! the library folders with the folders below them, and the sources: the catalogue the Fonts
+//! panel shows, the installed fonts and the library's own.
 
 use std::borrow::Cow;
 use std::path::Path;
 
-use craft::behavior::{DisplayOrder, EditEvent, ItemSource, Selection, SelectionChange};
+use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger};
+use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger};
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
 use craft::ui::list::{List, ListRow, OpenSet, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::TypeRole;
-use craft_font_library::{Counts, MarkId, View};
+use craft_font_library::{Counts, MarkId, Origin, View};
 
 use super::activation::Target;
 use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
-use super::{Action, Library, Place, Source, marks_ui};
+use super::{Action, Library, Place, marks_ui};
 use crate::words::LibraryWords;
 
 /// The Activate part at the end of a group row.
@@ -48,8 +50,8 @@ pub enum Row {
     Hint(Head),
     /// A view of the library.
     View(View),
-    /// A source the Fonts panel shows.
-    Source(Source),
+    /// The Fonts panel's catalogue.
+    Catalogue,
     /// The comparison.
     Compare,
 }
@@ -66,6 +68,7 @@ impl SidebarState {
         for head in [Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Sources] {
             open.set(&Row::Head(head), true);
         }
+        open.set(&Row::View(View::Installed(None)), true);
         SidebarState { open }
     }
 
@@ -128,7 +131,7 @@ impl ItemSource<Row> for Shown<'_> {}
 fn row_of(place: &Place) -> Row {
     match place {
         Place::Library(view) => Row::View(view.clone()),
-        Place::Source(source) => Row::Source(*source),
+        Place::Catalogue => Row::Catalogue,
         Place::Compare => Row::Compare,
     }
 }
@@ -215,9 +218,11 @@ fn entries(library: &Library, counts: &Counts, words: &LibraryWords) -> Vec<Entr
     }
 
     head(&mut rows, Head::Sources, &words.sources, true);
-    for (source, label) in [(Source::Catalogue, &words.catalogue), (Source::Installed, &words.installed)] {
-        rows.push(Entry { key: Row::Source(source), label: label.clone(), depth: 1, group: false, count: None, unavailable: false });
-    }
+    rows.push(Entry { key: Row::Catalogue, label: words.catalogue.clone(), depth: 1, group: false, count: None, unavailable: false });
+    rows.push(Entry { group: true, ..view(View::Installed(None), words.installed.clone(), 1) });
+    rows.push(view(View::Installed(Some(Origin::System)), words.source_system.clone(), 2));
+    rows.push(view(View::Installed(Some(Origin::Store)), words.source_downloads.clone(), 2));
+    rows.push(view(View::Folders, words.your_folders.clone(), 1));
     rows
 }
 
@@ -331,9 +336,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 let target = Target::View(View::Folder(path.clone()));
                 let root = root_id(library, path);
                 Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
-                    if activation_items(ui) {
-                        library.menu_target = Some(target.clone());
-                    }
+                    activation_items(ui, library, &words, target.clone());
                     if let Some(id) = root {
                         Divider::horizontal().show(ui);
                         let item = MenuItem::new(words.remove_folder.clone()).enabled(!read_only);
@@ -347,9 +350,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             Some(Row::View(View::SmartFilter(id))) => {
                 let id = *id;
                 Menu::context(words.smart_menu.clone(), &out.response).show(ui, |ui, _| {
-                    if activation_items(ui) {
-                        library.menu_target = Some(Target::View(View::SmartFilter(id)));
-                    }
+                    activation_items(ui, library, &words, Target::View(View::SmartFilter(id)));
                     Divider::horizontal().show(ui);
                     for (label, ask) in [
                         (&words.smart_edit, Ask::Edit(id)),
@@ -388,14 +389,25 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     });
 }
 
-/// The Activate and Deactivate rows of a context menu; returns whether one ran, so the caller
-/// sets the command's target.
-pub(super) fn activation_items(ui: &mut Ui) -> bool {
-    let mut ran = false;
-    for command in [LibraryCommand::Activate, LibraryCommand::Deactivate] {
-        ran |= MenuItem::command(command).show(ui).ran;
+/// The Activate and Deactivate rows of a context menu over `target`, which run their command on
+/// it. They act on the menu's own target rather than the selection the commands' keys act on, so
+/// what `target` holds enables them: they are off while activation is refused, and for a target
+/// of installed fonts alone.
+pub(super) fn activation_items(ui: &mut Ui, library: &mut Library, words: &LibraryWords, target: Target) {
+    let why = library.activation.refused(words).or_else(|| library.installed_only(&target).then(|| words.installed_always.clone()));
+    for (command, label, icon) in
+        [(LibraryCommand::Activate, &words.style_activate, "success"), (LibraryCommand::Deactivate, &words.style_deactivate, "circle")]
+    {
+        let item = MenuItem::new(label.clone()).icon(IconSpec::from(IconId::new(icon)));
+        let item = match &why {
+            Some(why) => item.enabled(false).tooltip(TooltipSpec::new(why.clone()).disabled_text(why.clone())),
+            None => item,
+        };
+        if item.show(ui).ran {
+            library.menu_target = Some(target.clone());
+            library.run(ui.ctx(), command, FireSource::Menu);
+        }
     }
-    ran
 }
 
 /// The place a picked row shows; a section's title shows none.
@@ -403,7 +415,7 @@ fn place_of(row: &Row) -> Option<Place> {
     match row {
         Row::Head(_) | Row::Hint(_) => None,
         Row::View(view) => Some(Place::Library(view.clone())),
-        Row::Source(source) => Some(Place::Source(*source)),
+        Row::Catalogue => Some(Place::Catalogue),
         Row::Compare => Some(Place::Compare),
     }
 }
