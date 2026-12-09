@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use craft::i18n::Folder;
 
-use super::{QueryEngine, Request, Sort, Standing, View};
+use super::{Property, QueryEngine, Request, Sort, Source, Standing, View};
 use crate::activity::{ActivationIndex, FaceActivity};
 use crate::face::{FaceFlags, FamilyKey, ScannedFace};
 use crate::id::{FaceId, FileKey, Stamp};
@@ -167,6 +167,16 @@ impl Synthetic {
     }
 }
 
+/// Takes `item` out of `list` when it is in, puts it in otherwise.
+fn toggle<T: PartialEq>(list: &mut Vec<T>, item: T) {
+    match list.iter().position(|have| *have == item) {
+        Some(at) => {
+            list.remove(at);
+        }
+        None => list.push(item),
+    }
+}
+
 fn new_engine() -> QueryEngine {
     let mut engine = QueryEngine::new(Folder::new("en"));
     engine.set_today(TODAY);
@@ -254,7 +264,7 @@ fn categories_and_standings_narrow_and_hide_the_results() {
     assert_eq!(counts.categories.iter().sum::<u32>() as usize, everything);
     assert_eq!(counts.hidden, 0);
     for category in Category::ALL {
-        let request = Request { category: Some(category), ..Request::default() };
+        let request = Request { categories: vec![category], ..Request::default() };
         let found = engine.results(&snapshot, &marks, &request);
         assert!(found.families(&snapshot).all(|f| f.category == category));
         assert_eq!(found.len() as u32, counts.category(category), "{category:?}");
@@ -270,13 +280,13 @@ fn categories_and_standings_narrow_and_hide_the_results() {
     assert_eq!(shown.len() + non_text.len(), everything);
     let hidden_counts = engine.facet_counts(&snapshot, &marks, &hide).clone();
     assert_eq!(hidden_counts.hidden as usize, non_text.len());
-    assert_eq!(hidden_counts.any_category as usize, shown.len());
+    assert_eq!(hidden_counts.any_script as usize, shown.len());
     let collection = marks.create_collection("Pictures", 0).unwrap();
     let members: Vec<FaceId> = non_text.iter().map(|f| snapshot.faces_of(f)[0].id).collect();
     marks.add_to_collection(collection, &members).unwrap();
     let in_collection = Request { view: View::Collection(collection), ..hide.clone() };
     assert_eq!(engine.results(&snapshot, &marks, &in_collection).len(), non_text.len());
-    let emoji = Request { category: Some(Category::Emoji), ..hide.clone() };
+    let emoji = Request { categories: vec![Category::Emoji], ..hide.clone() };
     assert_eq!(engine.results(&snapshot, &marks, &emoji).len() as u32, counts.category(Category::Emoji));
 
     // A standing keeps what its activation view holds, and its facet count says how many, within
@@ -285,22 +295,71 @@ fn categories_and_standings_narrow_and_hide_the_results() {
     engine.set_activation(Arc::new(ActivationIndex::build(&snapshot, |id| states[id.0 as usize % states.len()])));
     let counts = engine.facet_counts(&snapshot, &marks, &all).clone();
     assert_eq!(counts.standing(Standing::Any) as usize, everything);
-    for (standing, view) in [(Standing::Active, View::Active), (Standing::Inactive, View::Inactive), (Standing::Installed, View::Installed(None))] {
+    for (standing, view) in [(Standing::Active, View::Active), (Standing::Inactive, View::Inactive)] {
         let request = Request { standing, ..Request::default() };
         let found = engine.results(&snapshot, &marks, &request);
         assert_eq!(found, engine.results(&snapshot, &marks, &Request { view, ..Request::default() }), "{standing:?}");
         assert_eq!(found.len() as u32, counts.standing(standing), "{standing:?}");
         let category = found.families(&snapshot).next().map_or(Category::Sans, |f| f.category);
-        let narrowed = engine.results(&snapshot, &marks, &Request { category: Some(category), ..request.clone() });
+        let narrowed = engine.results(&snapshot, &marks, &Request { categories: vec![category], ..request.clone() });
         assert_eq!(narrowed.len() as u32, engine.facet_counts(&snapshot, &marks, &request).category(category), "{standing:?}");
     }
     assert!(counts.standing(Standing::Active) > 0 && counts.standing(Standing::Active) < counts.standing(Standing::Any));
+}
 
-    // By main script, the script counts of one script are what choosing it shows.
-    let latin = Request { script: "Latn".into(), script_covers: false, ..Request::default() };
-    let found = engine.results(&snapshot, &marks, &latin);
-    assert!(found.families(&snapshot).all(|f| f.primary_script == crate::traits::SCRIPT_LATIN));
-    assert_eq!(found.len() as u32, engine.facet_counts(&snapshot, &marks, &latin).script("latn"));
+#[test]
+fn choices_within_a_filter_add_up_filters_narrow_each_other_and_each_count_is_what_its_choice_shows() {
+    let library = Synthetic::new(600, 13);
+    let mut marks = MarksStore::in_memory();
+    for root in &library.roots {
+        marks.add_folder(root.clone()).unwrap();
+    }
+    let snapshot = library.snapshot(1, |_| true);
+    let mut engine = new_engine();
+    let len = |engine: &mut QueryEngine, request: &Request| engine.results(&snapshot, &marks, request).len() as u32;
+
+    // Two categories show the families of either.
+    let (serif, mono) =
+        (Request { categories: vec![Category::Serif], ..Request::default() }, Request { categories: vec![Category::Mono], ..Request::default() });
+    let both = Request { categories: vec![Category::Serif, Category::Mono], ..Request::default() };
+    let (n_serif, n_mono) = (len(&mut engine, &serif), len(&mut engine, &mono));
+    assert!(n_serif > 0 && n_mono > 0);
+    assert_eq!(len(&mut engine, &both), n_serif + n_mono);
+
+    // Two folders show the families under either; each folder's count is what ticking it adds.
+    let (a, b) = (Source::Folder(library.roots[0].clone()), Source::Folder(library.roots[1].clone()));
+    let in_a = Request { sources: vec![a.clone()], ..both.clone() };
+    let in_ab = Request { sources: vec![a.clone(), b.clone()], ..both.clone() };
+    let counts = engine.facet_counts(&snapshot, &marks, &in_a).clone();
+    assert_eq!(counts.source(&a), len(&mut engine, &in_a));
+    assert_eq!(counts.source(&b), len(&mut engine, &Request { sources: vec![b.clone()], ..both.clone() }));
+    assert_eq!(len(&mut engine, &in_ab), counts.source(&a) + counts.source(&b));
+    assert!(len(&mut engine, &in_ab) < len(&mut engine, &both), "the third folder's families leave");
+    assert_eq!(counts.source(&Source::System), 0, "no family is installed");
+
+    // A category's count leaves the categories out and keeps the other filters.
+    assert_eq!(counts.category(Category::Slab), len(&mut engine, &Request { categories: vec![Category::Slab], ..in_a.clone() }));
+
+    // Properties must all hold; each count is what ticking it shows.
+    let variable = Request { properties: vec![Property::Variable], ..in_ab.clone() };
+    let italic_variable = Request { properties: vec![Property::Variable, Property::Italics], ..in_ab.clone() };
+    let counts = engine.facet_counts(&snapshot, &marks, &variable).clone();
+    assert_eq!(counts.property(Property::Italics), len(&mut engine, &italic_variable));
+    assert_eq!(counts.property(Property::Variable), len(&mut engine, &variable));
+    assert!(len(&mut engine, &italic_variable) <= len(&mut engine, &variable));
+    let italics = Request { properties: vec![Property::Italics], ..Request::default() };
+    assert!(len(&mut engine, &italics) < len(&mut engine, &Request::default()), "families without an italic leave");
+    assert!(engine.results(&snapshot, &marks, &italic_variable).families(&snapshot).all(|f| {
+        let faces = snapshot.faces_of(f);
+        faces.iter().any(|face| face.flags.contains(FaceFlags::VARIABLE)) && faces.iter().any(|face| face.flags.contains(FaceFlags::ITALIC))
+    }));
+
+    // A script keeps the families that cover it, not only those mainly for it, and its count is
+    // what choosing it shows.
+    let han = Request { script: "Hani".into(), ..Request::default() };
+    let found = engine.results(&snapshot, &marks, &han);
+    assert!(found.families(&snapshot).any(|f| f.primary_script != crate::traits::SCRIPT_HAN), "covering is enough");
+    assert_eq!(found.len() as u32, engine.facet_counts(&snapshot, &marks, &Request::default()).script("hani"));
 }
 
 #[test]
@@ -390,11 +449,15 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
                 };
             }
             6 => request.sort = *rng.pick(&[Sort::Name, Sort::RecentlyAdded, Sort::Styles]),
-            15 => match rng.below(5) {
-                0 => request.category = if rng.chance(30) { None } else { Some(*rng.pick(&Category::ALL)) },
+            15 => match rng.below(6) {
+                0 => toggle(&mut request.categories, *rng.pick(&Category::ALL)),
                 1 => request.show_non_text = !request.show_non_text,
-                2 => request.script_covers = !request.script_covers,
+                2 => {
+                    let folder = Source::Folder(rng.pick(&library.roots).clone());
+                    toggle(&mut request.sources, if rng.chance(20) { Source::System } else { folder });
+                }
                 3 => request.script = rng.pick(&["", "Latn", "hani", "Grek"]).to_string(),
+                4 => toggle(&mut request.properties, *rng.pick(&Property::ALL)),
                 _ => request.standing = *rng.pick(&Standing::ALL),
             },
             7 => engine.set_today(TODAY + rng.below(3) as u32),

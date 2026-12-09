@@ -47,7 +47,7 @@ pub struct Pick<'a> {
 impl<'a> Pick<'a> {
     /// What `view` chose.
     pub fn of(view: &'a LibraryView) -> Self {
-        Pick { rtl: view.rtl, script: &view.script }
+        Pick { rtl: view.rtl, script: &view.filters.language }
     }
 }
 

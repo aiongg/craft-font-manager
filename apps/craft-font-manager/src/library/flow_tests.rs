@@ -968,25 +968,6 @@ fn the_activation_commands_are_off_for_a_selection_of_installed_families() {
 }
 
 #[test]
-fn picking_a_category_in_the_filter_column_narrows_the_families_and_clear_filters_shows_them_all_again() {
-    let (fonts, ledger) = (temp_folder("category"), temp_folder("category-ledger"));
-    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
-    let column = fx.by_label("Filters").expect("the filter column shows beside the families").rect;
-    assert!(fx.by_label("Clear filters").is_none(), "nothing to clear yet");
-    let mono = fx.by_label("Mono").expect("the column offers Mono");
-    assert!(column.contains_rect(mono.rect), "in the filter column");
-    fx.click(&mono).settle();
-    assert_eq!(names(shared.borrow_mut().as_mut().expect("open")), ["Hack"], "the category narrows the families");
-
-    let clear = fx.by_label("Clear filters").expect("the column offers Clear filters");
-    fx.click(&clear).settle();
-    let mut listed = names(shared.borrow_mut().as_mut().expect("open"));
-    listed.sort();
-    assert_eq!(listed, ["Hack", "Ubuntu"], "every family shows again");
-    assert!(fx.by_label("Clear filters").is_none(), "the link leaves with the filter: {:?}", seen(&fx));
-}
-
-#[test]
 fn all_fonts_hides_symbol_fonts_and_counts_them_until_they_are_asked_for() {
     let (fonts, ledger, system) = (temp_folder("hidden"), temp_folder("hidden-ledger"), temp_folder("hidden-system"));
     let (mut fx, shared, icons) = open_over_installed(&fonts, &ledger, &system, &Arc::new(Fake::default()));
@@ -1128,4 +1109,37 @@ fn copy_family_name_puts_the_selected_family_s_name_on_the_clipboard() {
         copied.extend(fx.copied().iter().cloned());
     }
     assert_eq!(copied, ["Hack"], "the selected family's name is copied");
+fn ticking_two_categories_shows_the_families_of_both_and_counts_follow_and_clear_shows_them_all_again() {
+    let (fonts, ledger) = (temp_folder("category"), temp_folder("category-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let words = LibraryWords::default();
+    let (folder, ubuntu) = {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        let ubuntu = library.snapshot.families.iter().find(|f| &*f.name == "Ubuntu").map(|f| f.category).expect("Ubuntu is listed");
+        (craft_font_library::Source::Folder(fonts.0.clone()), ubuntu)
+    };
+    let folder_count = |shared: &Shared| shared.borrow_mut().as_mut().expect("open").facet_counts().source(&folder);
+    let before = folder_count(&shared);
+    let column = fx.by_label("Filters").expect("the filter column shows beside the families").rect;
+    let mono = fx.by_label("Mono").expect("the column offers Mono");
+    assert!(column.contains_rect(mono.rect), "in the filter column");
+    fx.click(&mono).settle();
+    assert_eq!(names(shared.borrow_mut().as_mut().expect("open")), ["Hack"], "the category narrows the families");
+    assert!(folder_count(&shared) < before, "the folder's count follows the category");
+
+    let other = fx.by_label(words.category_name(ubuntu).as_str()).expect("the column offers Ubuntu's category");
+    fx.click(&other).settle();
+    let mut listed = names(shared.borrow_mut().as_mut().expect("open"));
+    listed.sort();
+    assert_eq!(listed, ["Hack", "Ubuntu"], "a second category adds its families");
+    assert_eq!(folder_count(&shared), before);
+
+    fx.click(&mono).settle();
+    let clear = fx.by_label("Clear").expect("the column offers Clear");
+    fx.click(&clear).settle();
+    let library = &mut *shared.borrow_mut();
+    let library = library.as_mut().expect("open");
+    assert!(!library.view.filtered(), "Clear unticks every choice");
+    assert_eq!(names(library).len(), 2, "every family shows again");
 }

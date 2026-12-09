@@ -25,7 +25,10 @@ pub use face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, Scan
 pub use facts::{ColourFacts, FaceFacts, Feature, Heights};
 pub use id::{FaceId, FileKey, Stamp};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
-pub use query::{ACTIVATION, Counts, FacetCounts, Problem, QueryEngine, RECENT_DAYS, Request, Results, SidebarItem, Sort, Standing, View, Warning};
+pub use query::{
+    ACTIVATION, Counts, FacetCounts, Problem, Property, QueryEngine, RECENT_DAYS, Request, Results, SidebarItem, Sort, Source, Standing, View,
+    Warning,
+};
 pub use scan::{FileEntry, Found, analyze_file, read_file, scan, walk};
 pub use service::{LibraryService, Options, Progress, Status, Wake};
 pub use snapshot::{ClassHints, Family, Installed, Replaced, Snapshot};

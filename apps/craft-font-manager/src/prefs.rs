@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use craft::settings::paths::{self, Portable, Probe, Rule};
 use craft::settings::{Location, Settings, SettingsStore, SharedSettings};
-use craft_font_library::{Category, Sort, Standing};
+use craft_font_library::{Category, Property, Sort, Source, Standing};
 use serde::{Deserialize, Serialize};
 
 /// The settings folder's name, and the app's id in the Host.
@@ -169,31 +169,78 @@ pub struct LibraryView {
     pub align: SampleAlign,
     /// Families that cover a right-to-left script show that script's sentence, set from the right.
     pub rtl: bool,
-    /// An ISO 15924 script code: only families mainly for it show (or every family that covers
-    /// it, with `script_covers`), each in that script's sentence. Empty shows every family.
-    pub script: String,
-    /// The script filter keeps every family that covers the script, not only those mainly for it.
-    pub script_covers: bool,
-    /// A category id ([`Category::id`]): only families of that category show. Empty shows every
-    /// category.
-    pub category: String,
     /// Symbol, maths and emoji families show in All Fonts, the installed fonts and Recently Added.
     pub show_non_text: bool,
-    /// Only families of this standing in activation show.
-    pub show: ShowFonts,
+    /// The filter column's choices.
+    pub filters: Filters,
     /// The filter column shows beside the families.
     pub filter_column: bool,
 }
 
 impl LibraryView {
-    /// The category filter, when its id names one.
-    pub fn category(&self) -> Option<Category> {
-        Category::from_id(&self.category)
+    /// Whether a filter narrows the families.
+    pub fn filtered(&self) -> bool {
+        self.filters.narrows()
+    }
+}
+
+/// The filter column's choices: `[library_view.filters]`. A list holds a section's ticked
+/// choices, any of which a family may match; an empty list keeps every family.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filters {
+    /// Where families come from: [`SOURCE_SYSTEM`], [`SOURCE_STORE`] or a library folder's path.
+    pub sources: Vec<String>,
+    /// Where families stand in activation.
+    pub status: ShowFonts,
+    /// Category ids ([`Category::id`]).
+    pub categories: Vec<String>,
+    /// The Language select's choice, an ISO 15924 script code: only families that cover it show,
+    /// each in that script's sentence. Empty shows every family.
+    pub language: String,
+    /// Properties a family must all have.
+    pub properties: Vec<Property>,
+}
+
+/// The source id of the fonts installed on the system.
+pub const SOURCE_SYSTEM: &str = "system";
+/// The source id of the fonts downloaded into the suite's font store.
+pub const SOURCE_STORE: &str = "store";
+
+impl Filters {
+    /// Whether a choice narrows the families.
+    pub fn narrows(&self) -> bool {
+        !self.sources.is_empty()
+            || self.status != ShowFonts::All
+            || !self.categories().is_empty()
+            || !self.language.trim().is_empty()
+            || !self.properties.is_empty()
     }
 
-    /// Whether the script, category or standing filter narrows the families.
-    pub fn filtered(&self) -> bool {
-        !self.script.trim().is_empty() || self.category().is_some() || self.show != ShowFonts::All
+    /// The ticked categories.
+    pub fn categories(&self) -> Vec<Category> {
+        self.categories.iter().filter_map(|id| Category::from_id(id)).collect()
+    }
+
+    /// The ticked sources.
+    pub fn sources(&self) -> Vec<Source> {
+        self.sources
+            .iter()
+            .map(|id| match id.as_str() {
+                SOURCE_SYSTEM => Source::System,
+                SOURCE_STORE => Source::Store,
+                path => Source::Folder(PathBuf::from(path)),
+            })
+            .collect()
+    }
+}
+
+/// The id [`Filters::sources`] keeps `source` by.
+pub fn source_id(source: &Source) -> String {
+    match source {
+        Source::System => SOURCE_SYSTEM.to_owned(),
+        Source::Store => SOURCE_STORE.to_owned(),
+        Source::Folder(path) => path.to_string_lossy().into_owned(),
     }
 }
 
@@ -207,11 +254,8 @@ impl Default for LibraryView {
             inverted: false,
             align: SampleAlign::default(),
             rtl: false,
-            script: String::new(),
-            script_covers: false,
-            category: String::new(),
             show_non_text: false,
-            show: ShowFonts::default(),
+            filters: Filters::default(),
             filter_column: true,
         }
     }
@@ -266,8 +310,6 @@ pub enum ShowFonts {
     Active,
     /// Families with no active face that are not wholly installed.
     Inactive,
-    /// Families installed on the computer.
-    Installed,
 }
 
 impl From<ShowFonts> for Standing {
@@ -276,7 +318,6 @@ impl From<ShowFonts> for Standing {
             ShowFonts::All => Standing::Any,
             ShowFonts::Active => Standing::Active,
             ShowFonts::Inactive => Standing::Inactive,
-            ShowFonts::Installed => Standing::Installed,
         }
     }
 }

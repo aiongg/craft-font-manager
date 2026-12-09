@@ -433,8 +433,6 @@ craft::ui::words! {
         colour_cbdt: "fontLibrary.colourCbdt" = "Bitmap (CBDT)";
         colour_svg: "fontLibrary.colourSvg" = "SVG (not shown)";
         // The script menu.
-        script_filter: "fontLibrary.scriptFilter" = "Script";
-        all_scripts: "fontLibrary.allScripts" = "All scripts";
         script_option: template "fontLibrary.scriptOption" = "{name} ({count})";
         by_script: "fontLibrary.byScript" = "By Script";
         // OpenType features popover.
@@ -532,7 +530,6 @@ craft::ui::words! {
         // Categories and main scripts: the filter column's category and script filters and hiding,
         // the filter notice, details facts and smart filters.
         category_filter: "fontLibrary.categoryFilter" = "Category";
-        all_categories: "fontLibrary.allCategories" = "All categories";
         category_sans: "fontLibrary.categorySans" = "Sans serif";
         category_serif: "fontLibrary.categorySerif" = "Serif";
         category_slab: "fontLibrary.categorySlab" = "Slab";
@@ -547,8 +544,6 @@ craft::ui::words! {
         main_chinese: "fontLibrary.mainChinese" = "Chinese";
         main_korean: "fontLibrary.mainKorean" = "Korean";
         no_main_script: "fontLibrary.noMainScript" = "No main script";
-        show_non_text: "fontLibrary.showNonText" = "Show symbol, maths and emoji fonts";
-        script_covers: "fontLibrary.scriptCovers" = "Also fonts that support the script";
         /// `{filters}` the script and category shown, such as "Greek · Serif".
         filter_notice: template "fontLibrary.filterNotice" = "Showing {filters} fonts";
         clear_filters: "fontLibrary.clearFilters" = "Clear Filters";
@@ -564,12 +559,8 @@ craft::ui::words! {
         compare_empty: "fontLibrary.compareEmpty" = "Click families in the list to compare them.";
         /// A family's place among the compared ones, in its tile's description; `{at}` and `{total}` numbers.
         compare_place: template "fontLibrary.comparePlace" = "In the comparison, {at} of {total}";
-        // The filter column beside the families: its sections, the standing filter's first row and
-        // its Clear filters link.
+        // The filter column beside the families: its title.
         filters: "fontLibrary.filters" = "Filters";
-        show_section: "fontLibrary.showSection" = "Show";
-        show_all: "fontLibrary.showAll" = "All fonts";
-        clear_filters_link: "fontLibrary.clearFiltersLink" = "Clear filters";
         // The preview toolbar over the families.
         preview_bar: "fontLibrary.previewBar" = "Preview toolbar";
         type_to_preview: "fontLibrary.typeToPreview" = "Type to preview…";
@@ -578,6 +569,20 @@ craft::ui::words! {
         shown_of: template "fontLibrary.shownOf" = "{shown} of {families}";
         // The menus (task a7).
         copy_name: "fontLibrary.copyName" = "Copy Name";
+        // Task A2, the filter column's sections: Clear beside its title, then Source, Status,
+        // Category, Language and Properties.
+        clear_all_filters: "fontLibrary.clearAllFilters" = "Clear";
+        source_filter: "fontLibrary.sourceFilter" = "Source";
+        source_store: "fontLibrary.sourceStore" = "Google Fonts";
+        status_filter: "fontLibrary.statusFilter" = "Status";
+        status_any: "fontLibrary.statusAny" = "Any";
+        category_non_text: "fontLibrary.categoryNonText" = "Symbols, maths & emoji";
+        language_filter: "fontLibrary.languageFilter" = "Language";
+        any_language: "fontLibrary.anyLanguage" = "Any language";
+        properties_filter: "fontLibrary.propertiesFilter" = "Properties";
+        property_variable: "fontLibrary.propertyVariable" = "Variable";
+        property_monospaced: "fontLibrary.propertyMonospaced" = "Monospaced";
+        property_italics: "fontLibrary.propertyItalics" = "Has italics";
     }
 }
 

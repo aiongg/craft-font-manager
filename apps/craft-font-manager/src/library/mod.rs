@@ -43,14 +43,14 @@ use craft::i18n::{Folder, Format};
 use craft::settings::{SaveStatus, SharedSettings};
 use craft_font_library::{
     ClassHints, Counts, FaceId, FacetCounts, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot,
-    Status, View,
+    Source, Status, View,
 };
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
 use craft::ui::patterns::form_dialogs::{AboutInfo, Credits, HostedAbout};
 use craft::ui::runtime::env::Label;
 
-use crate::prefs::{self, DataPlace, LibraryView, Prefs, ShowFonts};
+use crate::prefs::{self, DataPlace, Filters, LibraryView, Prefs};
 use crate::words::LibraryWords;
 use folders::FolderNode;
 
@@ -154,7 +154,7 @@ pub struct Library {
     /// How many symbol, maths and emoji families the view hides, for the preview toolbar.
     pub(crate) hidden: usize,
     /// The filters last shown, so a change to them says how many families show.
-    pub(crate) announced: Option<filters::Filters>,
+    pub(crate) announced: Option<Filters>,
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
     /// The marks of the shown families.
@@ -519,6 +519,8 @@ impl Library {
             Ok(()) => {
                 if let Some(path) = &path {
                     self.activation.request(craft_font_activation::Request::DeactivateFolder(path.clone()));
+                    let id = prefs::source_id(&Source::Folder(path.clone()));
+                    self.view.filters.sources.retain(|source| *source != id);
                 }
                 if let (Some(path), Place::Library(View::Folder(shown))) = (path, &self.place)
                     && shown.starts_with(&path)
@@ -593,36 +595,39 @@ impl Library {
     }
 
     /// What the body asks the query engine for: the picked view, the search, the order, the
-    /// script, category and standing filters and the hiding.
+    /// filters and the hiding. A folder source that is no longer a library folder is left out.
     fn request(&self) -> Request {
         let view = match &self.place {
             Place::Library(view) => view.clone(),
             Place::Catalogue { .. } | Place::Compare => View::All,
         };
         let shown = &self.view;
+        let filters = &shown.filters;
+        let roots = &self.marks.data().folders;
+        let mut sources = filters.sources();
+        sources.retain(|source| !matches!(source, Source::Folder(path) if !roots.iter().any(|f| f.path == *path)));
         Request {
             view,
             query: self.search.clone(),
             sort: shown.sort.into(),
-            script: shown.script.clone(),
-            script_covers: shown.script_covers,
-            category: shown.category(),
+            sources,
+            standing: filters.status.into(),
+            categories: filters.categories(),
+            script: filters.language.clone(),
+            properties: filters.properties.clone(),
             show_non_text: shown.show_non_text,
-            standing: shown.show.into(),
         }
     }
 
-    /// How many families each script and category choice would show, and how many the view hides.
+    /// How many families each filter choice would show, and how many the view hides.
     pub(crate) fn facet_counts(&mut self) -> &FacetCounts {
         let request = self.request();
         self.query.facet_counts(&self.snapshot, &self.marks, &request)
     }
 
-    /// Clears the script, category and standing filters.
+    /// Clears every filter.
     pub(crate) fn clear_filters(&mut self) {
-        self.view.script.clear();
-        self.view.category.clear();
-        self.view.show = ShowFonts::All;
+        self.view.filters = Filters::default();
     }
 
     /// The folder tree of the library folders.
