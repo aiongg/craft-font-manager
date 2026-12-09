@@ -610,6 +610,8 @@ craft::ui::words! {
         glyphs_copy_code_point: "fontLibrary.glyphsCopyCodePoint" = "Copy Code Point";
         glyphs_copy_entity: "fontLibrary.glyphsCopyEntity" = "Copy HTML Entity";
         glyphs_copy_name: "fontLibrary.glyphsCopyName" = "Copy Glyph Name";
+        // Task status: the status bar along the bottom of the window.
+        status_bar: "fontLibrary.statusBar" = "Status bar";
     }
 }
 
