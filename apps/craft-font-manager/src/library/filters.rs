@@ -10,12 +10,12 @@ use craft::egui::{Rect, Ui};
 use craft::i18n::{Direction, Format};
 use craft::ui::buttons::Link;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Gap, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Gap, Pad, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, clicked};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::sections::Section;
+use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::shell::ShellRegion;
 use craft::ui::style::TypeRole;
 use craft_font_library::traits::script_codes;
@@ -71,13 +71,13 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let languages = language_entries(&library.view.filters, &counts, format, words);
     let filters = &mut library.view.filters;
     let mut clear = false;
-    Stack::new().fill().scroll(Scroll::vertical()).label(words.filters.clone()).show(ui, |ui, _| {
+    Stack::new().fill().pad(Pad::Regular).scroll(Scroll::vertical()).label(words.filters.clone()).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
-            Text::new(words.filters.clone()).role(TypeRole::Heading).show(ui);
+            Text::new(words.filters.clone()).role(TypeRole::BodyStrong).show(ui);
             clear = clicked(&Link::new(words.clear_all_filters.clone()).enabled(filters.narrows()).show(ui));
         });
 
-        Section::fixed(words.source_filter.clone()).id_salt("source").show(ui, |ui, _| {
+        Section::fixed(words.source_filter.clone()).strength(HeaderStrength::Overline).id_salt("source").show(ui, |ui, _| {
             rows_of(ui, |ui| {
                 for (source, name) in &sources {
                     check_row(ui, format, name, counts.source(source), &mut filters.sources, &[prefs::source_id(source)]);
@@ -90,11 +90,11 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             (ShowFonts::Active, words.badge_active.clone(), counts.standing(Standing::Active)),
             (ShowFonts::Inactive, words.badge_inactive.clone(), counts.standing(Standing::Inactive)),
         ];
-        Section::fixed(words.status_filter.clone()).id_salt("status").show(ui, |ui, _| {
+        Section::fixed(words.status_filter.clone()).strength(HeaderStrength::Overline).id_salt("status").show(ui, |ui, _| {
             radio_column(ui, words.status_filter.clone(), format, &mut filters.status, &rows);
         });
 
-        Section::fixed(words.category_filter.clone()).id_salt("category").show(ui, |ui, _| {
+        Section::fixed(words.category_filter.clone()).strength(HeaderStrength::Overline).id_salt("category").show(ui, |ui, _| {
             rows_of(ui, |ui| {
                 for row in CATEGORY_ROWS {
                     let ids: Vec<String> = row.iter().map(|c| c.id().to_owned()).collect();
@@ -104,12 +104,12 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             });
         });
 
-        Section::fixed(words.language_filter.clone()).id_salt("language").show(ui, |ui, _| {
+        Section::fixed(words.language_filter.clone()).strength(HeaderStrength::Overline).id_salt("language").show(ui, |ui, _| {
             Select::new(words.language_filter.clone(), Bind::bound(&mut filters.language), &languages).show(ui);
             Checkbox::new(Bind::bound(&mut filters.every_char)).label(words.every_char.clone()).show(ui);
         });
 
-        Section::fixed(words.properties_filter.clone()).id_salt("properties").show(ui, |ui, _| {
+        Section::fixed(words.properties_filter.clone()).strength(HeaderStrength::Overline).id_salt("properties").show(ui, |ui, _| {
             rows_of(ui, |ui| {
                 for property in Property::ALL {
                     check_row(ui, format, property_name(property, words), counts.property(property), &mut filters.properties, &[property]);
