@@ -155,6 +155,11 @@ pub struct Library {
     pub(crate) hidden: usize,
     /// The filters last shown, so a change to them says how many families show.
     pub(crate) announced: Option<Filters>,
+    /// The families that can't show the sample text are listed, dimmed.
+    pub(crate) show_unfit: bool,
+    /// The Language choice the sample text and reading direction last followed; `None` before the
+    /// first frame, so the saved sample text stays as it was.
+    language: Option<String>,
     /// The families the body shows, for the results they were made from.
     families: Option<view::Families>,
     /// The marks of the shown families.
@@ -257,6 +262,8 @@ impl Library {
             shown: (0, 0),
             hidden: 0,
             announced: None,
+            show_unfit: false,
+            language: None,
             families: None,
             marks_cache: marks_ui::MarksCache::default(),
             faces,
@@ -412,6 +419,7 @@ impl Library {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
             self.tree = (self.snapshot.generation, roots, nodes);
         }
+        self.follow_language();
         // The preview toolbar reads these counts before the families under it count them.
         match self.place {
             Place::Library(_) => {
@@ -621,7 +629,21 @@ impl Library {
             script: filters.language.clone(),
             properties: filters.properties.clone(),
             show_non_text: shown.show_non_text,
+            text: shown.sample.clone(),
+            every_char: filters.every_char,
+            show_unfit: self.show_unfit,
         }
+    }
+
+    /// Sets the sample text and the reading direction from a Language choice that changed since
+    /// the last frame, wherever it changed: the filter column, a chip or Clear.
+    fn follow_language(&mut self) {
+        let language = self.view.filters.language.trim().to_owned();
+        let seen = self.language.replace(language.clone());
+        if seen.is_none_or(|seen| seen == language) {
+            return;
+        }
+        (self.view.sample, self.view.rtl) = samples::for_language(&language, &self.view.sample);
     }
 
     /// How many families each filter choice would show, and how many the view hides.

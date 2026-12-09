@@ -1269,3 +1269,29 @@ fn a_narrowing_window_closes_the_filter_column_first_then_the_sidebar_which_the_
     let sidebar = fx.by_label("Library sidebar").expect("the sidebar comes back").rect;
     assert!(sidebar.intersect(families(&fx)).width() < 1.0, "beside the families");
 }
+
+#[test]
+fn japanese_text_hides_the_latin_fonts_and_show_them_brings_them_back_dimmed_with_their_gaps_counted() {
+    let (fonts, ledger) = (temp_folder("unfit"), temp_folder("unfit-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let field = fx.by_label("Sample text").expect("the preview toolbar has the sample text field");
+    fx.click(&field).settle();
+    // Hack and Ubuntu draw Latin, Greek and Cyrillic, and none of these eight characters.
+    fx.type_text("日本語のテキスト").settle();
+    assert!(names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "neither font can show the text");
+    assert!(on_screen(&fx, "2 fonts can't show this text"), "the line over the list counts them: {:?}", seen(&fx));
+
+    let show = fx.by_label("Show them").expect("the line offers to show them");
+    fx.click(&show).settle();
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let families = library.families();
+        assert_eq!(families.len(), 2, "both fonts are back");
+        assert!((0..2).all(|at| families.fit(at).dimmed && families.fit(at).missing == 8), "dimmed, each missing every character");
+    }
+    assert!(on_screen(&fx, "Missing 8 characters"), "a row says how many characters its font misses: {:?}", seen(&fx));
+    let hide = fx.by_label("Hide them").expect("the line offers to hide them again");
+    fx.click(&hide).settle();
+    assert!(names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "hidden again");
+}

@@ -106,6 +106,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 
         Section::fixed(words.language_filter.clone()).id_salt("language").show(ui, |ui, _| {
             Select::new(words.language_filter.clone(), Bind::bound(&mut filters.language), &languages).show(ui);
+            Checkbox::new(Bind::bound(&mut filters.every_char)).label(words.every_char.clone()).show(ui);
         });
 
         Section::fixed(words.properties_filter.clone()).id_salt("properties").show(ui, |ui, _| {
@@ -132,6 +133,8 @@ pub(super) enum Choice {
     Categories(&'static [Category]),
     /// The chosen language.
     Language,
+    /// Only fonts with every character of the sample text.
+    EveryChar,
     /// A ticked property.
     Property(Property),
 }
@@ -144,6 +147,7 @@ impl Choice {
             Choice::Status => filters.status = ShowFonts::All,
             Choice::Categories(row) => filters.categories.retain(|id| !row.iter().any(|c| c.id() == id)),
             Choice::Language => filters.language.clear(),
+            Choice::EveryChar => filters.every_char = false,
             Choice::Property(property) => filters.properties.retain(|each| each != property),
         }
     }
@@ -177,6 +181,9 @@ pub(super) fn chosen(library: &Library, words: &LibraryWords) -> Vec<(Choice, La
     if !language.is_empty() {
         let name = canonical_script(language).map_or_else(|| Label::from(language.to_owned()), |code| words.script_name(code));
         chosen.push((Choice::Language, name));
+    }
+    if filters.every_char {
+        chosen.push((Choice::EveryChar, words.every_char.clone()));
     }
     for property in Property::ALL.into_iter().filter(|p| filters.properties.contains(p)) {
         chosen.push((Choice::Property(property), property_name(property, words).clone()));

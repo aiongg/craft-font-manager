@@ -26,6 +26,7 @@ use craft::i18n::Folder;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivationIndex, FamilyActivity};
+use crate::coverage;
 use crate::face::{FaceFlags, FamilyKey, Origin, Origins};
 use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule, SmartFilter};
 use crate::service::day_of;
@@ -188,6 +189,14 @@ pub struct Request {
     /// Symbol, maths and emoji families show in the views that can hide them
     /// ([`View::can_hide_non_text`]). Asking for any category shows them anyway.
     pub show_non_text: bool,
+    /// The sample text. A family that can draw less than half of its distinct characters
+    /// ([`coverage::text_chars`]) can't show it and is left out; empty: every family can.
+    pub text: String,
+    /// A family that can't draw every character of [`Request::text`] can't show it.
+    pub every_char: bool,
+    /// The families that can't show [`Request::text`] stay in the results
+    /// ([`Results::can_show`] tells them apart).
+    pub show_unfit: bool,
 }
 
 impl Default for Request {
@@ -202,6 +211,9 @@ impl Default for Request {
             script: String::new(),
             properties: Vec::new(),
             show_non_text: true,
+            text: String::new(),
+            every_char: false,
+            show_unfit: false,
         }
     }
 }
@@ -233,6 +245,12 @@ struct Narrowing {
     properties: u8,
     /// The view hides the families not for text, unless a category is asked for.
     hide: bool,
+    /// The sample text's characters ([`coverage::text_chars`]); empty: every family can show it.
+    chars: Vec<char>,
+    /// Families must draw every one of `chars`.
+    every_char: bool,
+    /// Families that can't show the text stay.
+    show_unfit: bool,
 }
 
 impl Narrowing {
@@ -257,7 +275,15 @@ impl Narrowing {
             script,
             properties: request.properties.iter().fold(0, |bits, p| bits | p.bit()),
             hide: !request.show_non_text && request.view.can_hide_non_text(),
+            chars: coverage::text_chars(&request.text),
+            every_char: request.every_char,
+            show_unfit: request.show_unfit,
         }
+    }
+
+    /// Whether the text rule keeps family `i`: it can show the text, or those that can't stay.
+    fn text_keeps(&self, fit: Option<&TextFit>, i: u32) -> bool {
+        self.show_unfit || fit.is_none_or(|fit| fit.can_show(i, self.every_char))
     }
 
     fn category_keeps(&self, facet: &Facets) -> bool {
@@ -341,6 +367,35 @@ impl FacetCounts {
 pub struct Results {
     generation: u64,
     families: Arc<[u32]>,
+    /// What each family misses of the request's text; `None` without text.
+    fit: Option<Arc<TextFit>>,
+    every_char: bool,
+    /// How many families the view, search and filters keep that can't show the text.
+    unfit: u32,
+}
+
+/// How many of a sample text's characters each family of one snapshot generation can't draw.
+#[derive(Debug, PartialEq, Eq)]
+struct TextFit {
+    generation: u64,
+    chars: Vec<char>,
+    /// By family index. A family whose characters aren't known yet misses none.
+    missing: Box<[u32]>,
+}
+
+impl TextFit {
+    fn build(snapshot: &Snapshot, chars: Vec<char>) -> TextFit {
+        let missing = snapshot.families.iter().map(|f| snapshot.sample_coverage(f).map_or(0, |c| c.missing(&chars) as u32)).collect();
+        TextFit { generation: snapshot.generation, chars, missing }
+    }
+
+    fn missing(&self, i: u32) -> u32 {
+        self.missing.get(i as usize).copied().unwrap_or(0)
+    }
+
+    fn can_show(&self, i: u32, every_char: bool) -> bool {
+        coverage::can_show(self.missing(i) as usize, self.chars.len(), every_char)
+    }
 }
 
 impl Results {
@@ -373,6 +428,23 @@ impl Results {
     /// The keys of the families found, from `snapshot`; nothing when it is another generation.
     pub fn keys<'a>(&'a self, snapshot: &'a Snapshot) -> impl Iterator<Item = &'a FamilyKey> + 'a {
         self.families(snapshot).map(|f| &f.key)
+    }
+
+    /// How many distinct characters of the request's text family `index` can't draw; 0 without
+    /// text.
+    pub fn missing(&self, index: u32) -> u32 {
+        self.fit.as_ref().map_or(0, |fit| fit.missing(index))
+    }
+
+    /// Whether family `index` can show the request's text ([`Request::text`]).
+    pub fn can_show(&self, index: u32) -> bool {
+        self.fit.as_ref().is_none_or(|fit| fit.can_show(index, self.every_char))
+    }
+
+    /// How many families the view, search and filters keep that can't show the request's text:
+    /// left out, or shown anyway with [`Request::show_unfit`].
+    pub fn unfit(&self) -> u32 {
+        self.unfit
     }
 }
 
@@ -491,6 +563,7 @@ impl QueryEngine {
                 activation: Arc::new(ActivationIndex::default()),
                 library: None,
                 marked: None,
+                fit: None,
             },
             last: None,
             last_facets: None,
@@ -521,7 +594,7 @@ impl QueryEngine {
         let data = marks.data();
         self.state.prepare(snapshot, data, (marks.instance(), marks.revision()));
         let bits = self.state.view(snapshot, data, view);
-        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into() }
+        Results { generation: snapshot.generation, families: bits.iter().collect::<Vec<u32>>().into(), fit: None, every_char: false, unfit: 0 }
     }
 
     /// The families `request` finds in `snapshot` with `marks`.
@@ -532,11 +605,15 @@ impl QueryEngine {
         let key = ResultKey { marked: marked_key, view: request.view.clone(), sort: request.sort, narrowing };
         let words = words(&self.state.folder, &request.query);
         let last = self.last.take();
+        // A narrower search filters the last result, unless the text rule left families out of
+        // it, which the new search has to count again.
+        let hides_unfit = !key.narrowing.chars.is_empty() && !key.narrowing.show_unfit;
         let results = match last {
             Some(last) if last.key == key && last.words == words => last.results,
-            Some(last) if last.key == key && narrows(&last.words, &words) => {
+            Some(last) if last.key == key && !hides_unfit && narrows(&last.words, &words) => {
                 let found = self.state.narrow(&words, &last.results.families);
-                Results { generation: snapshot.generation, families: found.into() }
+                let unfit = found.iter().filter(|&&i| !last.results.can_show(i)).count() as u32;
+                Results { families: found.into(), unfit, ..last.results }
             }
             _ => self.state.evaluate(snapshot, data, request, &words),
         };
@@ -643,9 +720,26 @@ struct State {
     activation: Arc<ActivationIndex>,
     library: Option<Library>,
     marked: Option<Marked>,
+    /// The last text's [`TextFit`].
+    fit: Option<Arc<TextFit>>,
 }
 
 impl State {
+    /// What each family of `snapshot` misses of `chars`; `None` for no characters.
+    fn fit(&mut self, snapshot: &Snapshot, chars: &[char]) -> Option<Arc<TextFit>> {
+        if chars.is_empty() {
+            return None;
+        }
+        match &self.fit {
+            Some(fit) if fit.generation == snapshot.generation && fit.chars == chars => Some(Arc::clone(fit)),
+            _ => {
+                let fit = Arc::new(TextFit::build(snapshot, chars.to_vec()));
+                self.fit = Some(Arc::clone(&fit));
+                Some(fit)
+            }
+        }
+    }
+
     /// Brings the generation and marks layers up to date.
     fn prepare(&mut self, snapshot: &Snapshot, data: &LibraryData, revision: MarksRevision) -> MarkedKey {
         if self.library.as_ref().is_none_or(|l| l.generation != snapshot.generation) {
@@ -681,7 +775,11 @@ impl State {
         let (generation, narrowing, sort) = (snapshot.generation, Narrowing::of(request), request.sort);
         let mut found = self.searched(snapshot, data, &request.view, words);
         let sourced = self.sourced(snapshot, &narrowing.sources);
-        let (Some(library), Some(marked)) = (&self.library, &self.marked) else { return Results { generation, families: Arc::from([]) } };
+        let fit = self.fit(snapshot, &narrowing.chars);
+        let every_char = narrowing.every_char;
+        let (Some(library), Some(marked)) = (&self.library, &self.marked) else {
+            return Results { generation, families: Arc::from([]), fit: None, every_char, unfit: 0 };
+        };
         found.retain(|&i| {
             let facet = library.facet(i);
             sourced.as_ref().is_none_or(|bits| bits.get(i))
@@ -690,12 +788,14 @@ impl State {
                 && narrowing.script_keeps(&facet)
                 && narrowing.properties_keep(&facet)
         });
+        let unfit = fit.as_ref().map_or(0, |fit| found.iter().filter(|&&i| !fit.can_show(i, every_char)).count() as u32);
+        found.retain(|&i| narrowing.text_keeps(fit.as_deref(), i));
         match sort {
             Sort::Name => {}
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
             Sort::Styles => found.sort_by_key(|&i| (Reverse(library.facet(i).styles), i)),
         }
-        Results { generation, families: found.into() }
+        Results { generation, families: found.into(), fit, every_char, unfit }
     }
 
     /// The families from any of `sources`; `None` when they ask for none, which keeps every family.
@@ -720,7 +820,10 @@ impl State {
     /// The [`FacetCounts`] of the families `view` holds that `words` match, kept by `narrowing`
     /// with each filter left out in turn for its own choices.
     fn facet_counts(&mut self, snapshot: &Snapshot, data: &LibraryData, view: &View, words: &[String], narrowing: &Narrowing) -> FacetCounts {
-        let found = self.searched(snapshot, data, view, words);
+        let mut found = self.searched(snapshot, data, view, words);
+        // The text rule applies on top of every filter, so no choice's count leaves it out.
+        let fit = self.fit(snapshot, &narrowing.chars);
+        found.retain(|&i| narrowing.text_keeps(fit.as_deref(), i));
         let sourced = self.sourced(snapshot, &narrowing.sources);
         let Some(library) = &mut self.library else { return FacetCounts::default() };
         let folders: Vec<(PathBuf, Arc<Bits>)> = data.folders.iter().map(|f| (f.path.clone(), library.folder(snapshot, &f.path))).collect();

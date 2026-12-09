@@ -6,6 +6,7 @@ use craft::i18n::Folder;
 
 use super::{Property, QueryEngine, Request, Sort, Source, Standing, View};
 use crate::activity::{ActivationIndex, FaceActivity};
+use crate::coverage::Coverage;
 use crate::face::{FaceFlags, FamilyKey, ScannedFace};
 use crate::id::{FaceId, FileKey, Stamp};
 use crate::marks::{Field, MarkId, MarksStore, Op, Rule};
@@ -118,6 +119,7 @@ impl Synthetic {
                     variable,
                     colour: false,
                     own_sample: String::new(),
+                    coverage: Coverage::default(),
                 };
                 faces_of.push(ScannedFace {
                     id: FaceId(u128::from(rng.next()) << 64 | u128::from(rng.next())),
@@ -548,4 +550,54 @@ fn bench_twenty_thousand_faces() {
     time("counts for the new generation", &mut || engine.counts(&next, &marks).marks.len());
     let mut cold = super::QueryEngine::new(Folder::new("en"));
     time("new generation in a cold engine", &mut || cold.results(&next, &marks, &request).len());
+}
+
+#[test]
+fn a_text_hides_the_families_that_draw_less_than_half_of_it_and_every_char_hides_any_gap() {
+    // A family whose name is three, four or five characters long draws all of the text, all but
+    // two of its ten letters, or only Latin.
+    let text = "あいうえお、かきくけこ。";
+    let kana: Vec<u32> = text.chars().map(u32::from).collect();
+    let coverage = |name: &str| match name.chars().count() % 3 {
+        0 => Coverage::from_code_points((0x20..0x7F).chain(kana.iter().copied())),
+        1 => Coverage::from_code_points((0x20..0x7F).chain(kana.iter().copied().filter(|&c| c != u32::from('き') && c != u32::from('こ')))),
+        _ => Coverage::from_code_points(0x20..0x7F),
+    };
+    let mut library = Synthetic::new(300, 11);
+    for file in &mut library.files {
+        for face in &mut Arc::get_mut(file).unwrap().faces {
+            face.traits.as_mut().unwrap().coverage = coverage(&face.family);
+        }
+    }
+    let marks = MarksStore::in_memory();
+    let snapshot = library.snapshot(1, |_| true);
+    let kind = |i: u32| snapshot.families[i as usize].name.chars().count() % 3;
+    let mut engine = new_engine();
+    let mut request = Request::default();
+    let all = engine.results(&snapshot, &marks, &request).len();
+    let latin = (0..all as u32).filter(|&i| kind(i) == 2).count();
+    assert!(latin > 0 && latin < all);
+
+    request.text = text.into();
+    let found = engine.results(&snapshot, &marks, &request);
+    assert_eq!(found.len(), all - latin);
+    assert_eq!(found.unfit() as usize, latin);
+    assert!(found.indices().iter().all(|&i| kind(i) != 2 && found.can_show(i)));
+    assert!(found.indices().iter().all(|&i| (found.missing(i) > 0) == (kind(i) == 1)));
+    let facets = engine.facet_counts(&snapshot, &marks, &request).clone();
+    assert_eq!(facets.any_script as usize, found.len());
+
+    request.show_unfit = true;
+    let shown = engine.results(&snapshot, &marks, &request);
+    assert_eq!(shown.len(), all);
+    assert_eq!(shown.indices().iter().filter(|&&i| !shown.can_show(i)).count(), latin);
+
+    request.show_unfit = false;
+    request.every_char = true;
+    let every = engine.results(&snapshot, &marks, &request);
+    assert!(every.len() < found.len());
+    assert!(every.indices().iter().all(|&i| kind(i) == 0 && every.missing(i) == 0));
+
+    request.text.clear();
+    assert_eq!(engine.results(&snapshot, &marks, &request).len(), all);
 }
