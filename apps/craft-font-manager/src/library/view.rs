@@ -36,7 +36,7 @@ use super::commands::LibraryCommand;
 use super::marks_ui::{self, FamilyMarks, Request};
 use super::{Action, DraggedFaces, Library, Place, Problem, Why};
 use crate::fonts::FontsView;
-use crate::prefs::{Layout, SAMPLE_SIZE, ShowFonts};
+use crate::prefs::{Layout, SAMPLE_SIZE};
 use crate::words::LibraryWords;
 
 /// Fills the body with the library's notices and the place the sidebar picked.
@@ -349,19 +349,8 @@ fn filter_notice(ui: &mut Ui, library: &Library, words: &LibraryWords) {
     if library.view.filter_column || !library.view.filtered() {
         return;
     }
-    let view = &library.view;
-    let script = Some(view.script.trim()).filter(|code| !code.is_empty()).map(|code| {
-        let canonical = craft_font_library::traits::script_codes().map(|(name, _)| name).find(|name| name.eq_ignore_ascii_case(code)).unwrap_or(code);
-        if view.script_covers { words.script_name(canonical) } else { words.main_script_name(canonical) }
-    });
-    let category = view.category().map(|category| words.category_name(category).clone());
-    let standing = match view.show {
-        ShowFonts::All => None,
-        ShowFonts::Active => Some(words.badge_active.clone()),
-        ShowFonts::Inactive => Some(words.badge_inactive.clone()),
-        ShowFonts::Installed => Some(words.badge_installed.clone()),
-    };
-    let names: Vec<&str> = script.iter().chain(category.iter()).chain(standing.iter()).map(Label::as_str).collect();
+    let names = super::filters::names(library, words);
+    let names: Vec<&str> = names.iter().map(Label::as_str).collect();
     Notice::new(Tone::Info, words.filter_notice.fill(&[("filters", &names.join(words.detail_join.as_str()))]))
         .layout(NoticeLayout::Bar)
         .action(NoticeAction::command(LibraryCommand::ClearFilters))
