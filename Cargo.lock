@@ -1323,6 +1323,7 @@ dependencies = [
  "chrono",
  "craft",
  "epaint_default_fonts",
+ "harfrust 0.12.0",
  "log",
  "notify",
  "postcard",

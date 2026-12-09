@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 chrono = { workspace = true }
 craft = { workspace = true, default-features = false, features = ["font-catalog", "atomic", "settings", "platform", "font-manager"] }
+harfrust = { workspace = true }
 log = { workspace = true }
 notify = { workspace = true }
 postcard = { workspace = true }
