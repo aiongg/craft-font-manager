@@ -212,7 +212,9 @@ impl<'a> Card<'a> {
             detail.push(words.compare_place.fill(&[("at", at), ("total", &total)]).to_string());
         }
         detail.push(tip.as_str().to_owned());
-        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(join));
+        // The sample lies on the tile itself, with no well of its own: a row is one band of the
+        // list and a card one surface, each marked whole when selected.
+        let mut tile = Tile::new(family.name.to_string()).detail(detail.join(join)).flat_thumbnail();
 
         let name = &[("family", &*family.name)];
         tile = if favourite {
@@ -462,7 +464,7 @@ impl Caption<'_> {
                 spots.0.borrow_mut().push((key.clone(), Rect::from_center_size(Pos2::new(spot.center().x, line.centre), size)));
             }
             if self.card {
-                line.text(draw, self.name, TypeRole::Label, normal, gap, f32::INFINITY);
+                line.text(draw, self.name, TypeRole::BodyStrong, normal, gap, f32::INFINITY);
                 self.foot(draw, rect, &band, muted, (gap, rtl));
             } else {
                 self.row(draw, &style, &mut line, (normal, muted), gap);
@@ -514,14 +516,14 @@ impl Caption<'_> {
             parts.push((Part::Partly, width(word, TypeRole::Caption) + gap));
         }
         parts.extend(self.looks.iter().enumerate().map(|(at, word)| (Part::Look(at), look(at, word))));
-        let name = width(self.name, TypeRole::Label) + gap;
+        let name = width(self.name, TypeRole::BodyStrong) + gap;
         while name + parts.iter().map(|(_, width)| width).sum::<f32>() - gap > room {
             let Some(at) = (0..parts.len()).rev().min_by_key(|&at| parts[at].0.turn()) else { break };
             parts.remove(at);
         }
         let kept = |part: Part| parts.iter().any(|(have, _)| *have == part);
 
-        line.text(draw, self.name, TypeRole::Label, normal, gap, f32::INFINITY);
+        line.text(draw, self.name, TypeRole::BodyStrong, normal, gap, f32::INFINITY);
         if kept(Part::Styles) {
             match source.as_deref().filter(|_| kept(Part::Source)) {
                 Some(source) => {

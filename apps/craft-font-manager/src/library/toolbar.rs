@@ -2,13 +2,14 @@
 //! size and the counts (or how far the library has read its folders); then the filter column's
 //! switch, the layout, compare mode, and the samples' alignment and colours. While a filter is
 //! set, a chip for each of its choices and Clear All sit under it; with two or more families
-//! selected, the selection bar sits under those.
+//! selected, the selection bar sits under those. The two lines and the chips are compact bars,
+//! their controls at the small size, so the families get the room.
 
 use craft::behavior::IconId;
 use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
-use craft::ui::buttons::{Button, IconButton, Link, ToggleButton};
+use craft::ui::buttons::{Button, FILLED, IconButton, Link, ToggleButton};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, Trigger, clicked};
 use craft::ui::display::Divider;
@@ -31,7 +32,7 @@ use crate::words::LibraryWords;
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     preview(ui, library, words);
     let view = &mut library.view;
-    Bar::new(words.toolbar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+    Bar::new(words.toolbar.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         ToggleButton::command(LibraryCommand::ToggleFilters).icon(IconId::new("funnel")).icon_only().show(ui);
         let layouts = [
             Entry::new(Layout::List, words.layout_list.clone()).icon(IconId::new("list")),
@@ -55,9 +56,10 @@ fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let chosen = super::filters::chosen(library, words);
     let mut removed = None;
     let mut clear = false;
-    Bar::new(words.filter_chips.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+    Bar::new(words.filter_chips.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         for (at, (choice, name)) in chosen.iter().enumerate() {
             let chip = Button::new(name.clone())
+                .variant(FILLED)
                 .trailing_icon(IconId::new("close"))
                 .description(words.remove_filter.as_str())
                 .id_salt(("filter-chip", format!("{choice:?}")));
@@ -98,6 +100,7 @@ pub(super) fn preview(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     let mut picked = None;
     let view = &mut library.view;
     Bar::new(words.preview_bar.clone(), BarKind::Tool)
+        .compact()
         .tab_stops()
         .gap(Gap::Item)
         .trailing(|ui, _| {

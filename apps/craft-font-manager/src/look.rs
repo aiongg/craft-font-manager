@@ -2,12 +2,38 @@
 //! (`selection.json` of the suite folder), followed while the app runs. The app writes it only
 //! through the Appearance page of the settings; fields nobody chose show the app's defaults.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use craft::egui::Context;
 use craft::theme::{AppDefaults, AppSizes, ComponentSet, Mode, ModeChoice, Selection, Size, ThemeId, ThemePair, resolve_selection};
 use craft::theme_store::{SelectionChange, StoreOptions, SuiteClient, SuiteDir, SuiteView, SuiteWatch};
 use craft::ui::runtime::env::{RootEnv, system_appearance};
+
+/// The theme the window shows while nobody chose one: Graphite, a quiet neutral theme for a
+/// designer's tool.
+const DEFAULT_THEME: &str = "craft.graphite";
+
+/// The app's size overrides: buttons with the controls' corners rather than pills, and in the
+/// comfortable size set slightly lower controls and list rows and slightly smaller body text.
+const SIZES: &[u8] = include_bytes!("sizes.json");
+
+/// The size overrides, parsed once: the root keeps one `Arc`, so the runtime's caches, which key
+/// on its identity, resolve once.
+fn app_sizes() -> &'static Arc<AppSizes> {
+    static SIZES_ONCE: LazyLock<Arc<AppSizes>> = LazyLock::new(|| Arc::new(AppSizes::parse_or_default(SIZES)));
+    &SIZES_ONCE
+}
+
+/// What the window shows for each suite field nobody chose.
+fn defaults() -> AppDefaults {
+    AppDefaults {
+        theme: ThemePair::same(ThemeId::parse(DEFAULT_THEME).unwrap_or_else(|_| ThemeId::suite_default())),
+        mode: ModeChoice::System,
+        size: Size::Comfortable,
+        sizes: (**app_sizes()).clone(),
+        set: ComponentSet::default(),
+    }
+}
 
 /// The suite's selection as the root values the runtime reads.
 pub struct SuiteLook {
@@ -24,27 +50,13 @@ impl SuiteLook {
         let wake = ctx.clone();
         let options = StoreOptions::new(format!("craft-font-manager {}", env!("CARGO_PKG_VERSION")));
         let watch = SuiteWatch::open(&SuiteDir::resolve(false), options, move || wake.request_repaint());
-        let defaults = AppDefaults {
-            theme: ThemePair::same(ThemeId::suite_default()),
-            mode: ModeChoice::System,
-            size: Size::Comfortable,
-            sizes: AppSizes::default(),
-            set: ComponentSet::default(),
-        };
-        SuiteLook { client: SuiteClient::new(watch), defaults, built_for: None, root: RootEnv::new() }
+        SuiteLook { client: SuiteClient::new(watch), defaults: defaults(), built_for: None, root: RootEnv::new() }
     }
 
     /// A suite kept in memory, for tests.
     #[cfg(test)]
     pub fn memory() -> Self {
-        let defaults = AppDefaults {
-            theme: ThemePair::same(ThemeId::suite_default()),
-            mode: ModeChoice::System,
-            size: Size::Comfortable,
-            sizes: AppSizes::default(),
-            set: ComponentSet::default(),
-        };
-        SuiteLook { client: SuiteClient::new(SuiteWatch::memory()), defaults, built_for: None, root: RootEnv::new() }
+        SuiteLook { client: SuiteClient::new(SuiteWatch::memory()), defaults: defaults(), built_for: None, root: RootEnv::new() }
     }
 
     /// The suite as the Appearance page reads it, with the changes on their way applied. A size
@@ -79,6 +91,7 @@ impl SuiteLook {
                         None => RootEnv::new(),
                     }
                 };
+                root.sizes = Arc::clone(app_sizes());
                 root = root.mode(selection.mode).contrast(selection.contrast).density(selection.size).set(selection.set);
                 root.text_size = selection.text_size;
                 root.motion = selection.motion;
@@ -87,5 +100,16 @@ impl SuiteLook {
             }
         }
         &self.root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use craft::theme::AppSizes;
+
+    /// A path the framework doesn't know would be dropped silently at run time.
+    #[test]
+    fn size_overrides_parse() {
+        assert!(AppSizes::parse(super::SIZES).is_ok());
     }
 }

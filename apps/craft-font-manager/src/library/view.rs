@@ -23,7 +23,7 @@ use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::style::StyleCx;
-use craft::ui::tile_grid::{CaptionPlace, CardText, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent, TileZoom};
+use craft::ui::tile_grid::{CaptionPlace, CardMark, CardText, ColumnRule, GridZoom, PictureEdge, Tile, TileGrid, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_COLOUR, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC,
     TAG_LIGHT, TAG_MONO, TAG_MONOLINE, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, TAG_SMALL_X_HEIGHT, TAG_VARIABLE, TAG_WIDE,
@@ -272,8 +272,8 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     // While comparing, Space adds the lead to the comparison or takes it out.
     let grid = if comparing { grid.space(SpaceAction::Preview) } else { grid };
     let grid = match view.layout {
-        Layout::Tiles => grid.card().card_text(CardText::Library),
-        Layout::List => grid,
+        Layout::Tiles => grid.card().card_text(CardText::Library).card_mark(CardMark::Card),
+        Layout::List => grid.picture_edge(PictureEdge::Fill),
     };
     let in_tag = matches!(shown, View::Tag(_));
     let marks = FamilyMarks::cached(&mut library.marks_cache, &mut library.marks, &shown, &families);
