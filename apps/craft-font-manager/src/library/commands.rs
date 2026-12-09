@@ -90,9 +90,20 @@ pub enum LibraryCommand {
     ShowDetails,
     /// Open the selected family, or the family a context menu was opened on, in the pane that
     /// shows its details.
-    #[command(label = "Open Font", icon = "info", default = "Cmd+Enter")]
+    #[command(label = "Open Font", icon = "info")]
     OpenFont,
-    /// Close the details pane; the family stays selected.
+    /// Fold the filter column and the families away so the details pane fills the window beside
+    /// the sidebar, or fold them back.
+    #[command(label = "Widen Details", icon = "maximize_2", default = "Cmd+Enter")]
+    WidenDetails,
+    /// While the details pane is widened, show the family before the shown one in the list.
+    #[command(label = "Previous Family", icon = "chevron_left", default = "Cmd+Up")]
+    PreviousFamily,
+    /// While the details pane is widened, show the family after the shown one in the list.
+    #[command(label = "Next Family", icon = "chevron_right", default = "Cmd+Down")]
+    NextFamily,
+    /// Close the details pane; the family stays selected. While the pane is widened, fold the
+    /// families back instead.
     #[command(label = "Close Details", icon = "close", default = "Escape")]
     CloseDetails,
     /// Show the details pane's next tab, after the last the first. Its key works while the keys
@@ -180,6 +191,9 @@ struct StatesKey {
     lead: bool,
     sidebar_shown: bool,
     details_shown: bool,
+    /// The details pane is widened, and can step to an earlier and a later family.
+    widened: bool,
+    steps: (bool, bool),
     /// The sample size and text are their defaults.
     preview_default: bool,
     /// The script, category or standing filter is on.
@@ -243,6 +257,8 @@ impl Commands {
             lead: library.shown_lead().is_some(),
             sidebar_shown: library.sidebar_shown(),
             details_shown: library.details_family().is_some(),
+            widened: library.widened(),
+            steps: library.family_steps(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
             filtered: library.view.filtered(),
             filter_column: library.filters_visible(),
@@ -283,9 +299,13 @@ impl Commands {
             states.set(LibraryCommand::NewTag, writable(&words.marks_read_only));
             states.set(LibraryCommand::NewSmartFilter, writable(&words.smart_read_only));
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
-            states.set(LibraryCommand::ToggleFilters, CommandState::new().enabled(key.in_library).checked(key.filter_column));
+            states.set(LibraryCommand::ToggleFilters, CommandState::new().enabled(key.in_library && !key.widened).checked(key.filter_column));
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
             states.set(LibraryCommand::OpenFont, CommandState::new().enabled(key.lead));
+            let widen = key.widened || (key.in_library && key.details_shown && !key.compare.comparing);
+            states.set(LibraryCommand::WidenDetails, CommandState::new().enabled(widen).checked(key.widened));
+            states.set(LibraryCommand::PreviousFamily, CommandState::new().enabled(key.widened && key.steps.0));
+            states.set(LibraryCommand::NextFamily, CommandState::new().enabled(key.widened && key.steps.1));
             states.set(LibraryCommand::SaveSearch, writable(&words.smart_read_only).enabled(key.writable && key.searching));
             states.set(LibraryCommand::RenamePlace, CommandState::new().enabled(key.renamable && key.writable));
             states.set(LibraryCommand::CopyFamilyName, CommandState::new().enabled(key.selected));
@@ -384,7 +404,15 @@ impl Library {
             LibraryCommand::ToggleSidebar => self.toggle_sidebar(),
             LibraryCommand::ToggleFilters => self.toggle_filters(),
             LibraryCommand::CloseRegionOver => self.close_region_over(ctx),
-            LibraryCommand::ShowDetails | LibraryCommand::OpenFont => self.show_details(source == FireSource::Menu),
+            LibraryCommand::ShowDetails | LibraryCommand::OpenFont => {
+                self.show_details(source == FireSource::Menu);
+                // With no room for the pane beside the families, it shows widened.
+                if !self.details_fit() {
+                    self.widen(true);
+                }
+            }
+            LibraryCommand::WidenDetails => self.toggle_widened(ctx, source),
+            LibraryCommand::PreviousFamily | LibraryCommand::NextFamily => self.step_family(command == LibraryCommand::NextFamily),
             LibraryCommand::SaveSearch => self.ask(Action::Smart(Ask::FromSearch(self.search.clone()))),
             LibraryCommand::RenamePlace => {
                 if let Place::Library(view @ (View::Collection(_) | View::Tag(_) | View::Folder(_))) = &self.place {
@@ -402,6 +430,7 @@ impl Library {
                     self.ask(Action::CopyText(names));
                 }
             }
+            LibraryCommand::CloseDetails if self.widened() => self.fold_back(ctx),
             LibraryCommand::CloseDetails => self.close_details(ctx, source),
             LibraryCommand::NextDetailsTab | LibraryCommand::PreviousDetailsTab => {
                 let in_pane = focus::focus_in_scope(ctx, super::layout::details_pane_id()) == Some(true);

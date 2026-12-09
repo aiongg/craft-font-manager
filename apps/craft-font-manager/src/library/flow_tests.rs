@@ -1375,3 +1375,93 @@ fn picking_an_instance_in_the_variable_tab_sets_every_axis_and_moving_a_slider_s
     assert_eq!(coords().get(b"wght"), Some(&650.0), "the typed weight is in the preview");
     assert!(on_screen(&fx, "Custom"), "a slider value that matches no instance shows Custom: {:?}", seen(&fx));
 }
+
+/// The first two families of the list, in its order.
+fn first_two(shared: &Shared) -> (FamilyKey, FamilyKey) {
+    let mut held = shared.borrow_mut();
+    let families = held.as_mut().expect("open").families();
+    (families.key(0), families.key(1))
+}
+
+#[test]
+fn widen_folds_the_list_and_filter_column_away_and_back_to_list_brings_them_back_on_the_same_family() {
+    let (fonts, ledger) = (temp_folder("widen"), temp_folder("widen-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let (first, second) = first_two(&shared);
+    shared.borrow_mut().as_mut().expect("open").selection = Selection::single(second.clone());
+    fx.room(vec2(1280.0, 720.0)).settle();
+    let lead = |shared: &Shared| shared.borrow().as_ref().and_then(Library::selection_lead);
+    let list_shows = |fx: &Fixture| fx.by_label("Font families").is_some() && fx.by_label("Filters").is_some();
+    let on_list = |fx: &Fixture| fx.focused_stop().is_some_and(|(id, _)| id == view::families_id());
+    let run = |fx: &mut Fixture, command: LibraryCommand| {
+        shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), command, FireSource::Key);
+        fx.settle();
+    };
+    assert!(list_shows(&fx), "the list and the filter column show beside the pane");
+    let beside = fx.by_label("Details").expect("the pane shows").rect.width();
+
+    let widen = fx.by_label("Widen").expect("the pane's header offers Widen");
+    fx.click(&widen).settle();
+    run_fired(&mut fx, &shared);
+    assert!(fx.by_label("Font families").is_none() && fx.by_label("Filters").is_none(), "the list and the filter column fold away");
+    assert!(fx.by_label("Library sidebar").is_some(), "the sidebar stays");
+    assert!(fx.by_label("Details").expect("the pane shows").rect.width() > beside, "the pane takes their room");
+    let back = fx.by_label("Back to list").expect("the button reads Back to list");
+    fx.click(&back).settle();
+    run_fired(&mut fx, &shared);
+    assert!(list_shows(&fx), "Back to list brings the list and the filter column back");
+    assert_eq!(lead(&shared), Some(second.clone()), "on the same family");
+
+    // Cmd+Enter widens, and Escape folds back with the keys on the list and the pane still open.
+    run(&mut fx, LibraryCommand::WidenDetails);
+    assert!(fx.by_label("Font families").is_none(), "Widen Details folds the list away");
+    run(&mut fx, LibraryCommand::CloseDetails);
+    assert!(list_shows(&fx) && on_list(&fx), "Escape folds it back and gives the list the keys");
+    assert!(fx.by_label("Details").is_some(), "the pane stays open");
+
+    // A click on the sidebar row of the place shown folds it back too.
+    run(&mut fx, LibraryCommand::WidenDetails);
+    let row = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("All Fonts")));
+        node.and_then(|node| fx.target(node)).expect("the sidebar's All Fonts row shows")
+    };
+    fx.click(&row).settle();
+    fx.settle();
+    assert!(list_shows(&fx), "a click in the sidebar folds the list back");
+    assert_eq!(lead(&shared), Some(second), "on the same family");
+
+    // In a window with no room for the pane beside the list, Enter shows it widened.
+    fx.room(vec2(420.0, 720.0)).settle();
+    assert!(fx.by_label("Details").is_none(), "the pane gives way in a narrow window");
+    shared.borrow_mut().as_mut().expect("open").selection = Selection::single(first.clone());
+    run(&mut fx, LibraryCommand::ShowDetails);
+    assert!(fx.by_label("Details").is_some() && fx.by_label("Font families").is_none(), "Show Details opens it widened");
+    run(&mut fx, LibraryCommand::WidenDetails);
+    assert!(fx.by_label("Font families").is_some() && fx.by_label("Details").is_none(), "Back to list returns to the list alone");
+    assert_eq!(lead(&shared), Some(first), "on the same family");
+}
+
+#[test]
+fn next_and_previous_family_while_widened_follow_the_list_s_order() {
+    let (fonts, ledger) = (temp_folder("widen-step"), temp_folder("widen-step-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let (first, second) = first_two(&shared);
+    shared.borrow_mut().as_mut().expect("open").selection = Selection::single(first.clone());
+    fx.settle();
+    let lead = |shared: &Shared| shared.borrow().as_ref().and_then(Library::selection_lead);
+    let run = |fx: &mut Fixture, command: LibraryCommand| {
+        shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), command, FireSource::Key);
+        fx.settle();
+    };
+    run(&mut fx, LibraryCommand::WidenDetails);
+    let next = fx.by_label("Next Family").expect("the widened header has the next family arrow");
+    fx.click(&next).settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(lead(&shared), Some(second.clone()), "the arrow moves to the next family of the list");
+    assert!(fx.by_label("Font families").is_none(), "and the pane stays widened");
+    run(&mut fx, LibraryCommand::NextFamily);
+    assert_eq!(lead(&shared), Some(second), "the last family has no next one");
+    run(&mut fx, LibraryCommand::PreviousFamily);
+    assert_eq!(lead(&shared), Some(first), "Previous Family moves back");
+}
