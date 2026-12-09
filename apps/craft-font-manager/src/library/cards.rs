@@ -148,11 +148,11 @@ impl<'a> Card<'a> {
         let favourite = self.marks.is_favourite(&family.key);
 
         // The activation mark is painted at the caption's start, so its words end the description.
-        // A family with no face in the library is installed: always available, never changed.
         let installed = family.installed_origin();
-        let (mark, tone, tip) = match installed {
-            Some(_) => (BadgeKind::Glyph(IconId::new("success")), Tone::Neutral, words.badge_installed_tip.clone()),
-            None => activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format),
+        let Mark { kind, tone, quiet, tip } = if installed.is_some() {
+            Mark::installed(words)
+        } else {
+            activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format)
         };
         let source = installed.map(|origin| source_label(origin, words).as_str());
         let mut detail = vec![styles.clone()];
@@ -174,19 +174,7 @@ impl<'a> Card<'a> {
             tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
         };
 
-        let caption = Caption {
-            mark: (mark, tone),
-            quiet: installed.is_some(),
-            name: &family.name,
-            file,
-            styles,
-            source,
-            partly,
-            chips,
-            auto,
-            favourite,
-            card,
-        };
+        let caption = Caption { mark: (kind, tone), quiet, name: &family.name, file, styles, source, partly, chips, auto, favourite, card };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
@@ -230,7 +218,8 @@ impl<'a> Card<'a> {
 struct Caption<'a> {
     /// The activation mark, a glyph or words, and its tone.
     mark: (BadgeKind, Tone),
-    /// The mark takes the muted ink: activation can't change the family.
+    /// The mark takes the quiet ink of a mark that can't be changed: nothing in the family can be
+    /// activated.
     quiet: bool,
     name: &'a str,
     file: Option<String>,
@@ -271,10 +260,11 @@ impl Caption<'_> {
         let normal = style.color(tokens.color.text.normal);
         let muted = style.color(tokens.color.text.muted);
         // Shape and words carry the activation; the tone only adds to them. A neutral mark takes
-        // the text colour, so the empty circle reads as clearly as a filled one.
+        // the text colour, so the empty circle reads as clearly as a filled one. A quiet mark
+        // takes the meaningful-mark grey, lighter than any text but held to the non-text minimum.
         let (mark, tone) = &self.mark;
         let ink = match tone {
-            _ if self.quiet => muted,
+            _ if self.quiet => style.color(tokens.color.line.mark),
             Tone::Neutral => normal,
             _ => style.tone(*tone),
         };
@@ -285,13 +275,19 @@ impl Caption<'_> {
                 _ => {}
             }
             line.text(draw, self.name, TypeRole::Label, normal, gap);
+            // A card's line is short: its source comes right after the name, before what the line
+            // may cut. A row has room for it among the other muted words.
+            let (early, late) = if self.card { (self.source, None) } else { (None, self.source) };
+            if let Some(word) = early {
+                line.text(draw, word, TypeRole::Caption, muted, gap);
+            }
             for word in self.file.iter().map(String::as_str).chain([self.styles.as_str()]) {
                 line.text(draw, word, TypeRole::Caption, normal, gap);
             }
             for chip in &self.chips {
                 line.chip(draw, chip, &style, gap);
             }
-            for word in self.source.iter().chain(&self.auto).copied().chain(self.partly) {
+            for word in late.iter().chain(&self.auto).copied().chain(self.partly) {
                 line.text(draw, word, TypeRole::Caption, muted, gap);
             }
             if self.favourite {
@@ -377,12 +373,33 @@ impl Line {
     }
 }
 
-/// The mark of a family's activation: an empty circle when nothing is active, a filled mark when
-/// every face that can be is active, the count of active faces when some are, a clock while a
-/// change is pending, "Installed" for a family installed on the system. A wanted face that isn't
-/// active turns it to the warning tone, with a glyph and a name that say so.
-fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> (BadgeKind, Tone, Label) {
+/// A family's activation mark: its glyph or words, tone and description, and whether it takes
+/// the quiet ink of a mark activation can't change.
+struct Mark {
+    kind: BadgeKind,
+    tone: Tone,
+    quiet: bool,
+    tip: Label,
+}
+
+impl Mark {
+    /// The mark of a family nothing of which can be activated, because what it holds is installed
+    /// on the system: a quiet checked circle, always available.
+    fn installed(words: &LibraryWords) -> Mark {
+        Mark { kind: BadgeKind::Glyph(IconId::new("success")), tone: Tone::Neutral, quiet: true, tip: words.badge_installed_tip.clone() }
+    }
+}
+
+/// The mark of a family's activation, from its library faces: an empty circle when nothing is
+/// active, a filled mark when every face that can be is active, the count of active faces when
+/// some are, a clock while a change is pending. A family with nothing to activate but installed
+/// faces takes the quiet installed mark. A wanted face that isn't active turns it to the warning
+/// tone, with a glyph and a name that say so.
+fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &Format) -> Mark {
     let (on, total) = (activity.on(), activity.activatable());
+    if total == 0 && activity.installed > 0 && activity.pending == 0 && !activity.needs_attention() {
+        return Mark::installed(words);
+    }
     let counts = [("on", format.integer(on)), ("total", format.integer(total))];
     let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let partly = words.badge_partly.fill(&counts).to_string();
@@ -392,8 +409,6 @@ fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &For
         (BadgeKind::Glyph(IconId::new("success")), words.badge_active.clone())
     } else if on > 0 {
         (BadgeKind::Text(Label::from(words.badge_count.fill(&counts).to_string())), Label::from(partly.clone()))
-    } else if activity.installed > 0 && !activity.needs_attention() {
-        (BadgeKind::Text(words.badge_installed.clone()), words.badge_installed_tip.clone())
     } else if activity.needs_attention() {
         (BadgeKind::Glyph(IconId::new("warning")), words.badge_attention.clone())
     } else {
@@ -401,7 +416,7 @@ fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &For
     };
     if !activity.needs_attention() {
         let tone = if matches!(kind, BadgeKind::Glyph(_)) && on > 0 { Tone::Good } else { Tone::Neutral };
-        return (kind, tone, tip);
+        return Mark { kind, tone, quiet: false, tip };
     }
     let kind = if matches!(kind, BadgeKind::Text(_)) { kind } else { BadgeKind::Glyph(IconId::new("warning")) };
     let tip = if on > 0 {
@@ -409,7 +424,7 @@ fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &For
     } else {
         words.badge_attention.as_str().to_owned()
     };
-    (kind, Tone::Warn, Label::from(tip))
+    Mark { kind, tone: Tone::Warn, quiet: false, tip: Label::from(tip) }
 }
 
 /// The short name of where an installed font comes from.

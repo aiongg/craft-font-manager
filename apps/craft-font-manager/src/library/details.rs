@@ -225,13 +225,22 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
 }
 
 /// The collections web downloads came from: the font store's record of the families it
-/// installed, read again for each snapshot, and each collection's display name.
+/// installed, read again when the family asked about changed, and each collection's display name.
 pub struct Collections {
     /// The display name of each source ID.
     pub names: Arc<HashMap<String, String>>,
     store_dir: Option<PathBuf>,
-    /// The snapshot generation and family of the last answer, and the answer.
-    last: Option<(u64, FamilyKey, Option<String>)>,
+    /// The last answer, and what it was for: the names, the family and its files. A store that
+    /// installs or removes a family changes its files, so later snapshots reuse the answer.
+    last: Option<Answered>,
+}
+
+/// An answer of [`Collections::of`] and what it was for.
+struct Answered {
+    names: Arc<HashMap<String, String>>,
+    family: FamilyKey,
+    paths: Vec<PathBuf>,
+    answer: Option<String>,
 }
 
 impl Collections {
@@ -247,14 +256,6 @@ impl Collections {
         if family.installed_origin() != Some(Origin::Store) || self.names.is_empty() {
             return None;
         }
-        if let Some((generation, key, answer)) = &self.last
-            && *generation == snapshot.generation
-            && *key == family.key
-        {
-            return answer.clone();
-        }
-        let dir = self.store_dir.as_deref()?;
-        let installed = FontStore::new(dir.to_path_buf(), Caller::User).installed();
         let paths: Vec<&Path> = snapshot
             .faces_of(family)
             .iter()
@@ -262,8 +263,18 @@ impl Collections {
             .filter_map(|copy| snapshot.files.get(copy.file as usize))
             .map(|file| file.key.path.as_path())
             .collect();
+        if let Some(last) = &self.last
+            && Arc::ptr_eq(&last.names, &self.names)
+            && last.family == family.key
+            && last.paths.iter().map(PathBuf::as_path).eq(paths.iter().copied())
+        {
+            return last.answer.clone();
+        }
+        let dir = self.store_dir.as_deref()?;
+        let installed = FontStore::new(dir.to_path_buf(), Caller::User).installed();
         let answer = source_of(&installed, dir, &family.name, &paths).and_then(|source| self.names.get(source)).cloned();
-        self.last = Some((snapshot.generation, family.key.clone(), answer.clone()));
+        let paths = paths.into_iter().map(Path::to_path_buf).collect();
+        self.last = Some(Answered { names: Arc::clone(&self.names), family: family.key.clone(), paths, answer: answer.clone() });
         answer
     }
 }
