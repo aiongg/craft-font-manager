@@ -20,7 +20,7 @@ use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
 use craft::ui::primitives::{IconSpec, TextRun};
-use craft::ui::runtime::commands::FireSource;
+use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
 use craft::ui::runtime::frame;
@@ -290,7 +290,7 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
         })
         .extent(PictureSize::Fill)
         .show(ui);
-        name_line_end(ui);
+        name_line_end(ui, library, words);
     });
     let count = u64::from(family.faces.end - family.faces.start);
     let mut parts = vec![words.styles.text(count, &env.format().integer(count)).to_string()];
@@ -303,10 +303,23 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, 
     };
 }
 
-/// The controls at the end of the name's line, in a row of their own: Close Details.
-fn name_line_end(ui: &mut Ui) {
+/// The controls at the end of the name's line, in a row of their own: Widen and Close Details;
+/// while the pane is widened, the previous and next family and Back to list.
+fn name_line_end(ui: &mut Ui, library: &Library, words: &LibraryWords) {
+    let widened = library.widened();
     Row::new().gap(Gap::Inline).show(ui, |ui, _| {
-        IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).show(ui);
+        if widened {
+            IconButton::command(IconId::new("chevron_left"), LibraryCommand::PreviousFamily).show(ui);
+            IconButton::command(IconId::new("chevron_right"), LibraryCommand::NextFamily).show(ui);
+        }
+        // One button that names what it does in either state; View › Widen Details is the same command.
+        let (label, icon) = if widened { (&words.back_to_list, "list") } else { (&words.widen, "maximize_2") };
+        if Button::new(label.clone()).icon(IconId::new(icon)).show(ui).clicked() {
+            fire(ui.ctx(), LibraryCommand::WidenDetails, FireSource::Pointer);
+        }
+        if !widened {
+            IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).show(ui);
+        }
     });
 }
 

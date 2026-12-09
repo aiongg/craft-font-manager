@@ -337,7 +337,8 @@ impl Library {
     }
 
     /// Which side panes and filter column the user shows beside the families, room or not; while
-    /// comparing, the details pane shows the comparison. Nothing shows over the families.
+    /// comparing, the details pane shows the comparison. Nothing shows over the families, and the
+    /// details pane shows beside them.
     pub fn panes_shown(&self) -> layout::Shown {
         let comparing = self.comparing();
         layout::Shown {
@@ -347,6 +348,7 @@ impl Library {
             filters_over: false,
             details: comparing || self.details_family().is_some(),
             comparing,
+            widened: false,
         }
     }
 

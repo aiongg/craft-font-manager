@@ -594,6 +594,10 @@ craft::ui::words! {
         applied: "fontLibrary.applied" = "Applied";
         applied_features: template "fontLibrary.appliedFeatures" = "Features: {names}";
         applied_reset: "fontLibrary.appliedReset" = "Reset";
+        // Task B2, the details pane's Widen button, which reads Back to list while the pane fills
+        // the window.
+        widen: "fontLibrary.widen" = "Widen";
+        back_to_list: "fontLibrary.backToList" = "Back to list";
     }
 }
 

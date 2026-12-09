@@ -5,9 +5,14 @@
 //! details pane, then the sidebar, so the families keep at least a dock column's width. A region
 //! that gave way comes back when the body widens; the user's own show and hide choices stay as
 //! they were. The rail's sidebar button then shows the sidebar over the families' start.
+//!
+//! Widen folds the filter column and the families away, so the details pane fills the body beside
+//! the sidebar. Back to list, Escape, Widen again, a click in the sidebar or a change of place
+//! folds them back. A body too narrow for the pane beside the families shows it widened.
 
 use craft::behavior::dock::SplitSize;
 use craft::behavior::{Axis, Flow};
+use craft::behavior::{DisplayOrder as _, Selection};
 use craft::egui::{Context, Id, Rect, Ui, vec2};
 use craft::i18n::Direction;
 use craft::settings::SharedSettings;
@@ -16,6 +21,7 @@ use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;
 use craft::ui::layout_components::Stack;
+use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::Env;
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::shell::ShellRegion;
@@ -38,6 +44,9 @@ pub struct Shown {
     pub details: bool,
     /// The details pane shows the comparison.
     pub comparing: bool,
+    /// The details pane fills the body beside the sidebar, in place of the filter column and the
+    /// families.
+    pub widened: bool,
 }
 
 /// What the body's width left room for in the last frame, and the regions opened over the
@@ -55,11 +64,24 @@ pub struct Room {
     /// The place the Filters button opened the filter column over the families in, closing as
     /// the sidebar's does.
     filters_over: Option<Place>,
+    /// The body has room for the details pane beside the families.
+    details_fit: bool,
+    /// The place the details pane was widened in; the families come back when the place changes.
+    /// Never saved: the window opens on the families.
+    widened: Option<Place>,
 }
 
 impl Default for Room {
     fn default() -> Self {
-        Room { shown: Shown::default(), sidebar_fits: true, filters_fit: true, sidebar_over: None, filters_over: None }
+        Room {
+            shown: Shown::default(),
+            sidebar_fits: true,
+            filters_fit: true,
+            sidebar_over: None,
+            filters_over: None,
+            details_fit: true,
+            widened: None,
+        }
     }
 }
 
@@ -69,15 +91,21 @@ impl Library {
     pub fn fit_panes(&mut self, ui: &Ui) -> Shown {
         let place = &self.place;
         let room = &mut self.room;
-        for over in [&mut room.sidebar_over, &mut room.filters_over] {
+        for over in [&mut room.sidebar_over, &mut room.filters_over, &mut room.widened] {
             if over.as_ref().is_some_and(|opened| opened != place) {
                 *over = None;
             }
         }
+        // A click in the sidebar last pass folds the families back, as a change of place does.
+        let clicked = ui.ctx().data_mut(|data| data.remove_temp::<bool>(sidebar_click_id())).unwrap_or(false);
+        if clicked || !self.can_widen() {
+            self.room.widened = None;
+        }
         let mut want = self.panes_shown();
         want.sidebar_over = self.room.sidebar_over.is_some();
         want.filters_over = self.room.filters_over.is_some();
-        let (shown, sidebar_fits, filters_fit) = fit(ui, &self.settings, want);
+        want.widened = self.room.widened.is_some();
+        let (shown, sidebar_fits, filters_fit, details_fit) = fit(ui, &self.settings, want);
         if sidebar_fits {
             self.room.sidebar_over = None;
         }
@@ -87,7 +115,68 @@ impl Library {
         self.room.shown = shown;
         self.room.sidebar_fits = sidebar_fits;
         self.room.filters_fit = filters_fit;
+        self.room.details_fit = details_fit;
         shown
+    }
+
+    /// Whether the details pane can fill the body: a library family shows in it, not the comparison.
+    fn can_widen(&self) -> bool {
+        matches!(self.place, Place::Library(_)) && !self.comparing() && self.details_family().is_some()
+    }
+
+    /// Whether the details pane fills the body in place of the families.
+    pub(crate) fn widened(&self) -> bool {
+        self.room.widened.is_some()
+    }
+
+    /// Whether the last frame's body had room for the details pane beside the families.
+    pub(crate) fn details_fit(&self) -> bool {
+        self.room.details_fit
+    }
+
+    /// Widen Details: folds the families away so the details pane fills the body, or folds them
+    /// back. A key or menu that widens puts the keys in the pane, as the families leave.
+    pub(crate) fn toggle_widened(&mut self, ctx: &Context, source: FireSource) {
+        if self.widened() {
+            self.fold_back(ctx);
+        } else {
+            self.widen(source != FireSource::Pointer);
+        }
+    }
+
+    /// Folds the families away, for the family the pane shows; with `keys`, the pane's activation
+    /// line takes the keys.
+    pub(crate) fn widen(&mut self, keys: bool) {
+        if self.can_widen() {
+            self.room.widened = Some(self.place.clone());
+            self.room.filters_over = None;
+            self.details.focus |= keys;
+        }
+    }
+
+    /// Back to list: the families come back as they were, and take the keys.
+    pub(crate) fn fold_back(&mut self, ctx: &Context) {
+        if self.room.widened.take().is_some() {
+            focus::request(ctx, FocusTarget::Id(super::view::families_id()));
+        }
+    }
+
+    /// Whether the widened pane can step to an earlier family of the list, and to a later one.
+    pub(crate) fn family_steps(&self) -> (bool, bool) {
+        let at = self.families.as_ref().zip(self.selection_lead()).and_then(|(families, lead)| Some((families.index_of(&lead)?, families.len())));
+        at.map_or((false, false), |(at, len)| (at > 0, at + 1 < len))
+    }
+
+    /// Next Family and Previous Family: selects the family after the lead in the list's order, or
+    /// the one before it, for the widened pane to show.
+    pub(crate) fn step_family(&mut self, forward: bool) {
+        let Some(lead) = self.selection_lead() else { return };
+        let families = self.families();
+        let Some(at) = families.index_of(&lead) else { return };
+        let to = if forward { at + 1 } else { at.wrapping_sub(1) };
+        if to < families.len() {
+            self.selection = Selection::single(families.key(to));
+        }
     }
 
     /// Whether the filter column shows beside the families: the user shows it and it fits.
@@ -147,10 +236,11 @@ impl Library {
     }
 }
 
-/// What of `want` fits in the body `ui` lays out, and whether the sidebar and the filter column
-/// would fit beside the families. The filter column gives way first, then the details pane, then
-/// the sidebar, each when the families would be narrower than a dock column beside it.
-fn fit(ui: &Ui, settings: &SharedSettings<Prefs>, want: Shown) -> (Shown, bool, bool) {
+/// What of `want` fits in the body `ui` lays out, and whether the sidebar, the filter column and the
+/// details pane would fit beside the families. The filter column gives way first, then the details
+/// pane, then the sidebar, each when the families would be narrower than a dock column beside it.
+/// A widened pane shows in place of the families and the filter column.
+fn fit(ui: &Ui, settings: &SharedSettings<Prefs>, want: Shown) -> (Shown, bool, bool, bool) {
     let column = Env::of(ui).tokens.size.dock.column;
     let room = ui.available_width();
     let (sidebar, details) = {
@@ -166,13 +256,15 @@ fn fit(ui: &Ui, settings: &SharedSettings<Prefs>, want: Shown) -> (Shown, bool, 
     let sidebar_fits = room >= sidebar + column;
     let mut shown = want;
     shown.filters &= filters_fit;
-    if shown.details && middle(&shown) < column {
-        shown.details = false;
-    }
+    let details_fit = middle(&Shown { details: true, ..shown }) >= column;
+    shown.details &= want.widened || details_fit;
     shown.sidebar &= sidebar_fits;
     shown.sidebar_over = want.sidebar_over && !sidebar_fits;
     shown.filters_over = want.filters_over && !filters_fit;
-    (shown, sidebar_fits, filters_fit)
+    if want.widened {
+        (shown.filters, shown.filters_over) = (false, false);
+    }
+    (shown, sidebar_fits, filters_fit, details_fit)
 }
 
 /// The bodies of the two splits: the outer one puts the details pane after the rest, the inner
@@ -188,6 +280,12 @@ enum Pane {
 /// The id of the details pane, the focus scope that Escape leaves for the families.
 pub(super) fn details_pane_id() -> Id {
     Id::unique("library-details-pane")
+}
+
+/// Where a click in the sidebar beside the widened pane waits for the next frame's
+/// [`Library::fit_panes`]: the sidebar is drawn by a function that doesn't know the library.
+fn sidebar_click_id() -> Id {
+    Id::unique("library-sidebar-click")
 }
 
 /// The sidebar's width limits under the theme's dock column width `column`: the width it starts
@@ -212,7 +310,8 @@ fn revision(values: &[f32]) -> u128 {
 /// The panes `shown` over the body, at the widths the user gave them in `settings`. A drag of a
 /// divider or its arrow keys save the new width there; a double click on it sets the default
 /// back. The middle keeps at least a dock column's width; when the body is too narrow for the
-/// details pane beside the rest, the details pane leaves first.
+/// details pane beside the rest, the details pane leaves first. A widened details pane takes the
+/// middle's place.
 pub fn panes<S>(
     ui: &mut Ui,
     settings: &SharedSettings<Prefs>,
@@ -222,12 +321,19 @@ pub fn panes<S>(
     mut middle: impl FnMut(&mut Ui, &mut S),
     mut details: impl FnMut(&mut Ui, &mut S),
 ) {
+    let words = Env::of(ui).words::<LibraryWords>().clone();
+    if shown.widened {
+        rest(ui, settings, shown, state, &mut sidebar, &mut |ui: &mut Ui, rect: Rect, state: &mut S| {
+            details_pane(ui, rect, &words, shown, state, &mut details);
+        });
+        return;
+    }
+    let mut families = |ui: &mut Ui, rect: Rect, state: &mut S| show_middle(ui, rect, state, &mut middle);
     if !shown.details {
-        rest(ui, settings, shown, state, &mut sidebar, &mut middle);
+        rest(ui, settings, shown, state, &mut sidebar, &mut families);
         return;
     }
     let env = Env::of(ui);
-    let words = env.words::<LibraryWords>().clone();
     let column = env.tokens.size.dock.column;
     let room = ui.available_width();
     let (start, least, most) = details_widths(column, room);
@@ -252,16 +358,9 @@ pub fn panes<S>(
     .show(ui, |ui, cx| {
         for (pane, rect) in cx.group_frames::<Pane>() {
             match pane {
-                Pane::Details => {
-                    let pane = ShellPane::new("details").edge(PaneEdge::End).extent(rect.width()).at(rect);
-                    ShellRegion::pane(pane)
-                        .id(details_pane_id())
-                        .surface(SurfaceKind::Panel)
-                        .label(if shown.comparing { words.comparison.clone() } else { words.details.clone() })
-                        .show(ui, |ui, _| details(ui, state));
-                }
+                Pane::Details => details_pane(ui, rect, &words, shown, state, &mut details),
                 _ => {
-                    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| rest(ui, settings, shown, state, &mut sidebar, &mut middle));
+                    Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| rest(ui, settings, shown, state, &mut sidebar, &mut families));
                 }
             }
         }
@@ -280,14 +379,25 @@ pub fn panes<S>(
     }
 }
 
-/// The sidebar, when it shows, beside the middle or over its start.
+/// The details pane at `rect`, about the family or the comparison.
+fn details_pane<S>(ui: &mut Ui, rect: Rect, words: &LibraryWords, shown: Shown, state: &mut S, details: &mut impl FnMut(&mut Ui, &mut S)) {
+    let pane = ShellPane::new("details").edge(PaneEdge::End).extent(rect.width()).at(rect);
+    ShellRegion::pane(pane)
+        .id(details_pane_id())
+        .surface(SurfaceKind::Panel)
+        .label(if shown.comparing { words.comparison.clone() } else { words.details.clone() })
+        .show(ui, |ui, _| details(ui, state));
+}
+
+/// The sidebar, when it shows, beside the middle or over its start; `middle` draws at the rect it
+/// is given.
 fn rest<S>(
     ui: &mut Ui,
     settings: &SharedSettings<Prefs>,
     shown: Shown,
     state: &mut S,
     sidebar: &mut impl FnMut(&mut Ui, &mut S),
-    middle: &mut impl FnMut(&mut Ui, &mut S),
+    middle: &mut impl FnMut(&mut Ui, Rect, &mut S),
 ) {
     let env = Env::of(ui);
     let words = env.words::<LibraryWords>().clone();
@@ -296,12 +406,13 @@ fn rest<S>(
     let width = settings.lock().get().sidebar.width.unwrap_or(start).clamp(least, most);
     if !shown.sidebar {
         let rect = ui.available_rect_before_wrap();
-        show_middle(ui, rect, state, middle);
+        middle(ui, rect, state);
         if shown.sidebar_over {
             // Drawn after the families, so it lies on them and takes the presses on its surface.
             let (over, _) = Flow::new(rect, env.direction == Direction::Rtl).take_start(width.min(rect.width()));
             let pane = ShellPane::new("library").edge(PaneEdge::Start).extent(over.width()).at(over);
             ShellRegion::chrome(pane).senses_surface().label(words.sidebar.clone()).show(ui, |ui, _| sidebar(ui, state));
+            note_sidebar_click(ui, shown, over);
         }
         return;
     }
@@ -321,8 +432,9 @@ fn rest<S>(
                         Pane::Sidebar => {
                             let pane = ShellPane::new("library").edge(PaneEdge::Start).extent(rect.width()).at(rect);
                             ShellRegion::pane(pane).surface(SurfaceKind::Chrome).label(words.sidebar.clone()).show(ui, |ui, _| sidebar(ui, state));
+                            note_sidebar_click(ui, shown, rect);
                         }
-                        _ => show_middle(ui, rect, state, middle),
+                        _ => middle(ui, rect, state),
                     }
                 }
             });
@@ -337,6 +449,16 @@ fn rest<S>(
     }
     if let Some(width) = saved {
         settings.lock().update(|prefs| prefs.sidebar.width = width);
+    }
+}
+
+/// Beside the widened pane, keeps a primary click in the sidebar at `rect` for the next frame's
+/// [`Library::fit_panes`], which folds the families back. A click on the place already shown
+/// changes no place, so the click itself is what counts.
+fn note_sidebar_click(ui: &Ui, shown: Shown, rect: Rect) {
+    if shown.widened && ui.input(|input| input.pointer.primary_clicked() && input.pointer.interact_pos().is_some_and(|at| rect.contains(at))) {
+        ui.ctx().data_mut(|data| data.insert_temp(sidebar_click_id(), true));
+        ui.ctx().request_repaint();
     }
 }
 
