@@ -22,7 +22,7 @@ use craft::ui::runtime::egui::access::NodeKey;
 use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::runtime::frame;
 use craft::ui::runtime::words::CommonWords;
-use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
+use craft::ui::shell::{AppShell, WindowDialogs};
 use craft::ui::testing::{Fixture, Room, pointer};
 use craft_font_activation::{Fake, OsError};
 use craft_font_library::{FamilyKey, MarksStore, View};
@@ -68,39 +68,34 @@ fn window(
         let words = env.words::<LibraryWords>().clone();
         let cancel = env.words::<CommonWords>().cancel.clone();
         let body_words = words.clone();
-        let status_words = words.clone();
-        let sample_words = words.clone();
-        let sampled = matches!(library.place, Place::Library(_) | Place::Compare);
         let settings = &settings;
         AppShell::new(WindowKey::main())
-            .bottom(
-                Slot::new("status").size(SlotSize::StatusBar),
-                |_| None,
-                |ui, _, library: &mut Library| super::toolbar::status_bar(ui, library, &status_words),
-            )
-            .bottom(
-                Slot::new("sample").size(SlotSize::StatusBar).visible(sampled),
-                |_| None,
-                |ui, _, library: &mut Library| super::toolbar::sample_bar(ui, library, &sample_words),
-            )
             .body(move |ui, _, library: &mut Library| {
-                library.release_held_details(ui.ctx());
-                let shown = library.fit_panes(ui);
-                layout::panes(
+                super::toolbar::over_bottom_bar(
                     ui,
                     settings,
-                    shown,
                     library,
-                    sidebar::show,
+                    |library| library,
                     |ui, library| {
-                        view::notices(ui, library, &body_words);
-                        if library.place == Place::Compare {
-                            compare::show(ui, library, &body_words);
-                        } else {
-                            view::families(ui, library, &body_words);
-                        }
+                        library.release_held_details(ui.ctx());
+                        let shown = library.fit_panes(ui);
+                        layout::panes(
+                            ui,
+                            settings,
+                            shown,
+                            library,
+                            sidebar::show,
+                            |ui, library| {
+                                view::notices(ui, library, &body_words);
+                                if library.place == Place::Compare {
+                                    compare::show(ui, library, &body_words);
+                                } else {
+                                    view::families(ui, library, &body_words);
+                                }
+                            },
+                            details::show,
+                        );
                     },
-                    details::show,
                 );
             })
             .show(ui, library);
@@ -1548,7 +1543,7 @@ fn a_glyph_s_menu_copies_its_html_entity() {
 fn the_status_bar_counts_the_families_and_the_selected_ones() {
     let (fonts, ledger) = (temp_folder("status"), temp_folder("status-ledger"));
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
-    assert!(fx.by_label("Status bar").is_some(), "the window has a status bar");
+    assert!(fx.by_label("Bottom bar").is_some(), "the window has a bottom bar");
     assert!(on_screen(&fx, "2 families"), "the status bar counts the families: {:?}", seen(&fx));
     let family = shared.borrow_mut().as_mut().expect("open").families().keys().next().cloned().expect("a family");
     shared.borrow_mut().as_mut().expect("open").selection = Selection::single(family);
@@ -2107,7 +2102,8 @@ fn tab_reaches_the_sidebar_s_divider_before_the_details_pane_s() {
             order.push(name.to_owned());
         }
     }
-    assert_eq!(order, ["Resize sidebar", "Resize details"], "the dividers come in Tab order as they stand, left to right");
+    // The sample bar's divider spans the window over the panes, so it comes before theirs.
+    assert_eq!(order, ["Resize sample bar", "Resize sidebar", "Resize details"], "the dividers come in Tab order as they stand, left to right");
 }
 
 #[test]
@@ -3077,4 +3073,32 @@ fn undo_puts_the_files_moved_to_the_trash_back_into_their_folder_beside_a_file_i
     assert_eq!(std::fs::read(fonts.0.join("Hack-Regular 2.ttf")).expect("the font is back beside the file in the way"), HACK_REGULAR);
     assert!(!bin.0.join("Hack-Regular.ttf").exists(), "the trash let go of it");
     assert!(fx.by_label("Undo").is_none() && !undoable(&shared), "the move is taken back once");
+}
+
+#[test]
+fn the_status_and_the_sample_field_share_the_bottom_line_which_grows_taller_and_hides_whole() {
+    let (fonts, ledger) = (temp_folder("bottom-bar"), temp_folder("bottom-bar-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    let rect = |fx: &Fixture, name: &str| fx.by_label(name).unwrap_or_else(|| panic!("{name} shows: {:?}", seen(fx))).rect;
+    let (status, field, samples, bar) = (rect(&fx, "2 families"), rect(&fx, "Sample text"), rect(&fx, "Samples"), rect(&fx, "Bottom bar"));
+    assert!(status.top() < field.center().y && field.center().y < status.bottom(), "the status and the field are on one line: {status:?} {field:?}");
+    assert!(field.width() + status.width() + samples.width() <= bar.width(), "the field leaves the line room for the status and the controls");
+
+    let divider = fx.by_label("Resize sample bar").expect("the bar's top edge is a named divider");
+    fx.drag(&divider, vec2(0.0, -80.0)).settle();
+    let (tall_status, tall_field) = (rect(&fx, "2 families"), rect(&fx, "Sample text"));
+    assert!((tall_status.bottom() - status.bottom()).abs() < 1.0, "the status stays on the bottom line: {status:?} {tall_status:?}");
+    assert!(tall_field.height() > field.height() + 40.0, "the field takes the bar's new height: {field:?} {tall_field:?}");
+    assert!(prefs.lock().get().sample_bar.height.is_some(), "the height is saved");
+
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSampleBar, FireSource::Menu);
+    fx.settle();
+    for name in ["Bottom bar", "2 families", "Sample text"] {
+        assert!(fx.by_label(name).is_none(), "hiding the sample bar hides the whole bottom bar: {name}");
+    }
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSampleBar, FireSource::Key);
+    fx.settle();
+    assert!(rect(&fx, "Sample text").height() > field.height() + 40.0, "the bar comes back at its saved height");
 }

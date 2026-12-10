@@ -229,6 +229,10 @@ pub enum LibraryCommand {
     /// Put the files of the last move to the Trash back into their folders.
     #[command(label = "Undo Move to Trash", icon = "undo")]
     UndoTrash,
+    /// Show the sample text and its controls in the bar at the bottom of the window, or hide them;
+    /// the status stays.
+    #[command(label = "Show Sample Bar", icon = "text_cursor", default = "Cmd+Shift+B")]
+    ToggleSampleBar,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -287,6 +291,8 @@ struct StatesKey {
     duplicated: bool,
     /// Undo has a move to the Trash to take back.
     undo_trash: bool,
+    /// The sample bar shows its sample text and controls.
+    sample_bar: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -361,6 +367,7 @@ impl Commands {
             trashable: library.selection.items.iter().any(|key| library.snapshot.family(key).is_some_and(|family| family.in_library())),
             duplicated: library.snapshot.duplicated > 0,
             undo_trash: library.trash.undoable(),
+            sample_bar: library.sample_bar_shown(),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -449,6 +456,7 @@ impl Commands {
             states.set(LibraryCommand::MoveToTrash, trash);
             states.set(LibraryCommand::ResolveDuplicates, CommandState::new().enabled(key.duplicated));
             states.set(LibraryCommand::UndoTrash, CommandState::new().enabled(key.undo_trash));
+            states.set(LibraryCommand::ToggleSampleBar, CommandState::new().enabled(key.samples).checked(key.sample_bar));
         });
     }
 }
@@ -625,6 +633,9 @@ impl Library {
             LibraryCommand::ImportFonts => self.ask(Action::PickImport),
             LibraryCommand::CleanFontCaches => self.ask(Action::CleanCaches),
             LibraryCommand::UndoTrash => self.ask(Action::UndoTrash),
+            LibraryCommand::ToggleSampleBar => {
+                self.settings.lock().update(|prefs| prefs.sample_bar.shown = !prefs.sample_bar.shown);
+            }
         }
     }
 }

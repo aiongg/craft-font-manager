@@ -256,6 +256,9 @@ impl<'a> Card<'a> {
             copies: if card { None } else { copies },
         };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
+        // A row is one line: the lines of a sample of several run on in it, a space apart.
+        let text: std::borrow::Cow<'_, str> =
+            if card || !text.contains('\n') { text.into() } else { text.lines().collect::<Vec<_>>().join(" ").into() };
         // Only the user's text can miss characters: a family's own sample is in a script it covers.
         let covers = if self.view.sample.is_empty() { None } else { self.snapshot.sample_coverage(family) };
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
@@ -284,7 +287,7 @@ impl<'a> Card<'a> {
             let shown = face.map_or(Shown::Unavailable, |face| loader.shown(cx, snapshot, face));
             match shown {
                 Shown::Ready(font) => {
-                    let sample = Sample { covers, ..Sample::new(text, &font, points, DataColor::new(ink.egui())) };
+                    let sample = Sample { covers, ..Sample::new(&text, &font, points, DataColor::new(ink.egui())) };
                     if card { paint_wrapped_sample(cx, area, sample, align) } else { paint_line(cx, area, sample, align) }
                 }
                 // The sample shows once the face lands; the registry wakes the window.

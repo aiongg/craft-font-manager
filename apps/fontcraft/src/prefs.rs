@@ -53,6 +53,9 @@ pub struct Prefs {
     // Task f-dupes.
     /// The user's choices among copies of a font.
     pub copies: CopyPrefs,
+    // Task f-samplebar2.
+    /// The sample bar at the bottom of the window.
+    pub sample_bar: SampleBarPrefs,
 }
 
 /// The copies of a font in more than one place: `[copies]`.
@@ -69,6 +72,23 @@ impl CopyPrefs {
     /// The choices for the library.
     pub fn choices(&self) -> craft_font_library::CopyChoices {
         craft_font_library::CopyChoices { hidden: self.hidden.iter().cloned().collect(), chosen: self.chosen.iter().cloned().collect() }
+    }
+}
+
+// Task f-samplebar2.
+/// The sample bar at the bottom of the window: `[sample_bar]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SampleBarPrefs {
+    /// Whether the sample text and its controls show beside the status.
+    pub shown: bool,
+    /// The height the user dragged the bar to, in points; none is one line.
+    pub height: Option<f32>,
+}
+
+impl Default for SampleBarPrefs {
+    fn default() -> Self {
+        SampleBarPrefs { shown: true, height: None }
     }
 }
 
