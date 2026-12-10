@@ -3221,3 +3221,44 @@ fn a_folder_s_activation_dot_activates_its_fonts_reads_mixed_when_some_are_on_an
     wait(&mut fx);
     assert_eq!(fake.registered().len(), 2, "Space on the dot activated the folder's fonts");
 }
+
+#[test]
+fn opening_and_closing_the_online_page_s_advanced_section_leaves_the_settings_above_it_in_place() {
+    let (fonts, ledger, dir) = (temp_folder("online-advanced"), temp_folder("online-advanced-ledger"), temp_folder("online-advanced-store"));
+    let store: Arc<dyn Installer> = Arc::new(store_in(&dir).expect("a store in the folder").with_default_preview_service("https://fonts.example"));
+    let (mut fx, shared) = open_library_in(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), settings(), store);
+    let app_root = crate::look::SuiteLook::memory().root(fx.ctx()).clone();
+    fx.root(app_root);
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Settings, FireSource::Key);
+    fx.settle();
+    fx.settle();
+    let page = fx.by_label("Online").expect("the Online page is listed");
+    fx.click(&page).settle();
+    let rects = |fx: &Fixture| {
+        ["Allow font downloads", "Show font previews"].map(|name| {
+            let painted = fx.texts().iter().find(|painted| painted.text == name).map(|painted| painted.rect);
+            painted.unwrap_or_else(|| panic!("{name} shows: {:?}", seen(fx)))
+        })
+    };
+    let section = |fx: &Fixture| {
+        let tree = fx.tree();
+        let key = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some("Advanced") && tree.role_of(key) == Some(Role::GROUP));
+        key.and_then(|key| fx.target(key)).expect("the Advanced section").rect.height()
+    };
+    let toggle = |fx: &mut Fixture| {
+        let tree = fx.tree();
+        let key = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some("Advanced") && tree.role_of(key) == Some(Role::BUTTON));
+        let disclosure = key.and_then(|key| fx.target(key)).unwrap_or_else(|| panic!("the Advanced section's disclosure: {:?}", seen(fx)));
+        fx.click(&disclosure).settle();
+    };
+    // The section starts closed while the default server is in effect.
+    let closed = section(&fx);
+    let before = rects(&fx);
+    toggle(&mut fx);
+    let open = section(&fx);
+    assert!(open > closed, "the click opens the section");
+    assert_eq!(rects(&fx), before, "the settings above the section stay where they were");
+    toggle(&mut fx);
+    assert!(section(&fx) < open, "the second click closes it");
+    assert_eq!(rects(&fx), before, "and they stay there when it closes");
+}

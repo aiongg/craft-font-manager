@@ -14,7 +14,7 @@ use craft::theme::variant::Tone;
 use craft::theme_store::SelectionChange;
 use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Gap, Props as _, SaveKey, Show as _, ShowContainer as _, Sizing};
+use craft::ui::contract::{Bind, FieldLayout, Gap, Props as _, SaveKey, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, Help};
 use craft::ui::layout_components::{Row, Stack};
@@ -38,6 +38,9 @@ use crate::words::LibraryWords;
 /// The size the window opens at until the user resizes it: its short pages need less than the
 /// pattern's default.
 const SIZE: (f32, f32) = (820.0, 600.0);
+
+/// The preview server field's width in characters: a server's web address with room to spare.
+const ADDRESS_CHARS: u16 = 40;
 
 /// The suite's font store as the Online page reads and changes it.
 pub trait OnlineStore {
@@ -423,9 +426,12 @@ impl Pages<'_> {
         Section::new(words.online_advanced.clone()).open(Bind::bound(&mut open)).show(ui, |ui, _| {
             let before = online.typed.clone();
             let help = Help::Text(help.clone());
-            Field::new(words.online_server.clone()).id_salt("online.server").enabled(!from_env).help(help).show(ui, |ui, _| {
+            // Its label sits above it: a label beside it would join the page's label column only
+            // while the section is open, and move the checkboxes above with it.
+            let field = Field::new(words.online_server.clone()).id_salt("online.server").layout(FieldLayout::Above);
+            field.enabled(!from_env).help(help).show(ui, |ui, _| {
                 landed = TextField::new(words.online_server.clone(), Bind::bound(&mut online.typed))
-                    .sizing(Sizing::FillWidth)
+                    .width_chars(ADDRESS_CHARS)
                     .show(ui)
                     .events
                     .landed()
