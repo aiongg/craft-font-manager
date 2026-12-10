@@ -204,10 +204,13 @@ fn size_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
 /// The samples' alignment and colours, which the comparison shares.
 pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
     // The closed select shows the alignment's icon alone; the list and the accessible value name it.
+    // Start and End draw the lines at the reading start and end of the window's direction.
+    let (start, end) =
+        if Env::of(ui).direction == Direction::Rtl { ("align_edge_right", "align_edge_left") } else { ("align_edge_left", "align_edge_right") };
     let aligns = [
-        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new("align_edge_left")).closed_label(Label::Empty),
+        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new(start)).closed_label(Label::Empty),
         Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")).closed_label(Label::Empty),
-        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new("align_edge_right")).closed_label(Label::Empty),
+        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new(end)).closed_label(Label::Empty),
     ];
     Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
     ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);

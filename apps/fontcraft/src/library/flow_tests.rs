@@ -2095,3 +2095,59 @@ fn tab_reaches_the_sidebar_s_divider_before_the_details_pane_s() {
     }
     assert_eq!(order, ["Resize sidebar", "Resize details"], "the dividers come in Tab order as they stand, left to right");
 }
+
+#[test]
+fn a_compared_family_s_row_shows_its_number_without_the_favourite_star_over_it() {
+    let (fonts, ledger) = (temp_folder("compare-star"), temp_folder("compare-star-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let star = |fx: &Fixture, name: &str| fx.by_label(&format!("Add {name} to Favourites")).is_some();
+    // Each row has its star action while nothing is compared.
+    fx.advance(1.0);
+    fx.frame(vec![pointer::moved(family_tile(&fx, "Hack").center())]).settle();
+    assert!(star(&fx, "Hack"), "a row has its star action: {:?}", seen(&fx));
+
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.run(fx.ctx(), LibraryCommand::Compare, FireSource::Key);
+    }
+    fx.settle();
+    fx.frame(vec![pointer::moved(family_tile(&fx, "Hack").center())]).settle();
+    assert!(shared.borrow().as_ref().expect("open").comparing(), "compare mode is on");
+    assert!(!star(&fx, "Hack"), "the compared row has no star action over its number");
+    fx.frame(vec![pointer::moved(family_tile(&fx, "Ubuntu").center())]).settle();
+    assert!(star(&fx, "Ubuntu"), "a row outside the comparison keeps its star action");
+}
+
+#[test]
+fn in_right_to_left_a_latin_sample_wider_than_its_row_starts_at_the_row_s_left_edge() {
+    let (fonts, ledger) = (temp_folder("rtl-sample"), temp_folder("rtl-sample-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let text = "Hamburgefonstiv quick brown foxes jump over lazy dogs again and again";
+    fx.direction(craft::i18n::Direction::Rtl);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.view.sample = text.to_owned();
+        library.view.size = 48.0;
+    }
+    // With the filter column open and then closed, each sample runs off its row's right edge, the
+    // end of a left-to-right text, and keeps its first letters.
+    for _ in 0..2 {
+        fx.settle();
+        let rows: Vec<(f32, f32)> = fx
+            .frame_clipped_shapes()
+            .into_iter()
+            .filter_map(|(clip, shape)| match shape {
+                craft::egui::Shape::Text(shown) if shown.galley.job.text == text && shown.galley.size().x > clip.width() => {
+                    Some((clip.left(), shown.pos.x + shown.galley.rect.left()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!rows.is_empty(), "the samples are wider than their rows: {:?}", seen(&fx));
+        assert!(rows.iter().all(|(edge, start)| start >= edge), "each sample starts inside its row: {rows:?}");
+        shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleFilters, FireSource::Key);
+    }
+}
