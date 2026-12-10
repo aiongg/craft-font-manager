@@ -2972,3 +2972,55 @@ fn turning_off_grouping_lists_each_style_of_a_family_by_name_and_turning_it_on_b
     assert_eq!(slider(&shared), ["Slider Test"], "the styles are one family again");
     assert_eq!(selected(&shared), ["Slider Test"], "the selection moves back to the family");
 }
+
+// Task f-caches: other apps' font caches.
+
+/// Records the paths handed to the trash.
+#[derive(Default)]
+struct PathTrash(std::sync::Mutex<Vec<PathBuf>>);
+
+impl super::trash::Trasher for PathTrash {
+    fn trash(&self, path: &std::path::Path) -> Result<(), String> {
+        self.0.lock().expect("the record is open").push(path.to_path_buf());
+        Ok(())
+    }
+}
+
+#[test]
+fn clean_font_caches_moves_the_ticked_caches_to_the_trash_and_leaves_an_open_app_s_cache() {
+    let (fonts, ledger, home) = (temp_folder("caches"), temp_folder("caches-ledger"), temp_folder("caches-home"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let lists = home.0.join("Library/Preferences/Adobe InDesign/Version 19.0/en_US");
+    std::fs::create_dir_all(&lists).expect("the folder is made");
+    std::fs::write(lists.join("AdobeFnt19.lst"), b"fonts").expect("the list is written");
+    let quark = home.0.join("Library/Caches/QuarkXPress 2024/Font Cache");
+    std::fs::create_dir_all(&quark).expect("the folder is made");
+    std::fs::write(quark.join("fonts.db"), b"cached").expect("the cache is written");
+    fn processes() -> Vec<String> {
+        vec!["adobe indesign 2024".to_owned()]
+    }
+    let trash = Arc::new(PathTrash::default());
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.set_cache_places(super::caches::Places::under(super::caches::Os::Mac, &home.0), processes, trash.clone());
+        library.run(fx.ctx(), LibraryCommand::CleanFontCaches, FireSource::Menu);
+    }
+    let started = Instant::now();
+    while !on_screen(&fx, "QuarkXPress") && started.elapsed() < READ_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
+        fx.settle();
+    }
+    assert!(on_screen(&fx, "Adobe apps") && on_screen(&fx, "QuarkXPress"), "both caches are listed: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Quit InDesign first: an app that is open writes its cache again."), "the open app is named: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Needs administrator rights: not cleaned here."), "the system's database is named and left alone");
+
+    let clean = fx.by_label("Clean").unwrap_or_else(|| panic!("the dialog's Clean button: {:?}", seen(&fx)));
+    fx.click(&clean).settle();
+    let done =
+        if cfg!(windows) { "Moved the font caches of QuarkXPress to the Recycle Bin." } else { "Moved the font caches of QuarkXPress to the Trash." };
+    settle_until(&mut fx, |fx| on_screen(fx, done));
+    assert_eq!(*trash.0.lock().expect("open"), [quark], "the ticked cache goes, the open app's stays");
+    assert!(on_screen(&fx, done), "the report says what went: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Each app builds its font list again the next time it starts."));
+}

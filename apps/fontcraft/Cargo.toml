@@ -54,6 +54,9 @@ skrifa = { workspace = true }
 # Move to Trash: the Recycle Bin through IFileOperation on Windows, NSFileManager on macOS, the
 # freedesktop trash elsewhere (MIT).
 trash = "5.4"
+# Clean Font Caches: which apps are open, read from the system's process list in this process
+# (MIT; the version craft-platform pins).
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 
 # Start at sign-in: the value of the user's Run key.
 [target.'cfg(windows)'.dependencies]

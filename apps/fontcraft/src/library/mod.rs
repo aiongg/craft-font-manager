@@ -3,6 +3,7 @@
 
 pub mod activation;
 pub(crate) mod activation_ui;
+mod caches;
 mod cards;
 pub mod commands;
 pub mod compare;
@@ -117,6 +118,8 @@ pub enum Action {
     Import { paths: Vec<PathBuf>, mark: Option<marks_ui::Mark> },
     /// Ask for font files to import with the file picker.
     PickImport,
+    /// Open the Clean Font Caches dialog.
+    CleanCaches,
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -249,6 +252,8 @@ pub struct Library {
     copies: copies::State,
     /// The import under way and the note of the last one.
     pub(crate) import: import::State,
+    /// Other apps' font caches being cleaned.
+    caches: caches::State,
 }
 
 impl Library {
@@ -344,6 +349,7 @@ impl Library {
             trash: trash::State::new(Arc::new(trash::SystemTrash)),
             copies: copies::State::default(),
             import: import::State::default(),
+            caches: caches::State::default(),
         }
     }
 
@@ -574,6 +580,7 @@ impl Library {
             trash::take_answer(self, &mut answer);
         }
         trash::pump(self, dialogs, words, format);
+        caches::pump(self, dialogs, words, format);
         smart_ui::pump(self, dialogs);
         activation_ui::pump(self, dialogs, words);
         compare::say(self, words, format);
@@ -620,6 +627,7 @@ impl Library {
                         self.pick = Some((host.files().pick(request), PickFor::Import));
                     }
                 }
+                Action::CleanCaches => caches::open(self, dialogs),
             }
         }
         // Again, so a batch asked for in this pass starts in it.

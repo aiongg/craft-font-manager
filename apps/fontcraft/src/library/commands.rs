@@ -222,6 +222,10 @@ pub enum LibraryCommand {
     /// Ask for font files and copy them into the standard folder.
     #[command(label = "Import Fonts…", icon = "import")]
     ImportFonts,
+    // Task f-caches.
+    /// Open the dialog that moves other apps' font caches to the Trash.
+    #[command(label = "Clean Font Caches…", icon = "trash")]
+    CleanFontCaches,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -612,6 +616,7 @@ impl Library {
             }
             LibraryCommand::ResolveDuplicates => self.place = Place::Library(View::NeedsAttention),
             LibraryCommand::ImportFonts => self.ask(Action::PickImport),
+            LibraryCommand::CleanFontCaches => self.ask(Action::CleanCaches),
         }
     }
 }

@@ -1016,6 +1016,35 @@ craft::ui::words! {
         library_group_families: "fontLibrary.libraryGroupFamilies" = "Group styles into families";
         library_group_families_help: "fontLibrary.libraryGroupFamiliesHelp" = "Off lists each style on its own, named by family and style.";
         shown_styles: count "fontLibrary.shownStyles" = "{n} style" | "{n} styles";
+        // Task f-caches: Fonts › Clean Font Caches….
+        caches_title: "fontLibrary.cachesTitle" = "Clean Font Caches";
+        caches_intro: "fontLibrary.cachesIntro" = "Apps keep their own lists of your fonts. When a font is missing from an app's font menu, shows twice or looks wrong, cleaning that app's font cache usually helps. The cache files go to the Trash, and your fonts stay as they are.";
+        caches_intro_windows: "fontLibrary.cachesIntroWindows" = "Apps keep their own lists of your fonts. When a font is missing from an app's font menu, shows twice or looks wrong, cleaning that app's font cache usually helps. The cache files go to the Recycle Bin, and your fonts stay as they are.";
+        caches_looking: "fontLibrary.cachesLooking" = "Looking for font caches…";
+        caches_none: "fontLibrary.cachesNone" = "No app font caches were found on this computer.";
+        caches_adobe: "fontLibrary.cachesAdobe" = "Adobe apps";
+        caches_adobe_about: "fontLibrary.cachesAdobeAbout" = "The font lists of Photoshop, Illustrator, InDesign, Acrobat and other Adobe apps. Adobe Fonts stay as they are.";
+        caches_office: "fontLibrary.cachesOffice" = "Microsoft Office";
+        caches_office_about: "fontLibrary.cachesOfficeAbout" = "The font cache of Word, Excel, PowerPoint and Outlook, with the cloud fonts Office downloaded. Office downloads them again when they are used.";
+        caches_quark: "fontLibrary.cachesQuark" = "QuarkXPress";
+        caches_quark_about: "fontLibrary.cachesQuarkAbout" = "QuarkXPress's font cache.";
+        caches_affinity: "fontLibrary.cachesAffinity" = "Affinity";
+        caches_affinity_about: "fontLibrary.cachesAffinityAbout" = "Affinity's font caches. The fonts Affinity added and your font substitutions stay as they are.";
+        caches_fontconfig: "fontLibrary.cachesFontconfig" = "Fontconfig cache";
+        caches_fontconfig_about: "fontLibrary.cachesFontconfigAbout" = "The font cache most apps on this computer share for your user.";
+        /// `{apps}` the names of the open programs.
+        caches_quit: template "fontLibrary.cachesQuit" = "Quit {apps} first: an app that is open writes its cache again.";
+        caches_admin_mac: "fontLibrary.cachesAdminMac" = "macOS font database";
+        caches_admin_windows: "fontLibrary.cachesAdminWindows" = "Windows Font Cache service";
+        caches_admin_linux: "fontLibrary.cachesAdminLinux" = "System fontconfig cache";
+        caches_admin_note: "fontLibrary.cachesAdminNote" = "Needs administrator rights: not cleaned here.";
+        caches_clean: "fontLibrary.cachesClean" = "Clean";
+        caches_none_ticked: "fontLibrary.cachesNoneTicked" = "Tick the caches to clean.";
+        /// `{apps}` the names of the apps whose caches moved.
+        caches_done: template "fontLibrary.cachesDone" = "Moved the font caches of {apps} to the Trash.";
+        caches_done_windows: template "fontLibrary.cachesDoneWindows" = "Moved the font caches of {apps} to the Recycle Bin.";
+        caches_nothing: "fontLibrary.cachesNothing" = "No font caches were moved.";
+        caches_rebuilt: "fontLibrary.cachesRebuilt" = "Each app builds its font list again the next time it starts.";
     }
 }
 
