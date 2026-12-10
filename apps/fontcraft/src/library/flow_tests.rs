@@ -3148,3 +3148,27 @@ fn print_specimen_previews_the_pages_and_save_as_pdf_writes_them_to_a_file() {
     assert!(std::fs::read(&file).expect("the PDF is written").starts_with(b"%PDF"), "the file is a PDF");
     assert!(fx.texts().iter().any(|painted| painted.text.starts_with("Saved 1 page")), "a note says what was saved: {:?}", seen(&fx));
 }
+
+#[test]
+fn the_sample_field_keeps_its_place_while_the_status_changes_and_has_as_much_room_above_as_below() {
+    let (fonts, ledger) = (temp_folder("status-slot"), temp_folder("status-slot-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let rect = |fx: &Fixture, name: &str| fx.by_label(name).unwrap_or_else(|| panic!("{name} shows: {:?}", seen(fx))).rect;
+    let (field, bar) = (rect(&fx, "Sample text"), rect(&fx, "Bottom bar"));
+    let (above, below) = (field.top() - bar.top(), bar.bottom() - field.bottom());
+    assert!((above - below).abs() <= 1.0, "the field has as much room above as below: {above} {below}");
+
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    assert!(on_screen(&fx, "2 families · 1 selected"), "the status counts the selection: {:?}", seen(&fx));
+    assert!((rect(&fx, "Sample text").left() - field.left()).abs() < 0.5, "a selection leaves the field where it was");
+
+    shared.borrow_mut().as_mut().expect("open").view.filters.categories.push(craft_font_library::Category::Mono.id().to_owned());
+    fx.settle();
+    assert!(on_screen(&fx, "1 of 2 families · 1 selected"), "the status counts the filtered families: {:?}", seen(&fx));
+    assert!((rect(&fx, "Sample text").left() - field.left()).abs() < 0.5, "a filter leaves the field where it was");
+}
