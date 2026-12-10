@@ -57,6 +57,9 @@ serde = { workspace = true }
 serde_json = "1"
 # The Glyphs tab's character maps and glyph names.
 skrifa = { workspace = true }
+# Clean Font Caches: which apps are open, read from the system's process list in this process
+# (MIT; the version craft-platform pins).
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 
 # Move to Trash: the file manager's call, which says where the file went in the Trash.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -66,9 +69,6 @@ craft-font-os-macos-shim = { path = "../../crates/os-macos" }
 # elsewhere (MIT).
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 trash = "5.4"
-# Clean Font Caches: which apps are open, read from the system's process list in this process
-# (MIT; the version craft-platform pins).
-sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 
 # Start at sign-in: the value of the user's Run key.
 [target.'cfg(windows)'.dependencies]
