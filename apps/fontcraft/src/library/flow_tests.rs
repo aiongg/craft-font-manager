@@ -69,12 +69,19 @@ fn window(
         let cancel = env.words::<CommonWords>().cancel.clone();
         let body_words = words.clone();
         let status_words = words.clone();
+        let sample_words = words.clone();
+        let sampled = matches!(library.place, Place::Library(_) | Place::Compare);
         let settings = &settings;
         AppShell::new(WindowKey::main())
             .bottom(
                 Slot::new("status").size(SlotSize::StatusBar),
                 |_| None,
                 |ui, _, library: &mut Library| super::toolbar::status_bar(ui, library, &status_words),
+            )
+            .bottom(
+                Slot::new("sample").size(SlotSize::StatusBar).visible(sampled),
+                |_| None,
+                |ui, _, library: &mut Library| super::toolbar::sample_bar(ui, library, &sample_words),
             )
             .body(move |ui, _, library: &mut Library| {
                 library.release_held_details(ui.ctx());
@@ -88,7 +95,6 @@ fn window(
                     |ui, library| {
                         view::notices(ui, library, &body_words);
                         if library.place == Place::Compare {
-                            super::toolbar::preview(ui, library, &body_words);
                             compare::show(ui, library, &body_words);
                         } else {
                             view::families(ui, library, &body_words);
@@ -2156,4 +2162,35 @@ fn in_right_to_left_a_latin_sample_wider_than_its_row_starts_at_the_row_s_left_e
         assert!(rows.iter().all(|(edge, start)| start >= edge), "each sample starts inside its row: {rows:?}");
         shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleFilters, FireSource::Key);
     }
+}
+
+#[test]
+fn the_sample_bar_runs_under_the_sidebar_and_the_families_and_stays_for_the_comparison() {
+    let (fonts, ledger) = (temp_folder("sample-bar"), temp_folder("sample-bar-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let fields = |fx: &Fixture| {
+        let tree = fx.tree();
+        tree.keys().into_iter().filter(|&key| tree.name_of(key) == Some("Sample text")).filter_map(|key| tree.bounds_of(key)).collect::<Vec<_>>()
+    };
+    let list = fx.by_label("Font families").expect("the families show").rect;
+    let sidebar = fx.by_label("Library sidebar").expect("the sidebar shows").rect;
+    let bar = fx.by_label("Sample bar").expect("the window has the sample bar").rect;
+    assert_eq!(fields(&fx).len(), 1, "one sample field");
+    assert!(fields(&fx)[0].top() >= list.bottom() && bar.top() >= sidebar.bottom(), "the sample bar is under the sidebar and the families");
+    assert!(bar.left() <= sidebar.left() && bar.right() >= list.right(), "the sample bar spans the sidebar and the families");
+
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.run(fx.ctx(), LibraryCommand::Compare, FireSource::Key);
+    }
+    fx.settle();
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ShowComparison, FireSource::Menu);
+    fx.settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").place, Place::Compare);
+    let sheet = fx.tree().bounds_of(NodeKey::of(compare::members_id())).expect("the comparison shows");
+    let shown = fields(&fx);
+    assert_eq!(shown.len(), 1, "the comparison has no sample field of its own");
+    assert!(shown[0].top() >= sheet.bottom(), "the sample field is under the comparison");
 }

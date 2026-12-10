@@ -139,6 +139,7 @@ impl ShellApp for FontCraft {
         let settings = &self.settings;
         let menus = &self.menus;
         let counted = matches!(self.views.library.place, library::Place::Library(_));
+        let sampled = matches!(self.views.library.place, library::Place::Library(_) | library::Place::Compare);
         AppShell::new(WindowKey::main())
             .top(Slot::new("menu").size(SlotSize::Content).visible(menus.drawn()), |_| None, |ui, _, _: &mut Views| menus.show(ui))
             .top(Slot::new("top").size(SlotSize::OptionsBar), |_| None, |ui, _, views: &mut Views| library::topbar::show(ui, &mut views.library))
@@ -146,6 +147,11 @@ impl ShellApp for FontCraft {
                 Slot::new("status").size(SlotSize::StatusBar).visible(counted),
                 |_| None,
                 |ui, _, views: &mut Views| library::toolbar::status_bar(ui, &mut views.library, &words),
+            )
+            .bottom(
+                Slot::new("sample").size(SlotSize::StatusBar).visible(sampled),
+                |_| None,
+                |ui, _, views: &mut Views| library::toolbar::sample_bar(ui, &mut views.library, &words),
             )
             .body_label(fonts)
             .body(|ui, _, views: &mut Views| {
