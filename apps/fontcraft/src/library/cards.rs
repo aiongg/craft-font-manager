@@ -60,11 +60,15 @@ const LINE_HEIGHT: f32 = 1.4;
 
 /// The columns of a grid `room` wide whose cards wish to be `CARD_EMS` times the sample size
 /// `points` wide, within `widths`, with `gap` between them: as many wish widths as fit, and one
-/// at least.
+/// at least. A grid of one column would be the list with bigger rows, so where two cards of the
+/// narrowest width fit, the cards narrow to show two.
 pub(super) fn grid_columns(room: f32, points: f32, widths: RangeInclusive<f32>, gap: f32) -> usize {
-    let wish = (points * CARD_EMS).clamp(*widths.start(), *widths.end()).max(1.0);
-    let fit = ((room + gap) / (wish + gap)).floor();
-    if fit.is_finite() && fit >= 1.0 { fit as usize } else { 1 }
+    let fit = |width: f32| {
+        let fit = ((room + gap) / (width.max(1.0) + gap)).floor();
+        if fit.is_finite() && fit >= 1.0 { fit as usize } else { 1 }
+    };
+    let wish = (points * CARD_EMS).clamp(*widths.start(), *widths.end());
+    fit(wish).max(fit(*widths.start()).min(2))
 }
 
 /// How the families' tiles are shaped for a grid of a given width.
@@ -217,11 +221,13 @@ impl<'a> Card<'a> {
         // list and a card one surface, each marked whole when selected.
         let mut tile = Tile::new(family.name.to_string()).detail(detail.join(join)).flat_thumbnail();
 
+        // A compared family's number takes the star's place, so its row has no star action over
+        // the number; the family menu still marks it a favourite.
         let name = &[("family", &*family.name)];
-        tile = if favourite {
-            tile.action_named(IconId::new("star_filled"), LibraryCommand::ToggleFavourite, words.unfavourite_family.fill(name))
-        } else {
-            tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name))
+        tile = match (&compared, favourite) {
+            (Some(_), _) => tile,
+            (None, true) => tile.action_named(IconId::new("star_filled"), LibraryCommand::ToggleFavourite, words.unfavourite_family.fill(name)),
+            (None, false) => tile.action_named(IconId::new("star"), LibraryCommand::ToggleFavourite, words.favourite_family.fill(name)),
         };
 
         let chips = if card { Vec::new() } else { chips };
@@ -635,7 +641,8 @@ impl Line {
         }
         let tokens = style.tokens;
         let pad = tokens.space.gap.tight;
-        let run = TextRun::new(text).role(TypeRole::Caption).color(style.color(tokens.color.text.normal));
+        // As quiet as the muted words beside it: muted ink in a container's border.
+        let run = TextRun::new(text).role(TypeRole::Caption).color(style.color(tokens.color.text.muted));
         let layout = draw.layout(&run, f32::INFINITY);
         let width = layout.size().x + 2.0 * pad;
         if width > self.left() {
@@ -645,7 +652,7 @@ impl Line {
         let height = layout.size().y + 2.0 * tokens.space.pad.chip;
         let x = self.place(width, gap);
         let rect = Rect::from_min_size(Pos2::new(x, self.centre - height / 2.0), Vec2::new(width, height));
-        draw.stroke(&PaintShape::Rect(rect, UiTokens::corner(tokens.shape.radius.sm)), StrokeWidth::Thin, style.color(tokens.color.line.outline));
+        draw.stroke(&PaintShape::Rect(rect, UiTokens::corner(tokens.shape.radius.sm)), StrokeWidth::Thin, style.color(tokens.color.line.border));
         let baseline = draw.line_baseline(self.centre, TypeRole::Label);
         draw.galley(Pos2::new(x + pad, baseline - layout.first_baseline), &layout);
     }
@@ -727,5 +734,8 @@ mod tests {
         assert!(at(1600.0, 64.0) < at(1600.0, 32.0));
         // A pane narrower than one card still shows one column.
         assert_eq!(at(50.0, 120.0), 1);
+        // A room too narrow for two cards of the wish width shows two narrower ones where they fit.
+        let two = 2.0 * widths.start() + gap;
+        assert!(at(two, 64.0) >= 2 && at(two - 1.0, 64.0) == 1);
     }
 }
