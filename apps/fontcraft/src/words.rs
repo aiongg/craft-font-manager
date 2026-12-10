@@ -871,6 +871,14 @@ craft::ui::words! {
         align_justify_start: "fontLibrary.alignJustifyStart" = "Justify, Last Line at Start";
         align_justify_centre: "fontLibrary.alignJustifyCentre" = "Justify, Last Line Centred";
         align_justify_end: "fontLibrary.alignJustifyEnd" = "Justify, Last Line at End";
+        // Task f-startup: Settings › Start-up.
+        startup_page: "fontLibrary.startupPage" = "Start-up";
+        startup_sign_in: "fontLibrary.startupSignIn" = "Start at sign-in";
+        startup_sign_in_help_mac: "fontLibrary.startupSignInHelpMac" = "FontCraft opens when you log in and turns your active fonts back on.";
+        startup_sign_in_help_other: "fontLibrary.startupSignInHelpOther" = "FontCraft opens when you sign in to this computer.";
+        startup_unavailable: "fontLibrary.startupUnavailable" = "This installation of FontCraft can't start at sign-in.";
+        /// `{error}` why the system refused the change.
+        startup_failed: template "fontLibrary.startupFailed" = "Start at sign-in couldn't be changed: {error}";
     }
 }
 
