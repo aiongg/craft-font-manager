@@ -3,29 +3,30 @@
 //! the Fonts panel shows.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use craft::behavior::{CancelReason, ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
-use craft::egui::Ui;
+use craft::behavior::{CancelReason, DisplayOrder, EditEvent, IconId, ItemSource, Metrics, Mixed, Selection, SelectionChange, Sense};
+use craft::egui::{Rect, Ui, Vec2};
 use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
-    Bind, CollectionEvent, ColumnSpec, DropKind, DropPlace, Gap, OsFiles, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
-    SpaceAction, ToggleColumn, TooltipSpec, Trigger, request_rename,
+    Bind, BindMut, CollectionEvent, Common, Component, Cx, DropKind, DropPlace, Edit as _, EditResponse, Gap, MeasureCx, OsFiles, PaintUi,
+    Pointer as _, Props as _, Role, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Styled as _, TooltipSpec, Trigger, request_rename,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
-use craft::ui::list::{List, ListRow, OpenSet, RowInk, ToggleCell, ToggleFace, ToggleState};
+use craft::ui::list::{LeadColumn, List, ListRow, OpenSet, RowInk};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::style::TypeRole;
+use craft::ui::style::{ComponentStyle, FocusLook, State, StyleColor, StyleCx, TypeRole};
 use craft_font_library::{Counts, MarkId, View};
 
 use super::activation::{Target, changeable, wanted};
@@ -33,11 +34,6 @@ use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place, marks_ui};
 use crate::words::LibraryWords;
-
-/// The column of the activation dots, at the start of each row.
-const DOT: ColumnKey = ColumnKey::new("activation");
-/// The column of the rows' labels.
-const NAME: ColumnKey = ColumnKey::new("name");
 
 /// A section of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -115,8 +111,6 @@ struct Entry {
 struct Shown<'a> {
     rows: Vec<&'a Entry>,
     activity: &'a Activity,
-    /// Activation takes requests.
-    takes: bool,
 }
 
 impl Shown<'_> {
@@ -162,17 +156,7 @@ impl DisplayOrder<Row> for Shown<'_> {
     }
 }
 
-impl ItemSource<Row> for Shown<'_> {
-    /// A dot is on while every font of its row that can be is on.
-    fn toggled(&self, at: usize, column: &ColumnKey) -> bool {
-        *column == DOT && self.dot(at).is_some_and(|(on, total)| total > 0 && on >= total)
-    }
-
-    /// A dot takes a press while its row has fonts to change and activation takes requests.
-    fn toggle_enabled(&self, at: usize, column: &ColumnKey) -> bool {
-        *column == DOT && self.takes && self.dot(at).is_some_and(|(_, total)| total > 0)
-    }
-}
+impl ItemSource<Row> for Shown<'_> {}
 
 /// Whether the row of `view` stands for a group of fonts, which its dot activates.
 fn has_dot(view: &View) -> bool {
@@ -394,7 +378,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let groups: Vec<Row> = rows.iter().filter(|e| e.group).map(|e| e.key.clone()).collect();
     let activity = activity(library);
     let refused = library.activation.refused(&words);
-    let shown_rows = Shown { rows: shown(&rows, &library.sidebar.open), activity: &activity, takes: refused.is_none() };
+    let shown_rows = Shown { rows: shown(&rows, &library.sidebar.open), activity: &activity };
+    // The view of the dot pressed this pass, with what it asks for: on, or off.
+    let pressed: Cell<Option<(View, bool)>> = Cell::new(None);
     let mut selection = Selection::single(row_of(&library.place));
     Stack::new().sizing(Sizing::Fill).label(words.sidebar.clone()).show(ui, |ui, _| {
         marks_ui::start_rename(ui.ctx(), library);
@@ -404,18 +390,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         // is read only.
         let roots: Vec<&Path> = library.folder_tree().iter().filter(|node| node.depth == 0).map(|node| node.path.as_path()).collect();
         let standard = library.standard_folder();
-        let columns = vec![
-            ColumnSpec::toggle(DOT, words.style_activate.clone(), ToggleColumn::default()),
-            ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0)),
-        ];
         let out = List::new(words.places.clone())
             .id(marks_ui::sidebar_list())
             .tree(true)
-            .header(false)
-            .columns(columns)
-            .space(SpaceAction::ToggleCell)
             .rename(true)
-            .rename_column(NAME)
             .can_rename(|key: &Row| match key {
                 Row::View(View::Collection(_) | View::Tag(_)) => writable,
                 Row::View(View::Folder(path)) => roots.contains(&path.as_path()),
@@ -429,16 +407,21 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
                 let Some(entry) = shown_rows.rows.get(item.at) else { return ListRow::new(Label::Empty) };
-                let mut row = ListRow::new(entry.label.clone()).depth(entry.depth).cells(item.cells());
-                // Every row keeps the dots' column, so the labels line up and none moves.
-                row = match shown_rows.dot(item.at) {
-                    Some(dot) => row.toggle(dot_cell(dot, &words, refused.as_ref())),
-                    None => row.in_label_column(),
-                };
                 // One muted line, cut where the sidebar is narrow: a row's label doesn't wrap, and
                 // wrapped lines under an empty label leave a blank line above the hint.
                 if matches!(key, Row::Hint(_)) {
-                    return row.ink(RowInk::Muted);
+                    return ListRow::new(entry.label.clone()).depth(entry.depth).ink(RowInk::Muted);
+                }
+                let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
+                // The dot leads the label, after the indent and the disclosure arrow.
+                if let (Row::View(view), Some(dot)) = (key, shown_rows.dot(item.at)) {
+                    let dot = activation_dot(dot, entry.label.as_str(), &words, refused.as_ref());
+                    let (view, pressed) = (view.clone(), &pressed);
+                    row = row.lead_column(LeadColumn::new(Label::Empty).field(dot, move |out| {
+                        if let Some(&on) = out.value() {
+                            pressed.set(Some((view, on)));
+                        }
+                    }));
                 }
                 if entry.group {
                     row = row.group(library.sidebar.open.is_open(key));
@@ -470,17 +453,14 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 }
                 row
             });
+        // A dot activates every font of its row, or deactivates them when all are on, as the
+        // row's menu does; the place shown and the selection stay.
+        if let Some((view, on)) = pressed.take() {
+            library.menu_target = Some(Target::View(view));
+            library.run(ui.ctx(), if on { LibraryCommand::Activate } else { LibraryCommand::Deactivate }, FireSource::Menu);
+        }
         for event in &out.events {
             match event {
-                // A dot activates every font of its row, or deactivates them when all are on, as
-                // the row's menu does; the place shown and the selection stay.
-                CollectionEvent::Toggle(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) => {
-                    if let Row::View(view) = &after.key {
-                        library.menu_target = Some(Target::View(view.clone()));
-                        let command = if after.on { LibraryCommand::Activate } else { LibraryCommand::Deactivate };
-                        library.run(ui.ctx(), command, FireSource::Menu);
-                    }
-                }
                 CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                     if let Some(place) = keys.last().and_then(place_of) {
                         library.place = place;
@@ -579,25 +559,113 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     });
 }
 
-/// The dot of a group row whose fonts are `on` out of `total`: an empty ring while none is on,
-/// a half-filled ring while some are, a filled dot while all are. It is named for the row, and
-/// its tooltip says what a click does, or why activation is refused.
-fn dot_cell((on, total): (u32, u32), words: &LibraryWords, refused: Option<&Label>) -> ToggleCell {
-    let state = match () {
-        _ if on == 0 || total == 0 => ToggleState::Off,
-        _ if on >= total => ToggleState::On,
-        _ => ToggleState::Mixed,
+/// The dot of a group row whose fonts are `on` out of `total`, named for the row's `label`: off
+/// while none is on, mixed while some are, on while all are. It is off limits while the row has
+/// nothing to activate or activation is `refused`, and its tooltip says what a click does, or
+/// why activation is refused.
+fn activation_dot((on, total): (u32, u32), label: &str, words: &LibraryWords, refused: Option<&Label>) -> ActivationDot {
+    let value = match () {
+        _ if on == 0 || total == 0 => Mixed::Same(false),
+        _ if on >= total => Mixed::Same(true),
+        _ => Mixed::Mixed,
     };
-    let filled = if state == ToggleState::Mixed { "contrast" } else { "circle_filled" };
-    let face = ToggleFace::icons(IconId::new(filled), IconId::new("circle"));
-    // The list fills `{row}` with the row's label.
-    let name = words.activate_family.fill(&[("family", "{row}")]);
-    let cell = ToggleCell::new(DOT, face, state, name).on_tone(Tone::Good).always_visible();
+    let dot = ActivationDot::new(value).label(words.activate_family.fill(&[("family", label)])).enabled(refused.is_none() && total > 0);
     match refused {
-        Some(why) => cell.tooltip(why.clone()),
-        None if total == 0 => cell,
-        None if state == ToggleState::On => cell.tooltip(words.sidebar_deactivate_all.clone()),
-        None => cell.tooltip(words.sidebar_activate_all.clone()),
+        Some(why) => dot.tooltip(why.clone()),
+        None if total == 0 => dot,
+        None if value == Mixed::Same(true) => dot.tooltip(words.sidebar_deactivate_all.clone()),
+        None => dot.tooltip(words.sidebar_activate_all.clone()),
+    }
+}
+
+/// The style of an activation dot.
+#[derive(Clone, Debug, PartialEq, ComponentStyle)]
+#[non_exhaustive]
+pub struct ActivationDotStyle {
+    #[style(metrics)]
+    metrics: Metrics,
+    #[style(focus)]
+    focus: FocusLook,
+    /// The glyph's side.
+    side: f32,
+    /// The ring while off.
+    off: StyleColor,
+    /// The half-filled ring and the filled dot: the good tone, as a family's activation mark.
+    on: StyleColor,
+    /// Every state while disabled.
+    disabled: StyleColor,
+}
+
+/// A group row's activation switch, drawn as a dot: an empty ring while off, a half-filled ring
+/// while mixed, a filled dot while on. A click turns it off while on, else on.
+#[derive(craft::ui::contract::Component)]
+#[component(unregistered)]
+struct ActivationDot {
+    #[common]
+    common: Common,
+    value: Bind<'static, bool>,
+}
+
+impl ActivationDot {
+    fn new(value: Mixed<bool>) -> Self {
+        ActivationDot { common: Common::new(), value: Bind::given(value) }
+    }
+}
+
+impl Component for ActivationDot {
+    const ROLE: Role = Role::SWITCH;
+    const PARTS: bool = false;
+    const SHOWS_LABEL: bool = false;
+    const OVERLAYS: bool = false;
+    type Style = ActivationDotStyle;
+    type Output = EditResponse<bool>;
+
+    fn style(cx: &StyleCx<'_>, _: ActivationDotStyleKey) -> ActivationDotStyle {
+        let colors = &cx.tokens.color;
+        let side = cx.tokens.size.icon.sm;
+        ActivationDotStyle {
+            metrics: Metrics::new().min_size(Vec2::splat(side)),
+            focus: cx.focus_look(),
+            side,
+            off: cx.color(colors.text.muted),
+            on: cx.tone(Tone::Good),
+            disabled: cx.color(colors.text.disabled),
+        }
+    }
+
+    fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
+        Vec2::splat(cx.style.side)
+    }
+
+    fn sense(&self) -> Sense {
+        Sense::CLICK | Sense::FOCUS
+    }
+
+    fn bind(&mut self) -> Option<BindMut<'_, bool>> {
+        Some(self.value.reborrow())
+    }
+
+    fn update(&mut self, cx: &mut Cx<'_, Self>) {
+        cx.join_roving();
+        if cx.activation().is_some() {
+            let all = !cx.mixed && cx.value().copied().unwrap_or(false);
+            cx.set(!all);
+        }
+    }
+
+    fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
+        let style = cx.style;
+        let (glyph, ink) = match (cx.mixed, cx.value().copied().unwrap_or(false)) {
+            (true, _) => ("contrast", style.on),
+            (false, true) => ("circle_filled", style.on),
+            (false, false) => ("circle", style.off),
+        };
+        let ink = if cx.state().state == State::Disabled { style.disabled } else { ink };
+        ui.draw().icon(Rect::from_center_size(cx.rect.center(), Vec2::splat(style.side)), &IconSpec::svg(IconId::new(glyph)).color(ink));
+    }
+
+    fn finish(self, cx: Cx<'_, Self>) -> EditResponse<bool> {
+        cx.edit_response()
     }
 }
 

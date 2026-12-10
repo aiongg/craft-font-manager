@@ -1021,15 +1021,12 @@ fn menu_item(fx: &Fixture, name: &str) -> craft::ui::testing::Target {
     node.and_then(|node| fx.target(node)).unwrap_or_else(|| panic!("the menu has {name}: {:?}", seen(fx)))
 }
 
-/// The sidebar row whose name starts with `start`, and its name; the row's label cell has the
-/// same name.
+/// The sidebar row whose name starts with `start`, and its name.
 fn sidebar_row(fx: &Fixture, start: &str) -> Option<(craft::ui::testing::Target, String)> {
     let list = fx.by_label("Places")?;
     let tree = fx.tree();
     let key = tree.keys().into_iter().find(|&key| {
-        tree.name_of(key).is_some_and(|name| name.starts_with(start))
-            && tree.role_of(key) != Some(Role::CELL)
-            && fx.target(key).is_some_and(|row| list.rect.contains_rect(row.rect))
+        tree.name_of(key).is_some_and(|name| name.starts_with(start)) && fx.target(key).is_some_and(|row| list.rect.contains_rect(row.rect))
     })?;
     Some((fx.target(key)?, tree.name_of(key)?.to_owned()))
 }
@@ -3213,4 +3210,14 @@ fn a_folder_s_activation_dot_activates_its_fonts_reads_mixed_when_some_are_on_an
     wait(&mut fx);
     assert!(fake.registered().is_empty(), "the click with all on deactivated them");
     assert_eq!(state(&fx), Some(craft::behavior::Mixed::Same(false)));
+
+    // The keyboard reaches the dot from its row: Forward moves into it and Space flips it.
+    let (row, _) = sidebar_row(&fx, &label).expect("the folder's row");
+    fx.click(&row).settle();
+    fx.key(Key::ArrowRight, Modifiers::NONE).settle();
+    let focused = fx.tree().focused_key();
+    assert_eq!(fx.tree().name_of(focused), Some(name.as_str()), "Forward from the row moves to its dot");
+    fx.key(Key::Space, Modifiers::NONE).settle();
+    wait(&mut fx);
+    assert_eq!(fake.registered().len(), 2, "Space on the dot activated the folder's fonts");
 }
