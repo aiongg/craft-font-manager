@@ -22,7 +22,6 @@ use craft::ui::fonts::FontRef;
 use craft::ui::layout::GridFit;
 use craft::ui::layout_components::{Grid, Row};
 use craft::ui::list::ThumbAspect;
-use craft::ui::pickers::{Select, SelectLook};
 use craft::ui::primitives::{ContentPainterCx, FaceRun, PaintShape};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::runtime::focus::{self, FocusTarget};
@@ -99,19 +98,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
             let mut typed = Some(size);
             NumberField::new(words.size.clone(), Bind::bound(&mut typed)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
             size = typed.unwrap_or(size);
-            // The closed select shows the alignment's icon alone; the list and the accessible value name it.
-            let aligns = [
-                Entry::new(SampleAlign::Start, words.align_start.clone())
-                    .icon(craft::behavior::IconId::new("align_edge_left"))
-                    .closed_label(Label::Empty),
-                Entry::new(SampleAlign::Centre, words.align_centre.clone())
-                    .icon(craft::behavior::IconId::new("align_edge_hcenter"))
-                    .closed_label(Label::Empty),
-                Entry::new(SampleAlign::End, words.align_end.clone())
-                    .icon(craft::behavior::IconId::new("align_edge_right"))
-                    .closed_label(Label::Empty),
-            ];
-            Select::new(words.align.clone(), Bind::bound(&mut prefs.align), &aligns).look(SelectLook::Fitted).show(ui);
+            crate::library::toolbar::align_select(ui, words, &mut prefs.align);
         }
         let shown = Checkbox::new(Bind::bound(&mut prefs.show_default)).label(words.test_show_default.clone()).show(ui);
         back_to = Some(shown.response().id);

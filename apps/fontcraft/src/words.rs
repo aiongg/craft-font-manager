@@ -7,6 +7,8 @@ use craft::i18n::I18n;
 use craft::ui::runtime::env::Label;
 use craft_font_library::Category;
 
+use crate::library::samples::RightToLeft;
+
 include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 
 /// The translations of every language the app offers: the ones with the app's craft-i18n catalog
@@ -149,9 +151,6 @@ craft::ui::words! {
         smart_matches: count "fontLibrary.smartMatches" = "{n} family matches" | "{n} families match";
         sample: "fontLibrary.sample" = "Sample text";
         sample_own: "fontLibrary.sampleOwn" = "Each family's own sample";
-        sentence: "fontLibrary.sentence" = "Sentence";
-        alphabet: "fontLibrary.alphabet" = "Alphabet";
-        numerals: "fontLibrary.numerals" = "Numerals";
         size: "fontLibrary.size" = "Size";
         layout: "fontLibrary.layout" = "Layout";
         layout_list: "fontLibrary.layoutList" = "List";
@@ -861,6 +860,17 @@ craft::ui::words! {
         use_as_standard: "fontLibrary.useAsStandard" = "Use as Standard Folder";
         stop_using_as_standard: "fontLibrary.stopUsingAsStandard" = "Stop Using as Standard Folder";
         standard_folder_mark: "fontLibrary.standardFolderMark" = "Standard folder";
+        // The sample bar's presets and justified alignment (task f-samples).
+        upper_case: "fontLibrary.upperCase" = "Upper-Case Alphabet";
+        lower_case: "fontLibrary.lowerCase" = "Lower-Case Alphabet";
+        numerals_punctuation: "fontLibrary.numeralsPunctuation" = "Numerals and Punctuation";
+        right_to_left: "fontLibrary.rightToLeft" = "Right to Left";
+        language_persian: "fontLibrary.languagePersian" = "Persian";
+        language_urdu: "fontLibrary.languageUrdu" = "Urdu";
+        arabic_latin: "fontLibrary.arabicLatin" = "Arabic and Latin";
+        align_justify_start: "fontLibrary.alignJustifyStart" = "Justify, Last Line at Start";
+        align_justify_centre: "fontLibrary.alignJustifyCentre" = "Justify, Last Line Centred";
+        align_justify_end: "fontLibrary.alignJustifyEnd" = "Justify, Last Line at End";
     }
 }
 
@@ -891,6 +901,17 @@ impl LibraryWords {
             "Hani" => self.main_chinese.clone(),
             "Hang" => self.main_korean.clone(),
             _ => self.script_name(code),
+        }
+    }
+
+    /// The Samples menu's name of the right-to-left text `preset`.
+    pub fn right_to_left_name(&self, preset: RightToLeft) -> Label {
+        match preset {
+            RightToLeft::Arabic => self.script_arab.clone(),
+            RightToLeft::Persian => self.language_persian.clone(),
+            RightToLeft::Urdu => self.language_urdu.clone(),
+            RightToLeft::Hebrew => self.script_hebr.clone(),
+            RightToLeft::ArabicLatin => self.arabic_latin.clone(),
         }
     }
 

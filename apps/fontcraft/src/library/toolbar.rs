@@ -25,6 +25,7 @@ use craft::ui::value_drag::Slider;
 
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, Request};
+use super::samples::RightToLeft;
 use super::view::{SIZES, faces_of, families_id};
 use super::{Action, Library, Place, samples};
 use crate::prefs::{Layout, LibraryView, SampleAlign};
@@ -164,11 +165,28 @@ fn samples_menu(ui: &mut Ui, words: &LibraryWords) -> Option<String> {
     let mut picked = None;
     let opener = Button::new(words.samples.clone()).trailing_icon(IconId::new("chevron_down")).show(ui);
     Menu::new(words.samples.clone()).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
-        for (text, label) in [(samples::PANGRAM, &words.sentence), (samples::ALPHABET, &words.alphabet), (samples::NUMERALS, &words.numerals)] {
+        // A sentence is its own name: it is the sample, not words of the interface.
+        for text in samples::SENTENCES {
+            if MenuItem::new(Label::from(text)).show(ui).ran {
+                picked = Some(text.to_owned());
+            }
+        }
+        Divider::horizontal().show(ui);
+        let sets =
+            [(samples::UPPER_CASE, &words.upper_case), (samples::LOWER_CASE, &words.lower_case), (samples::NUMERALS, &words.numerals_punctuation)];
+        for (text, label) in sets {
             if MenuItem::new(label.clone()).show(ui).ran {
                 picked = Some(text.to_owned());
             }
         }
+        Divider::horizontal().show(ui);
+        Menu::submenu_row(ui, words.right_to_left.clone(), |ui, _| {
+            for preset in RightToLeft::ALL {
+                if MenuItem::new(words.right_to_left_name(preset)).show(ui).ran {
+                    picked = Some(preset.text().to_owned());
+                }
+            }
+        });
         Menu::submenu_row(ui, words.by_script.clone(), |ui, _| {
             for code in samples::SCRIPTS {
                 if MenuItem::new(words.script_name(code)).show(ui).ran {
@@ -203,17 +221,25 @@ fn size_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
 
 /// The samples' alignment and colours.
 fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
-    // The closed select shows the alignment's icon alone; the list and the accessible value name it.
-    // Start and End draw the lines at the reading start and end of the window's direction.
-    let (start, end) =
-        if Env::of(ui).direction == Direction::Rtl { ("align_edge_right", "align_edge_left") } else { ("align_edge_left", "align_edge_right") };
-    let aligns = [
-        Entry::new(SampleAlign::Start, words.align_start.clone()).icon(IconId::new(start)).closed_label(Label::Empty),
-        Entry::new(SampleAlign::Centre, words.align_centre.clone()).icon(IconId::new("align_edge_hcenter")).closed_label(Label::Empty),
-        Entry::new(SampleAlign::End, words.align_end.clone()).icon(IconId::new(end)).closed_label(Label::Empty),
-    ];
-    Select::new(words.align.clone(), Bind::bound(&mut view.align), &aligns).look(SelectLook::Fitted).show(ui);
+    align_select(ui, words, &mut view.align);
     ToggleButton::new(words.swap_colours.clone(), Bind::bound(&mut view.inverted)).icon(IconId::new("swap_horizontal")).icon_only().show(ui);
+}
+
+/// The alignment select of the sample bar and the Test tab. The closed select shows the
+/// alignment's icon alone; the list and the accessible value name it. Start and End draw the lines
+/// at the reading start and end of the window's direction.
+pub fn align_select(ui: &mut Ui, words: &LibraryWords, align: &mut SampleAlign) {
+    let (start, end) = if Env::of(ui).direction == Direction::Rtl { ("align_right", "align_left") } else { ("align_left", "align_right") };
+    let entry = |value, label: &Label, icon| Entry::new(value, label.clone()).icon(IconId::new(icon)).closed_label(Label::Empty);
+    let aligns = [
+        entry(SampleAlign::Start, &words.align_start, start),
+        entry(SampleAlign::Centre, &words.align_centre, "align_center"),
+        entry(SampleAlign::End, &words.align_end, end),
+        entry(SampleAlign::JustifyStart, &words.align_justify_start, "align_justify"),
+        entry(SampleAlign::JustifyCentre, &words.align_justify_centre, "align_justify"),
+        entry(SampleAlign::JustifyEnd, &words.align_justify_end, "align_justify"),
+    ];
+    Select::new(words.align.clone(), Bind::bound(align), &aligns).look(SelectLook::Fitted).show(ui);
 }
 
 /// The bar of what the selection can do, shown while two or more families are selected.

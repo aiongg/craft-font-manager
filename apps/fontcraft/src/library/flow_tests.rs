@@ -2430,3 +2430,122 @@ fn space_toggles_the_selected_family_s_activation_but_types_a_space_in_the_sampl
     run_fired(&mut fx, &shared);
     assert!(fake.registered().is_empty(), "Space again deactivated it");
 }
+
+/// Opens the sample bar's Samples menu and picks `item`, from the submenu `submenu` when given.
+fn pick_sample(fx: &mut Fixture, submenu: Option<&str>, item: &str) {
+    let opener = fx.by_label("Samples").expect("the sample bar has the Samples menu");
+    fx.click(&opener).settle();
+    if let Some(submenu) = submenu {
+        let row = fx.by_label(submenu).unwrap_or_else(|| panic!("the Samples menu has {submenu}: {:?}", seen(fx)));
+        fx.frame(vec![pointer::moved(row.center())]).idle(1);
+        fx.settle();
+    }
+    let item = menu_item(fx, item);
+    fx.click(&item).settle();
+}
+
+#[test]
+fn a_right_to_left_sample_from_the_samples_menu_is_every_row_s_text_drawn_from_the_row_s_right() {
+    let (fonts, ledger) = (temp_folder("rtl-preset"), temp_folder("rtl-preset-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    shared.borrow_mut().as_mut().expect("open").view.size = 12.0;
+    fx.settle();
+    // The room each sample containing `part` leaves in its row of the list before and after it.
+    let room = |fx: &mut Fixture, part: &str| -> Vec<(f32, f32)> {
+        let list = fx.by_label("Font families").expect("the families show").rect;
+        fx.frame_clipped_shapes()
+            .into_iter()
+            .filter_map(|(clip, shape)| match shape {
+                craft::egui::Shape::Text(shown) if list.contains(clip.center()) && shown.galley.job.text.contains(part) => {
+                    let rect = shown.galley.rect.translate(shown.pos.to_vec2());
+                    Some((rect.left() - clip.left(), clip.right() - rect.right()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    pick_sample(&mut fx, None, "Pack my box with five dozen liquor jugs.");
+    let latin = room(&mut fx, "Pack my box");
+    assert!(latin.len() >= 2 && latin.iter().all(|(before, after)| before < after), "a Latin sample starts at the left: {latin:?}");
+
+    pick_sample(&mut fx, Some("Right to Left"), "Arabic and Latin");
+    let text = super::samples::RightToLeft::ArabicLatin.text();
+    assert_eq!(shared.borrow().as_ref().expect("open").view.sample, text, "the preset is the sample text");
+    // Neither font draws Arabic, so the rows show the Latin words between boxes for the rest.
+    let mixed = room(&mut fx, "Hello, world!");
+    assert!(mixed.len() >= 2 && mixed.iter().all(|(before, after)| before > after), "the sample starts at the right: {mixed:?}");
+}
+
+#[test]
+fn justified_lines_of_a_wrapped_tile_but_the_last_end_at_the_same_x() {
+    let (fonts, ledger) = (temp_folder("justify"), temp_folder("justify-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let text = "Sphinx of black quartz, judge my vow. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump!";
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.view.layout = crate::prefs::Layout::Tiles;
+        library.view.sample = text.to_owned();
+        library.view.size = 14.0;
+    }
+    fx.settle();
+    // Where the ink of each line of each tile's sample ends, from the sample's left.
+    let ends = |fx: &mut Fixture| -> Vec<Vec<f32>> {
+        let list = fx.by_label("Font families").expect("the families show").rect;
+        fx.frame_clipped_shapes()
+            .into_iter()
+            .filter_map(|(clip, shape)| match shape {
+                craft::egui::Shape::Text(shown) if list.contains(clip.center()) && shown.galley.job.text == text => Some(
+                    shown
+                        .galley
+                        .rows
+                        .iter()
+                        .map(|placed| {
+                            let ink = placed.glyphs.iter().filter(|glyph| !glyph.chr.is_whitespace());
+                            placed.pos.x + ink.map(|glyph| glyph.max_x()).fold(0.0, f32::max)
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    };
+    let spread = |lines: &[f32]| {
+        let stretched = &lines[..lines.len() - 1];
+        stretched.iter().copied().fold(f32::MIN, f32::max) - stretched.iter().copied().fold(f32::MAX, f32::min)
+    };
+    let ragged = ends(&mut fx);
+    assert!(!ragged.is_empty() && ragged.iter().all(|lines| lines.len() >= 3), "each tile wraps the sample: {ragged:?}");
+    assert!(ragged.iter().any(|lines| spread(lines) > 1.0), "at the start, the lines end where their words do: {ragged:?}");
+
+    let select = fx.by_label("Alignment").expect("the sample bar has the alignment select");
+    fx.click(&select).settle();
+    let tree = fx.tree();
+    let justify = ["Justify, Last Line at Start", "Justify, Last Line Centred", "Justify, Last Line at End"];
+    let listed = tree.keys().into_iter().filter(|&key| tree.name_of(key).is_some_and(|name| justify.contains(&name))).count();
+    assert_eq!(listed, 3, "the select offers the three justified alignments: {:?}", seen(&fx));
+    let option = fx.by_label(justify[0]).expect("the select lists Justify, Last Line at Start");
+    fx.click(&option).settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").view.align, crate::prefs::SampleAlign::JustifyStart);
+
+    let justified = ends(&mut fx);
+    assert!(!justified.is_empty(), "the tiles show the sample: {:?}", seen(&fx));
+    // The drawn glyphs moved with the lines: each line's mesh ends where its last letter does.
+    for (clip, shape) in fx.frame_clipped_shapes() {
+        if let craft::egui::Shape::Text(shown) = shape
+            && shown.galley.job.text == text
+            && clip.width() > 0.0
+        {
+            for placed in &shown.galley.rows {
+                let end = placed.glyphs.iter().filter(|glyph| !glyph.chr.is_whitespace()).map(|glyph| glyph.max_x()).fold(0.0, f32::max);
+                assert!((placed.visuals.mesh_bounds.right() - end).abs() < 3.0, "the glyphs are drawn where the line puts them");
+            }
+        }
+    }
+    for lines in &justified {
+        assert!(spread(lines) <= 1.0, "every line but the last ends at the same x: {lines:?}");
+        let last = lines[lines.len() - 1];
+        assert!(last < lines[0] - 1.0, "the last line keeps to the start: {lines:?}");
+    }
+}
