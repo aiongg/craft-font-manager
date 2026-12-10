@@ -57,8 +57,8 @@ pub fn two_columns(ui: &Ui) -> bool {
 /// `side` sits beside `main` with `bottom` at the foot of the side column, and `main` runs from
 /// `top` to the foot of the tab, so a list in it uses all the height there is; `main` and `side`
 /// each scroll on their own, and `main` is given [`Sizing::Fill`]. Without, `side` follows `main`,
-/// `bottom` follows `side` and the whole tab scrolls; `main` is given [`Sizing::FillWidth`]. Every
-/// part works on `state`.
+/// `bottom` follows `side` and all but `top` scroll under it; `main` is given [`Sizing::FillWidth`].
+/// Every part works on `state`.
 pub fn tab<S>(
     ui: &mut Ui,
     state: &mut S,
@@ -68,8 +68,10 @@ pub fn tab<S>(
     mut bottom: impl FnMut(&mut Ui, &mut S),
 ) {
     if !two_columns(ui) {
+        // The sample stays in view while the list scrolls under it.
+        top(ui, state, false);
+        ui.add_space(Env::of(ui).tokens.space.gap.item);
         Stack::new().fill().gap(Gap::Item).scroll(Scroll::vertical()).show(ui, |ui, _| {
-            top(ui, state, false);
             card(ui, |ui| main(ui, state, Sizing::FillWidth));
             side(ui, state);
             bottom(ui, state);

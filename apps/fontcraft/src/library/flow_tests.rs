@@ -1916,7 +1916,7 @@ fn feature_ticks(fx: &Fixture) -> Vec<craft::ui::testing::Target> {
 }
 
 #[test]
-fn the_features_list_runs_beside_the_css_when_wide_and_shows_several_rows_under_the_sample_when_narrow() {
+fn the_features_list_runs_beside_the_css_when_wide_and_scrolls_under_a_fixed_sample_when_narrow() {
     let (fonts, ledger) = (temp_folder("features-room"), temp_folder("features-room-ledger"));
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
     {
@@ -1948,6 +1948,12 @@ fn the_features_list_runs_beside_the_css_when_wide_and_shows_several_rows_under_
     let shown = ticks.iter().filter(|tick| tick.rect.bottom() <= pane.bottom()).count();
     assert!(ticks.len() >= 3, "Ubuntu has features enough to fill the room: {}", ticks.len());
     assert!(shown >= 3, "several feature rows show under the sample: {shown} of {}", ticks.len());
+    // The sample stays in view while the list scrolls under it.
+    let strip = fx.by_label("Feature sample").expect("the sample strip").rect;
+    let first = ticks[0].rect;
+    fx.frame(vec![pointer::moved(first.center()), pointer::wheel(-200.0)]).settle();
+    assert!(feature_ticks(&fx)[0].rect.top() < first.top(), "the list scrolled");
+    assert_eq!(fx.by_label("Feature sample").expect("the sample strip").rect, strip, "the sample strip stays put");
 }
 
 #[test]
