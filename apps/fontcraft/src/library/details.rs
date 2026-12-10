@@ -568,6 +568,7 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
     Section::new(words.details_family.clone()).initially_open(true).show(ui, |ui, _| family_facts(ui, library, snapshot, family, words));
     let mut copy = None;
     let mut reveal = None;
+    let mut css = None;
     for face in faces {
         let Some((file, scanned)) = snapshot.preferred(face) else { continue };
         let other_files: Vec<&Path> =
@@ -614,7 +615,13 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
                     reveal = Some(path.to_path_buf());
                 }
             }
+            if Button::new(words.copy_css_face.clone()).variant(Variant::GHOST).icon(IconId::new("copy")).id_salt("copy-css").show(ui).clicked() {
+                css = Some(face);
+            }
         });
+    }
+    if let Some(face) = css {
+        super::export::copy_face_css(library, snapshot, face);
     }
     if let Some(name) = copy {
         library.ask(Action::CopyText(name));

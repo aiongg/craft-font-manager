@@ -128,6 +128,8 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::SaveSearch),
         library(LibraryCommand::EditRules),
         Node::Separator,
+        library(LibraryCommand::ExportCollection),
+        Node::Separator,
     ];
     if !mac {
         file.push(library(LibraryCommand::Settings));
