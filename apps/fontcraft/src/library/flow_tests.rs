@@ -2366,7 +2366,14 @@ fn rescan_finds_a_font_written_into_a_folder_that_reported_no_change() {
         };
         library.service = craft_font_library::service::LibraryService::start(super::roots_of(&library.marks), options, Arc::new(|| {}));
     }
-    settle_until(&mut fx, |_| shared.borrow().as_ref().is_some_and(|library| in_library(library) == 2));
+    // The new service's own first look lists both fonts: its folder walk is over before the file
+    // is written, so only a rescan can find it.
+    let scanned = |library: &Library| {
+        let own = library.service.library_snapshot();
+        own.families.iter().filter(|f| f.in_library()).count() == 2 && library.service.status().progress.is_none()
+    };
+    settle_until(&mut fx, |_| shared.borrow().as_ref().is_some_and(|library| scanned(library) && in_library(library) == 2));
+    assert!(scanned(shared.borrow().as_ref().expect("open")), "the new service read the folder");
     std::fs::write(fonts.0.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
     fx.settle();
     assert_eq!(in_library(shared.borrow().as_ref().expect("open")), 2, "nothing reported the new file");
