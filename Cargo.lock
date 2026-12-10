@@ -1036,6 +1036,7 @@ dependencies = [
  "craft-font-manager",
  "craft-font-os-windows",
  "craft-font-store",
+ "craft-font-subset",
  "craft-host",
  "craft-i18n",
  "craft-imaging",

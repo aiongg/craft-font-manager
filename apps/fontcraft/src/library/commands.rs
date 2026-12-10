@@ -197,6 +197,19 @@ pub enum LibraryCommand {
     /// List every command with its keys.
     #[command(label = "Keyboard Shortcuts", icon = "keyboard", default = "F1")]
     KeyboardShortcuts,
+    // Task f-export.
+    /// Put the CSS `@font-face` rules of the selected families, of the family or collection a
+    /// context menu was opened on, or of the collection shown on the clipboard.
+    #[command(label = "Copy CSS @font-face", icon = "copy")]
+    CopyCss,
+    /// Copy the font files of the collection shown, or of the one a context menu was opened on,
+    /// into a folder.
+    #[command(label = "Export Collection…", icon = "folder_open")]
+    ExportCollection,
+    /// Make a web font kit of the collection shown, or of the one a context menu was opened on,
+    /// in a folder: WOFF2 files, their CSS and the licences.
+    #[command(label = "Export Web Font Kit…", icon = "folder_open")]
+    ExportWebKit,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -247,6 +260,9 @@ struct StatesKey {
     unfit_shown: bool,
     /// The samples show light on dark.
     inverted: bool,
+    /// The place is a collection, and an export is under way.
+    collection: bool,
+    exporting: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -316,6 +332,8 @@ impl Commands {
             smart_filter: matches!(library.place, Place::Library(View::SmartFilter(_))),
             unfit_shown: library.show_unfit,
             inverted: library.view.inverted,
+            collection: matches!(library.place, Place::Library(View::Collection(_))),
+            exporting: library.exports.busy(),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -393,6 +411,10 @@ impl Commands {
             states.set(LibraryCommand::EditRules, writable(&words.smart_read_only).enabled(key.writable && key.smart_filter));
             states.set(LibraryCommand::ShowUnfit, CommandState::new().enabled(key.samples && !key.unfit_shown));
             states.set(LibraryCommand::SwapColours, CommandState::new().enabled(key.samples).checked(key.inverted));
+            states.set(LibraryCommand::CopyCss, CommandState::new().enabled(key.selected || key.collection));
+            for command in [LibraryCommand::ExportCollection, LibraryCommand::ExportWebKit] {
+                states.set(command, CommandState::new().enabled(key.collection && !key.exporting));
+            }
         });
     }
 }
@@ -552,6 +574,9 @@ impl Library {
                 self.save_view();
             }
             LibraryCommand::KeyboardShortcuts => self.ask(Action::Shortcuts),
+            LibraryCommand::CopyCss => super::export::copy_css(self, source),
+            LibraryCommand::ExportCollection => super::export::ask_folder(self, source, super::export::Kind::Files),
+            LibraryCommand::ExportWebKit => super::export::ask_folder(self, source, super::export::Kind::WebKit),
         }
     }
 }

@@ -7,6 +7,7 @@ mod cards;
 pub mod commands;
 pub mod compare;
 pub mod details;
+pub mod export;
 pub mod faces;
 mod facts_cache;
 mod feature_about;
@@ -104,6 +105,8 @@ pub enum Action {
     Reveal(PathBuf),
     /// Show the keyboard shortcuts.
     Shortcuts,
+    /// Copy CSS rules, or export a collection.
+    Export(export::Ask),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -226,6 +229,8 @@ pub struct Library {
     room: layout::Room,
     /// Shows font files in the system's file manager.
     revealer: Arc<dyn reveal::Revealer>,
+    /// The export running and the last one's outcome.
+    pub(crate) exports: export::Exports,
 }
 
 impl Library {
@@ -315,6 +320,7 @@ impl Library {
             glyphs,
             room: layout::Room::default(),
             revealer: Arc::new(reveal::SystemRevealer),
+            exports: export::Exports::default(),
         }
     }
 
@@ -534,6 +540,7 @@ impl Library {
         smart_ui::pump(self, dialogs);
         activation_ui::pump(self, dialogs, words);
         compare::say(self, words, format);
+        export::pump(self, host, words, format);
         let actions = std::mem::take(&mut self.actions);
         if !actions.is_empty() {
             self.repaint.request_repaint();
@@ -566,6 +573,7 @@ impl Library {
                 Action::Reveal(path) if path.is_file() => self.revealer.reveal(&path),
                 Action::Reveal(path) => self.problem = Some(Problem::FileMissing(path)),
                 Action::Shortcuts => crate::shortcuts::open(&self.repaint, dialogs, words),
+                Action::Export(ask) => export::carry_out(self, host, words, ask),
             }
         }
     }

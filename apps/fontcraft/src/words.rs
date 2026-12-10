@@ -923,6 +923,33 @@ craft::ui::words! {
         /// A smart-filter rule on a measure of the look: "Weight is below Bold".
         smart_op_below: "fontLibrary.smartOpBelow" = "is below";
         smart_op_above: "fontLibrary.smartOpAbove" = "is above";
+        // f-export
+        copy_css: "fontLibrary.copyCss" = "Copy CSS @font-face";
+        /// The Info tab's button that copies one style's `@font-face` rule.
+        copy_css_face: "fontLibrary.copyCssFace" = "Copy CSS";
+        export_css_copied: "fontLibrary.exportCssCopied" = "Copied the CSS @font-face rules";
+        export_to_folder: "fontLibrary.exportToFolder" = "Export to Folder…";
+        export_web_kit: "fontLibrary.exportWebKit" = "Export Web Font Kit…";
+        export_pick_folder: "fontLibrary.exportPickFolder" = "Export the Collection to a Folder";
+        export_pick_kit: "fontLibrary.exportPickKit" = "Make a Web Font Kit in a Folder";
+        /// The status bar while an export runs: `{done}` and `{total}` font files.
+        export_progress: template "fontLibrary.exportProgress" = "Exporting fonts: {done} of {total}…";
+        export_font_files: count "fontLibrary.exportFontFiles" = "{n} font file" | "{n} font files";
+        export_licence_files: count "fontLibrary.exportLicenceFiles" = "{n} licence file" | "{n} licence files";
+        /// `{fonts}` "3 font files", `{collection}` the collection's name, `{folder}` the folder's path.
+        export_copied: template "fontLibrary.exportCopied" = "Copied {fonts} of {collection} to {folder}.";
+        /// `{fonts}` "3 font files", `{licences}` "1 licence file", `{collection}` the collection's
+        /// name, `{folder}` the folder's path.
+        export_copied_licences: template "fontLibrary.exportCopiedLicences" = "Copied {fonts} and {licences} of {collection} to {folder}.";
+        /// `{fonts}` "3 font files", `{collection}` the collection's name, `{folder}` the folder's path.
+        export_kit_made: template "fontLibrary.exportKitMade" = "Made a web font kit of {collection} in {folder}: {fonts} as WOFF2 and their @font-face rules in fonts.css.";
+        /// `{collection}` the collection's name, `{folder}` the folder's path.
+        export_nothing: template "fontLibrary.exportNothing" = "Nothing of {collection} could be exported to {folder}.";
+        export_missing: count "fontLibrary.exportMissing" = "{n} font of the collection is missing from the library." | "{n} fonts of the collection are missing from the library.";
+        /// `{file}` a file name, `{why}` why it was not exported.
+        export_not_exported: template "fontLibrary.exportNotExported" = "Not exported: {file} ({why})";
+        export_skip_collection: "fontLibrary.exportSkipCollection" = "a font collection file, which WOFF2 can't hold";
+        export_skip_woff: "fontLibrary.exportSkipWoff" = "a WOFF file, which can't be turned into WOFF2 here";
     }
 }
 

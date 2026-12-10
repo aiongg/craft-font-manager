@@ -28,6 +28,8 @@ craft = { workspace = true, features = [
     # The suite's font folder and the system's fonts, for activation's conflict checks.
     "font-catalog",
     "font-store",
+    # The web font kit's WOFF2 files.
+    "font-subset",
     # Command labels from the catalogs for the Host.
     "keymap",
     # The menu bar: the system's on macOS, drawn in the window elsewhere.

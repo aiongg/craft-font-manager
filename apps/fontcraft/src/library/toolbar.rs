@@ -115,16 +115,19 @@ pub fn status_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let progress = library.status().progress;
     let env = Env::of(ui);
     let format = env.format();
-    let text = match progress {
-        Some(p) => {
+    let exporting = super::export::progress(library, words, format);
+    let busy = progress.is_some() || exporting.is_some();
+    let (text, fraction) = match (exporting, progress) {
+        (Some(export), _) => export,
+        (None, Some(p)) => {
             let (done, total) = (format.integer(p.done as u64), format.integer(p.total as u64));
-            words.reading.fill(&[("done", &done), ("total", &total)]).to_string()
+            let text = words.reading.fill(&[("done", &done), ("total", &total)]).to_string();
+            (text, (p.total > 0).then(|| p.done as f32 / p.total as f32))
         }
-        None => counts(library, words, format),
+        (None, None) => (counts(library, words, format), None),
     };
-    let fraction = progress.and_then(|p| (p.total > 0).then(|| p.done as f32 / p.total as f32));
     Bar::new(words.status_bar.clone(), BarKind::Status).show(ui, |ui, _| {
-        if progress.is_some() {
+        if busy {
             StatusProgress::new(text.clone(), fraction).show(ui);
         } else {
             StatusMessage::new(text.clone()).show(ui);

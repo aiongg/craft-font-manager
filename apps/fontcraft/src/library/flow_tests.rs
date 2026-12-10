@@ -2610,3 +2610,58 @@ fn a_weight_range_from_bold_up_keeps_the_bold_family_and_its_chip_brings_the_oth
     assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the chip took out the range");
     assert_eq!(all(&shared), ["Hack", "Heft", "Ubuntu"], "every family shows again");
 }
+
+/// Exports the collection `collection` of the library in `shared` into `into` and waits for the
+/// outcome.
+fn export_collection(
+    fx: &mut Fixture,
+    shared: &Shared,
+    kind: super::export::Kind,
+    collection: craft_font_library::MarkId,
+    into: PathBuf,
+) -> super::export::Outcome {
+    shared.borrow_mut().as_mut().expect("open").ask(Action::Export(super::export::Ask::Start { kind, collection, into }));
+    let started = Instant::now();
+    loop {
+        fx.settle();
+        if let Some(outcome) = shared.borrow().as_ref().and_then(|library| library.exports.outcome.clone()) {
+            return outcome;
+        }
+        assert!(started.elapsed() < READ_WAIT, "the export ends");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn exporting_a_collection_copies_its_font_files_and_licence_into_a_folder_and_makes_a_web_font_kit() {
+    let (fonts, ledger) = (temp_folder("export"), temp_folder("export-ledger"));
+    let (into, kit) = (temp_folder("export-into"), temp_folder("export-kit"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    std::fs::write(fonts.0.join("OFL.txt"), "licence").expect("a licence is written");
+    std::fs::write(into.0.join("Hack-Regular.ttf"), "already there").expect("a file is in the way");
+    let collection = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let id = library.marks.create_collection("Code", 0).expect("the collection is made");
+        let faces = view::faces_of(&library.snapshot, &[family(library, "Hack")]);
+        library.ask(Action::Marks(Request::Edit(Edit::Add(Mark::Collection(id), faces))));
+        id
+    };
+    fx.settle();
+
+    let outcome = export_collection(&mut fx, &shared, super::export::Kind::Files, collection, into.0.clone());
+    assert_eq!((outcome.fonts, outcome.licences), (1, 1), "the collection's one font and the licence beside it: {outcome:?}");
+    assert!(outcome.failed.is_empty() && outcome.missing == 0, "{outcome:?}");
+    assert_eq!(std::fs::read(into.0.join("Hack-Regular 2.ttf")).expect("the font is copied beside the file in the way"), HACK_REGULAR);
+    assert!(into.0.join("OFL.txt").is_file(), "the licence is copied");
+    assert!(!into.0.join("Ubuntu-Light.ttf").exists(), "a font outside the collection stays");
+
+    shared.borrow_mut().as_mut().expect("open").exports.outcome = None;
+    let outcome = export_collection(&mut fx, &shared, super::export::Kind::WebKit, collection, kit.0.clone());
+    assert_eq!(outcome.fonts, 1, "{outcome:?}");
+    let woff2 = std::fs::read(kit.0.join("Hack-Regular.woff2")).expect("the font is in WOFF2");
+    assert!(woff2.starts_with(b"wOF2") && woff2.len() < HACK_REGULAR.len(), "a compressed WOFF2 file");
+    let css = std::fs::read_to_string(kit.0.join("fonts.css")).expect("the rules are written");
+    assert!(css.contains("url(\"Hack-Regular.woff2\") format(\"woff2\")"), "the rules point at the kit's files: {css}");
+    assert!(kit.0.join("OFL.txt").is_file(), "the licence comes along");
+}

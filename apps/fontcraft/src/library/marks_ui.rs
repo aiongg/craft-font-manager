@@ -339,6 +339,9 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
                         }
                     });
                 }
+                if let Mark::Collection(id) = mark {
+                    export_items(ui, library, words, id);
+                }
                 Divider::horizontal().show(ui);
                 if item(words.delete_mark.clone(), off, words).show(ui).ran {
                     asks.push(Request::AskDelete(mark));
@@ -349,6 +352,23 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
     }
     for ask in asks {
         library.ask(Action::Marks(ask));
+    }
+}
+
+/// The collection menu's Copy CSS and export rows for the collection `id`.
+fn export_items(ui: &mut Ui, library: &mut Library, words: &LibraryWords, id: MarkId) {
+    Divider::horizontal().show(ui);
+    let target = Target::View(View::Collection(id));
+    if MenuItem::new(words.copy_css.clone()).icon(IconSpec::from(IconId::new("copy"))).show(ui).ran {
+        library.menu_target = Some(target.clone());
+        library.run(ui.ctx(), LibraryCommand::CopyCss, FireSource::Menu);
+    }
+    let busy = library.exports.busy();
+    for (label, command) in [(&words.export_to_folder, LibraryCommand::ExportCollection), (&words.export_web_kit, LibraryCommand::ExportWebKit)] {
+        if MenuItem::new(label.clone()).icon(IconSpec::from(IconId::new("folder_open"))).enabled(!busy).show(ui).ran {
+            library.menu_target = Some(target.clone());
+            library.run(ui.ctx(), command, FireSource::Menu);
+        }
     }
 }
 
@@ -454,6 +474,10 @@ pub(super) fn family_menu_over(
         if MenuItem::new(words.copy_name.clone()).icon(IconSpec::from(IconId::new("copy"))).show(ui).ran {
             library.menu_target = Some(Target::Families(keys.clone()));
             library.run(ui.ctx(), LibraryCommand::CopyFamilyName, FireSource::Menu);
+        }
+        if MenuItem::new(words.copy_css.clone()).icon(IconSpec::from(IconId::new("copy"))).show(ui).ran {
+            library.menu_target = Some(Target::Families(keys.clone()));
+            library.run(ui.ctx(), LibraryCommand::CopyCss, FireSource::Menu);
         }
     });
     for ask in asks {
