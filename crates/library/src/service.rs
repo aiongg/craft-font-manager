@@ -75,6 +75,9 @@ pub struct Options {
     /// Categories and main scripts known from elsewhere, applied to every snapshot
     /// ([`Snapshot::apply_hints`]); [`LibraryService::set_class_hints`] replaces them.
     pub hints: Arc<ClassHints>,
+    /// Hidden files and folders in the library's folders are read too: off.
+    /// [`LibraryService::set_show_hidden`] changes it.
+    pub show_hidden: bool,
 }
 
 impl Default for Options {
@@ -86,6 +89,7 @@ impl Default for Options {
             debounce: Duration::from_millis(300),
             save_after: Duration::from_secs(5),
             hints: Arc::default(),
+            show_hidden: false,
         }
     }
 }
@@ -115,6 +119,7 @@ enum Message {
     Rescan,
     Hint(Hint),
     ClassHints(Arc<ClassHints>),
+    ShowHidden(bool),
     /// The app confirmed some replacements: the cache is behind.
     Acked,
     Stop,
@@ -185,6 +190,12 @@ impl LibraryService {
     /// Different hints publish a new snapshot.
     pub fn set_class_hints(&self, hints: Arc<ClassHints>) {
         let _ = self.send.send(Message::ClassHints(hints));
+    }
+
+    /// Whether hidden files and folders are read from now on ([`Options::show_hidden`]). A change
+    /// walks every folder again: hidden fonts join the library, or leave it.
+    pub fn set_show_hidden(&self, show: bool) {
+        let _ = self.send.send(Message::ShowHidden(show));
     }
 
     /// Looks at every file now, for changes the system may not have reported (the app calls it
@@ -353,6 +364,13 @@ impl Worker {
                         if self.published {
                             self.publish();
                         }
+                    }
+                }
+                Ok(Message::ShowHidden(show)) => {
+                    if show != self.options.show_hidden {
+                        self.options.show_hidden = show;
+                        let all = self.roots.clone();
+                        self.refresh(&all);
                     }
                 }
                 Ok(Message::Acked) => self.cache_behind(),
@@ -592,7 +610,7 @@ impl Worker {
             self.publish();
             return;
         }
-        let Some(found) = scan::walk_until(which, &|| self.stopping()) else { return };
+        let Some(found) = scan::walk_until(which, self.options.show_hidden, &|| self.stopping()) else { return };
         let gone: HashSet<&PathBuf> = found.unavailable.iter().collect();
         for root in which {
             if gone.contains(root) {

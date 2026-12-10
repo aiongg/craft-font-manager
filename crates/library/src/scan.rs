@@ -44,17 +44,17 @@ pub struct Found {
     pub unavailable: Vec<PathBuf>,
 }
 
-/// The font files in `roots` and their subfolders, down to 12 levels. Hidden files and folders and
-/// unfinished saves are skipped, and a link is followed only when it leads to a place inside its
-/// own root.
-pub fn walk(roots: &[PathBuf]) -> Found {
-    walk_until(roots, &|| false).unwrap_or_default()
+/// The font files in `roots` and their subfolders, down to 12 levels. Hidden files and folders are
+/// skipped unless `show_hidden`; unfinished saves always are. A link is followed only when it
+/// leads to a place inside its own root.
+pub fn walk(roots: &[PathBuf], show_hidden: bool) -> Found {
+    walk_until(roots, show_hidden, &|| false).unwrap_or_default()
 }
 
 /// [`walk`], given up as soon as `stop` says so (between entries): `None` then, since a part of
 /// a walk would read as files gone.
-pub(crate) fn walk_until(roots: &[PathBuf], stop: &dyn Fn() -> bool) -> Option<Found> {
-    let mut walk = Walk { seen: HashSet::new(), found: Found::default(), stop, stopped: false };
+pub(crate) fn walk_until(roots: &[PathBuf], show_hidden: bool, stop: &dyn Fn() -> bool) -> Option<Found> {
+    let mut walk = Walk { seen: HashSet::new(), found: Found::default(), show_hidden, stop, stopped: false };
     for root in roots {
         if walk.stopping() {
             return None;
@@ -67,9 +67,10 @@ pub(crate) fn walk_until(roots: &[PathBuf], stop: &dyn Fn() -> bool) -> Option<F
     (!walk.stopping()).then_some(walk.found)
 }
 
-/// Reads every font file in `roots`: [`walk`] then [`read_file`], in the walk's order.
+/// Reads every font file in `roots`, hidden ones left out: [`walk`] then [`read_file`], in the
+/// walk's order.
 pub fn scan(roots: &[PathBuf]) -> Vec<FileEntry> {
-    walk(roots).files.iter().filter_map(|path| read_file(path)).collect()
+    walk(roots, false).files.iter().filter_map(|path| read_file(path)).collect()
 }
 
 /// The faces of the font file at `path`; `None` when it is missing or not a regular file. A
@@ -146,7 +147,12 @@ fn suitcase(path: &Path) -> bool {
         && std::fs::metadata(path.join("..namedfork/rsrc")).is_ok_and(|m| m.len() > 0)
 }
 
-/// Hidden files and folders, and the staging files of unfinished saves.
+/// The staging files of unfinished saves.
+fn unfinished(entry: &DirEntry) -> bool {
+    entry.file_name().to_string_lossy().ends_with(".craft_tmp")
+}
+
+/// Hidden files and folders: a name that starts with a dot, or the system's hidden mark.
 fn hidden(entry: &DirEntry) -> bool {
     #[cfg(windows)]
     {
@@ -156,15 +162,15 @@ fn hidden(entry: &DirEntry) -> bool {
             return true;
         }
     }
-    let name = entry.file_name();
-    let name = name.to_string_lossy();
-    name.starts_with('.') || name.ends_with(".craft_tmp")
+    entry.file_name().to_string_lossy().starts_with('.')
 }
 
 struct Walk<'a> {
     /// The real paths of the folders and files met, so links that lead back are read once.
     seen: HashSet<Arc<Path>>,
     found: Found,
+    /// Hidden files and folders are listed too.
+    show_hidden: bool,
     stop: &'a dyn Fn() -> bool,
     stopped: bool,
 }
@@ -196,7 +202,7 @@ impl Walk<'_> {
             if self.stopping() {
                 return;
             }
-            if hidden(&entry) {
+            if unfinished(&entry) || (!self.show_hidden && hidden(&entry)) {
                 continue;
             }
             let Ok(kind) = entry.file_type() else { continue };

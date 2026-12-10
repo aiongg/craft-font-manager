@@ -1,19 +1,23 @@
-//! The Settings window: Appearance over the suite's look, Activation over the app's own settings,
-//! and Online over the suite's font store, which every Craft app shares.
+//! The Settings window: Appearance over the suite's look, Library over the library's folders and
+//! what it reads, Activation over the app's own settings, and Online over the suite's font store,
+//! which every Craft app shares.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use craft::egui::{Ui, vec2};
 use craft::font_manager::store::{Installer, PREVIEW_SERVICE_ENV, PreviewServiceSource, StoreError};
 use craft::settings::SharedSettings;
 use craft::theme::Mode;
+use craft::theme::Variant;
 use craft::theme::variant::Tone;
 use craft::theme_store::SelectionChange;
 use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Props as _, SaveKey, Show as _, ShowContainer as _, Sizing};
-use craft::ui::display::Text;
+use craft::ui::contract::{Bind, Gap, Props as _, SaveKey, Show as _, ShowContainer as _, Sizing};
+use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, Help};
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::preferences::{
     GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
@@ -23,7 +27,9 @@ use craft::ui::runtime::env::{Env, Label, system_appearance};
 use craft::ui::sections::Section;
 use craft::ui::text::TextField;
 
-use crate::library::Library;
+use craft_font_library::MarkId;
+
+use crate::library::{Action, Library};
 use crate::look::SuiteLook;
 use crate::prefs::Prefs;
 use crate::words::LibraryWords;
@@ -146,6 +152,58 @@ impl Online {
     }
 }
 
+/// What the Library page shows, read as the window shows.
+struct LibraryPage {
+    /// The library folders in the user's order.
+    folders: Vec<(MarkId, PathBuf)>,
+    standard: Option<PathBuf>,
+    show_hidden: bool,
+    show_system: bool,
+    show_non_text: bool,
+    /// The user data is read-only, so folders can't be added or removed.
+    read_only: bool,
+}
+
+impl LibraryPage {
+    fn of(library: &Library, settings: &SharedSettings<Prefs>) -> LibraryPage {
+        let folders = library.marks().data().folders.iter().map(|f| (f.id, f.path.clone())).collect();
+        let saved = settings.lock().get().library.clone();
+        LibraryPage {
+            folders,
+            standard: saved.standard_folder,
+            show_hidden: saved.show_hidden,
+            show_system: saved.show_system,
+            show_non_text: library.view.show_non_text,
+            read_only: library.marks().read_only().is_some(),
+        }
+    }
+}
+
+/// A change the Library page asks of the library, carried out after the window shows.
+enum LibraryAsk {
+    AddFolder,
+    Remove(MarkId),
+    ChooseStandard,
+    ClearStandard,
+    ShowHidden(bool),
+    ShowSystem(bool),
+    ShowNonText(bool),
+}
+
+impl LibraryAsk {
+    fn carry_out(self, library: &mut Library) {
+        match self {
+            LibraryAsk::AddFolder => library.ask(Action::PickFolder),
+            LibraryAsk::Remove(id) => library.ask(Action::AskRemove(id)),
+            LibraryAsk::ChooseStandard => library.ask(Action::PickStandardFolder),
+            LibraryAsk::ClearStandard => library.set_standard_folder(None),
+            LibraryAsk::ShowHidden(on) => library.set_show_hidden(on),
+            LibraryAsk::ShowSystem(on) => library.set_show_system(on),
+            LibraryAsk::ShowNonText(on) => library.view.show_non_text = on,
+        }
+    }
+}
+
 /// The settings pages over the suite's look, the app's settings and the font store.
 struct Pages<'a> {
     look: &'a mut SuiteLook,
@@ -158,6 +216,8 @@ struct Pages<'a> {
     store: &'a mut dyn OnlineStore,
     /// Deactivate All Now was pressed.
     deactivate: bool,
+    library: LibraryPage,
+    asks: Vec<LibraryAsk>,
 }
 
 impl PreferencesModel for Pages<'_> {
@@ -166,6 +226,18 @@ impl PreferencesModel for Pages<'_> {
         let appearance = vec![
             RowSpec::new("appearance.page", words.appearance_page.as_str(), RowKind::CustomRows)
                 .keywords("theme mode light dark system size compact comfortable contrast motion"),
+        ];
+        let library = vec![
+            RowSpec::new("library.folders", words.folders.as_str(), RowKind::CustomRows).keywords("add remove folder"),
+            RowSpec::new("library.standard", words.standard_folder.as_str(), RowKind::CustomRows).keywords("import copy folder"),
+            RowSpec::new("library.hidden", words.library_show_hidden.as_str(), RowKind::Bool(self.library.show_hidden))
+                .help(words.library_show_hidden_help.as_str())
+                .keywords("dot"),
+            RowSpec::new("library.system", words.library_show_system.as_str(), RowKind::Bool(self.library.show_system))
+                .help(words.library_show_system_help.as_str())
+                .keywords("system installed"),
+            RowSpec::new("library.non_text", words.library_show_non_text.as_str(), RowKind::Bool(self.library.show_non_text))
+                .help(words.library_show_non_text_help.as_str()),
         ];
         let activation = vec![
             RowSpec::new("activation.about", words.act_page.as_str(), RowKind::CustomRows),
@@ -181,6 +253,7 @@ impl PreferencesModel for Pages<'_> {
         let advanced = vec![RowSpec::new("online.server", words.online_server.as_str(), RowKind::CustomRows).keywords("advanced address url mirror")];
         vec![
             PageSpec::new("appearance", words.appearance_page.as_str(), appearance).resettable(false),
+            PageSpec::new("library", words.library.as_str(), library).resettable(false),
             PageSpec::new("activation", words.act_page.as_str(), activation).resettable(false),
             PageSpec::new("online", words.online.as_str(), online).group(GroupSpec::new(None, advanced)).resettable(false),
         ]
@@ -192,6 +265,21 @@ impl PreferencesModel for Pages<'_> {
             "activation.quit" => {
                 self.quit = on;
                 self.settings.lock().update(|prefs| prefs.activation.deactivate_on_quit = on);
+                return;
+            }
+            "library.hidden" => {
+                self.library.show_hidden = on;
+                self.asks.push(LibraryAsk::ShowHidden(on));
+                return;
+            }
+            "library.system" => {
+                self.library.show_system = on;
+                self.asks.push(LibraryAsk::ShowSystem(on));
+                return;
+            }
+            "library.non_text" => {
+                self.library.show_non_text = on;
+                self.asks.push(LibraryAsk::ShowNonText(on));
                 return;
             }
             "online.downloads" => self.store.allow_downloads(on),
@@ -228,6 +316,8 @@ impl PreferencesModel for Pages<'_> {
                 }
             }
             "online.server" => self.server(ui),
+            "library.folders" => self.folders(ui),
+            "library.standard" => self.standard(ui),
             _ => {}
         }
         false
@@ -241,6 +331,57 @@ impl PreferencesModel for Pages<'_> {
 }
 
 impl Pages<'_> {
+    /// The library folders, each with its Remove button, and Add Folder under them.
+    fn folders(&mut self, ui: &mut Ui) {
+        let words = self.words;
+        let page = &self.library;
+        let asks = &mut self.asks;
+        let read_only = |button| writable(button, page.read_only, words);
+        Field::new(words.folders.clone()).id_salt("library.folders").help(Help::Text(words.library_folders_help.clone())).show(ui, |ui, _| {
+            Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
+                if page.folders.is_empty() {
+                    Text::new(words.library_no_folders.clone()).shade(Shade::Muted).show(ui);
+                }
+                for (id, path) in &page.folders {
+                    let shown = path.display().to_string();
+                    Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
+                        Text::new(Label::from(shown.clone())).show(ui);
+                        // Its name says which folder it removes; it paints the plain verb.
+                        let name = words.library_remove_named.fill(&[("folder", &shown)]);
+                        if read_only(Button::new(name).painted(words.remove.clone()).variant(Variant::SECONDARY)).show(ui).clicked() {
+                            asks.push(LibraryAsk::Remove(*id));
+                        }
+                    });
+                }
+                if read_only(Button::new(words.add_folder.clone())).show(ui).clicked() {
+                    asks.push(LibraryAsk::AddFolder);
+                }
+            });
+        });
+    }
+
+    /// The standard folder, or none, with Choose and Clear.
+    fn standard(&mut self, ui: &mut Ui) {
+        let words = self.words;
+        let standard = self.library.standard.clone();
+        let asks = &mut self.asks;
+        let help = Help::Text(words.standard_folder_help.clone());
+        Field::new(words.standard_folder.clone()).id_salt("library.standard").help(help).show(ui, |ui, _| {
+            Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
+                match &standard {
+                    Some(path) => Text::new(Label::from(path.display().to_string())).show(ui),
+                    None => Text::new(words.standard_folder_none.clone()).shade(Shade::Muted).show(ui),
+                };
+                if Button::new(words.standard_folder_choose.clone()).variant(Variant::SECONDARY).show(ui).clicked() {
+                    asks.push(LibraryAsk::ChooseStandard);
+                }
+                if Button::new(words.standard_folder_clear.clone()).variant(Variant::SECONDARY).enabled(standard.is_some()).show(ui).clicked() {
+                    asks.push(LibraryAsk::ClearStandard);
+                }
+            });
+        });
+    }
+
     /// The Advanced section: the preview server field, and why it can't be used or changed.
     fn server(&mut self, ui: &mut Ui) {
         let words = self.words;
@@ -289,6 +430,11 @@ impl Pages<'_> {
     }
 }
 
+/// `button` off, saying why, while the user data is read-only.
+fn writable<'b>(button: Button<'b>, read_only: bool, words: &LibraryWords) -> Button<'b> {
+    if read_only { button.enabled(false).tooltip(words.marks_read_only.clone()) } else { button }
+}
+
 impl PreferencesDraft for Pages<'_> {
     fn differs(&self) -> bool {
         false
@@ -314,8 +460,10 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let quit = settings.lock().get().activation.deactivate_on_quit;
     let refused = library.activation.state().refused.is_some();
+    let page = LibraryPage::of(library, settings);
     let window = &mut library.activation_ui.settings;
-    let mut pages = Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store, deactivate: false };
+    let mut pages =
+        Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store, deactivate: false, library: page, asks: Vec::new() };
     let shown = PreferencesWindow::new(Bind::bound(&mut window.state))
         .title(words.act_settings_title.clone())
         .mode(PreferencesMode::Live)
@@ -324,9 +472,12 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
         .remember(SaveKey::new("fontcraft.settings"))
         .automation_key("settings")
         .show(ui, &mut pages);
-    let deactivate = pages.deactivate;
+    let (deactivate, asks) = (pages.deactivate, pages.asks);
     if deactivate {
         library.deactivate_all();
+    }
+    for ask in asks {
+        ask.carry_out(library);
     }
     let window = &mut library.activation_ui.settings;
     if shown.closed.is_some() {
