@@ -12,7 +12,7 @@ use crate::coverage::Coverage;
 use crate::face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, ScannedFace, fold};
 use crate::id::FaceId;
 use crate::scan::FileEntry;
-use crate::traits::{Category, Traits, family_category, family_primary_script, family_tags};
+use crate::traits::{Category, Look, Traits, family_category, family_look, family_primary_script, family_tags};
 
 /// The faces whose family names fold to one [`FamilyKey`].
 #[derive(Clone, Debug)]
@@ -36,6 +36,8 @@ pub struct Family {
     pub primary_script: u128,
     /// The own-character sample of its first face that has one ([`Traits::own_sample`]); empty when none.
     pub own_sample: Arc<str>,
+    /// How it looks ([`family_look`]); `None` when no face of it was analyzed.
+    pub look: Option<Look>,
     /// Where the copies of its faces are.
     pub origins: Origins,
 }
@@ -187,6 +189,7 @@ impl Snapshot {
                     category: Category::Other,
                     primary_script: 0,
                     own_sample: intern(""),
+                    look: None,
                     origins: Origins::default(),
                 });
             }
@@ -222,6 +225,7 @@ impl Snapshot {
             family.scripts = traits.iter().fold(0, |scripts, t| scripts | t.scripts);
             family.category = family_category(&traits);
             family.primary_script = family_primary_script(&traits);
+            family.look = family_look(&traits);
             if let Some(sample) = traits.iter().map(|t| &t.own_sample).find(|s| !s.is_empty()) {
                 family.own_sample = Arc::from(sample.as_str());
             }

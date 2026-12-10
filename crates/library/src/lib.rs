@@ -28,11 +28,11 @@ pub use facts::{ColourFacts, FaceFacts, Feature, Heights};
 pub use id::{FaceId, FileKey, Stamp};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
 pub use query::{
-    ACTIVATION, Counts, FacetCounts, Problem, Property, QueryEngine, RECENT_DAYS, Request, Results, SidebarItem, Sort, Source, Standing, View,
-    Warning,
+    ACTIVATION, Counts, FacetCounts, LookCounts, LookRange, Problem, Property, QueryEngine, RECENT_DAYS, Request, Results, SidebarItem, Sort, Source,
+    Standing, View, Warning,
 };
 pub use scan::{FileEntry, Found, analyze_file, read_file, scan, walk};
 pub use service::{LibraryService, Options, Progress, Status, Wake};
 pub use snapshot::{ClassHints, Family, Installed, Replaced, Snapshot};
-pub use traits::{Category, Class, Traits, analyze, family_category, family_primary_script, family_tags, tag_names};
+pub use traits::{Category, Class, Look, Measure, Traits, analyze, family_category, family_look, family_primary_script, family_tags, tag_names};
 pub use watch::WatchMode;

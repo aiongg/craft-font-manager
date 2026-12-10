@@ -915,6 +915,112 @@ pub fn family_tags(faces: &[Traits]) -> u32 {
     any | representative(faces).map_or(0, |t| t.auto_tags & LOOK_TAGS)
 }
 
+/// How a family looks, as its [`representative`] face measures: the numbers behind the look tags.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    /// 1 to 1000; 400 is regular.
+    pub weight: u16,
+    /// Width over normal width: 1.0 is normal.
+    pub width_ratio: f32,
+    /// The x-height over the em; `None` when unknown.
+    pub x_height: Option<f32>,
+    /// Thickest over thinnest stroke ([`Traits::contrast`]); `None` when unknown.
+    pub contrast: Option<f32>,
+}
+
+/// The look of a family with these faces; `None` without an analyzed face.
+pub fn family_look(faces: &[Traits]) -> Option<Look> {
+    representative(faces).map(|t| Look { weight: t.weight, width_ratio: t.width_ratio, x_height: t.x_height, contrast: t.contrast })
+}
+
+/// One measure of a [`Look`], read in a few named steps, lowest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Measure {
+    /// The weight, from thin to black, in the steps of the `OS/2` weight classes.
+    Weight,
+    /// The width, from ultra-condensed to ultra-expanded, in the steps of the `OS/2` width classes.
+    Width,
+    /// The x-height over the em, from very small to very large; the middle steps are the look
+    /// tags' bands.
+    XHeight,
+    /// Thickest over thinnest stroke, from monoline to very high; the steps hold the values a
+    /// PANOSE contrast digit stands for apart.
+    Contrast,
+}
+
+impl Measure {
+    /// Every measure, in the order the filter column lists them.
+    pub const ALL: [Measure; 4] = [Measure::Weight, Measure::Width, Measure::XHeight, Measure::Contrast];
+
+    /// The id a smart-filter rule names it by.
+    pub fn id(self) -> &'static str {
+        match self {
+            Measure::Weight => "weight",
+            Measure::Width => "width",
+            Measure::XHeight => "x-height",
+            Measure::Contrast => "contrast",
+        }
+    }
+
+    /// The ids of its steps, lowest first.
+    pub fn steps(self) -> &'static [&'static str] {
+        match self {
+            Measure::Weight => &["thin", "extra-light", "light", "regular", "medium", "semibold", "bold", "extra-bold", "black"],
+            Measure::Width => &[
+                "ultra-condensed",
+                "extra-condensed",
+                "condensed",
+                "semi-condensed",
+                "normal",
+                "semi-expanded",
+                "expanded",
+                "extra-expanded",
+                "ultra-expanded",
+            ],
+            Measure::XHeight => &["very-small", "small", "medium", "large", "very-large"],
+            Measure::Contrast => &["monoline", "low", "medium", "high", "very-high"],
+        }
+    }
+
+    /// The highest step.
+    pub fn top(self) -> u8 {
+        u8::try_from(self.steps().len().saturating_sub(1)).unwrap_or(u8::MAX)
+    }
+
+    /// The step whose id is `id`.
+    pub fn step_of_id(self, id: &str) -> Option<u8> {
+        self.steps().iter().position(|step| *step == id).and_then(|at| u8::try_from(at).ok())
+    }
+
+    /// Where each step but the first starts. Weights and widths step at the midpoints between
+    /// the classes; x-height and contrast at the look tags' thresholds.
+    fn starts(self) -> &'static [f32] {
+        match self {
+            Measure::Weight => &[150.0, 250.0, 350.0, 450.0, 550.0, 650.0, 750.0, 850.0],
+            Measure::Width => &[0.5625, 0.6875, 0.8125, 0.9375, 1.0625, 1.1875, 1.375, 1.75],
+            Measure::XHeight => &[0.40, 0.45, 0.52, 0.57],
+            Measure::Contrast => &[1.5, 2.0, 3.0, 5.0],
+        }
+    }
+
+    /// What `look` measures; `None` when the face had nothing to measure it on.
+    pub fn value(self, look: &Look) -> Option<f32> {
+        match self {
+            Measure::Weight => Some(f32::from(look.weight)),
+            Measure::Width => Some(look.width_ratio),
+            Measure::XHeight => look.x_height,
+            Measure::Contrast => look.contrast,
+        }
+    }
+
+    /// The step `look` is on; `None` when it has no value for the measure.
+    pub fn step(self, look: &Look) -> Option<u8> {
+        let value = self.value(look).filter(|v| v.is_finite())?;
+        u8::try_from(self.starts().iter().take_while(|start| value >= **start).count()).ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use epaint_default_fonts::{HACK_REGULAR, NOTO_EMOJI_REGULAR, UBUNTU_LIGHT};

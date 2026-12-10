@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use craft::settings::paths::{self, Portable, Probe, Rule};
 use craft::settings::{Location, Settings, SettingsStore, SharedSettings};
-use craft_font_library::{Category, Property, Sort, Source, Standing};
+use craft_font_library::{Category, LookRange, Property, Sort, Source, Standing};
 use serde::{Deserialize, Serialize};
 
 /// The settings folder's name, and the app's id in the Host.
@@ -302,6 +302,8 @@ pub struct Filters {
     pub every_char: bool,
     /// Properties a family must all have.
     pub properties: Vec<Property>,
+    /// The Look section's ranges, at most one per measure; a family's look must be in each.
+    pub looks: Vec<LookRange>,
 }
 
 /// The source id of the fonts installed on the system.
@@ -318,6 +320,7 @@ impl Filters {
             || !self.language.trim().is_empty()
             || self.every_char
             || !self.properties.is_empty()
+            || self.looks.iter().any(LookRange::narrows)
     }
 
     /// The ticked categories.

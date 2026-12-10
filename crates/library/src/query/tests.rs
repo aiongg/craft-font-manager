@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use craft::i18n::Folder;
 
-use super::{Property, QueryEngine, Request, Sort, Source, Standing, View};
+use super::{LookRange, Property, QueryEngine, Request, Sort, Source, Standing, View};
 use crate::activity::{ActivationIndex, FaceActivity};
 use crate::coverage::Coverage;
 use crate::face::{FaceFlags, FamilyKey, ScannedFace};
@@ -12,7 +12,7 @@ use crate::id::{FaceId, FileKey, Stamp};
 use crate::marks::{Field, MarkId, MarksStore, Op, Rule};
 use crate::scan::FileEntry;
 use crate::snapshot::{ClassHints, Snapshot};
-use crate::traits::{Category, Class, Traits};
+use crate::traits::{Category, Class, Measure, Traits};
 
 /// The day the synthetic library is looked at, in days since 1970.
 const TODAY: u32 = 20_000;
@@ -111,8 +111,9 @@ impl Synthetic {
                     primary_script: if scripts & 1 << 26 != 0 && rng.chance(50) { 1 << 26 } else { 1 },
                     auto_tags: class_bit | extra | if variable { 1 << 8 } else { 0 } | if *italic { 1 << 9 } else { 0 },
                     scripts,
-                    contrast: None,
-                    x_height: None,
+                    // Every seventh family has nothing to measure its contrast and x-height on.
+                    contrast: (family_no % 7 != 0).then_some(1.0 + (family_no % 6) as f32),
+                    x_height: (family_no % 7 != 0).then_some(0.38 + 0.04 * (family_no % 6) as f32),
                     width_ratio: 1.0,
                     weight: *weight as u16,
                     italic: *italic,
@@ -226,7 +227,7 @@ fn random_rule(rng: &mut Rng, marks: &MarksStore) -> Rule {
         Field::Activation => rng.pick(&["active", "Partly-Active", "inactive", "waiting", "installed", "asleep"]).to_string(),
         Field::Category => rng.pick(&["sans", "Emoji", "maths", "fancy"]).to_string(),
         Field::PrimaryScript => rng.pick(&["Latn", "hani", "Xxxx"]).to_string(),
-        Field::Other(_) => String::new(),
+        Field::Other(_) | Field::Weight | Field::Width | Field::XHeight | Field::Contrast => String::new(),
     };
     Rule { field, op: rng.pick(&ops).clone(), value }
 }
@@ -380,6 +381,36 @@ fn a_class_hint_changes_only_the_family_it_names() {
             assert_eq!((now.category, now.primary_script), (was.category, was.primary_script));
         }
     }
+}
+
+#[test]
+fn a_look_range_keeps_the_families_on_its_steps_and_a_rule_on_the_measure_finds_the_same() {
+    let library = Synthetic::new(300, 3);
+    let mut marks = MarksStore::in_memory();
+    let snapshot = library.snapshot(1, |_| true);
+    let mut engine = new_engine();
+    let measure = Measure::Contrast;
+    let high = measure.step_of_id("high").unwrap();
+    let step = |i: usize| snapshot.families[i].look.as_ref().and_then(|look| measure.step(look));
+    let unknown = (0..snapshot.families.len()).filter(|&i| step(i).is_none()).count();
+    assert!(unknown > 0, "some families have no contrast to measure");
+
+    let mut request = Request { looks: vec![LookRange { measure, from: measure.top(), to: high }], ..Request::default() };
+    let found = engine.results(&snapshot, &marks, &request);
+    let expected: Vec<u32> = (0..snapshot.families.len()).filter(|&i| step(i).is_some_and(|s| s >= high)).map(|i| i as u32).collect();
+    assert!(!expected.is_empty() && expected.len() < snapshot.families.len() - unknown);
+    assert_eq!(found.indices(), expected, "the range keeps the families on its steps and no unmeasured one");
+    let counts = engine.facet_counts(&snapshot, &marks, &request).look(measure);
+    assert_eq!(counts.unknown as usize, unknown, "the unmeasured families are counted apart");
+    assert_eq!(counts.shown(&request.looks[0]) as usize, expected.len(), "the range's count is what it shows");
+
+    request.looks = vec![LookRange::any(measure)];
+    assert_eq!(engine.results(&snapshot, &marks, &request).len(), snapshot.families.len(), "a range over every step keeps every family");
+
+    let rule = Rule { field: Field::Contrast, op: Op::After, value: "medium".into() };
+    let filter = marks.create_filter("High contrast", true, vec![rule]).unwrap();
+    let by_rule = engine.results(&snapshot, &marks, &Request { view: View::SmartFilter(filter), ..Request::default() });
+    assert_eq!(by_rule.indices(), expected, "a rule above medium finds what the range from high up finds");
 }
 
 #[test]

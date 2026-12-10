@@ -879,6 +879,50 @@ craft::ui::words! {
         startup_unavailable: "fontLibrary.startupUnavailable" = "This installation of FontCraft can't start at sign-in.";
         /// `{error}` why the system refused the change.
         startup_failed: template "fontLibrary.startupFailed" = "Start at sign-in couldn't be changed: {error}";
+        // Task f-look, the filter column's Look section: its measures, their steps lowest first,
+        // a range, a chip and the families a measure can't be read on.
+        look_filter: "fontLibrary.lookFilter" = "Look";
+        measure_weight: "fontLibrary.measureWeight" = "Weight";
+        measure_width: "fontLibrary.measureWidth" = "Width";
+        measure_x_height: "fontLibrary.measureXHeight" = "x-height";
+        measure_contrast: "fontLibrary.measureContrast" = "Contrast";
+        look_any: "fontLibrary.lookAny" = "Any";
+        weight_thin: "fontLibrary.weightThin" = "Thin";
+        weight_extra_light: "fontLibrary.weightExtraLight" = "Extra Light";
+        weight_light: "fontLibrary.weightLight" = "Light";
+        weight_regular: "fontLibrary.weightRegular" = "Regular";
+        weight_medium: "fontLibrary.weightMedium" = "Medium";
+        weight_semibold: "fontLibrary.weightSemibold" = "Semibold";
+        weight_bold: "fontLibrary.weightBold" = "Bold";
+        weight_extra_bold: "fontLibrary.weightExtraBold" = "Extra Bold";
+        weight_black: "fontLibrary.weightBlack" = "Black";
+        width_ultra_condensed: "fontLibrary.widthUltraCondensed" = "Ultra Condensed";
+        width_extra_condensed: "fontLibrary.widthExtraCondensed" = "Extra Condensed";
+        width_condensed: "fontLibrary.widthCondensed" = "Condensed";
+        width_semi_condensed: "fontLibrary.widthSemiCondensed" = "Semi Condensed";
+        width_normal: "fontLibrary.widthNormal" = "Normal";
+        width_semi_expanded: "fontLibrary.widthSemiExpanded" = "Semi Expanded";
+        width_expanded: "fontLibrary.widthExpanded" = "Expanded";
+        width_extra_expanded: "fontLibrary.widthExtraExpanded" = "Extra Expanded";
+        width_ultra_expanded: "fontLibrary.widthUltraExpanded" = "Ultra Expanded";
+        size_very_small: "fontLibrary.sizeVerySmall" = "Very small";
+        size_small: "fontLibrary.sizeSmall" = "Small";
+        size_medium: "fontLibrary.sizeMedium" = "Medium";
+        size_large: "fontLibrary.sizeLarge" = "Large";
+        size_very_large: "fontLibrary.sizeVeryLarge" = "Very large";
+        contrast_monoline: "fontLibrary.contrastMonoline" = "Monoline";
+        contrast_low: "fontLibrary.contrastLow" = "Low";
+        contrast_medium: "fontLibrary.contrastMedium" = "Medium";
+        contrast_high: "fontLibrary.contrastHigh" = "High";
+        contrast_very_high: "fontLibrary.contrastVeryHigh" = "Very high";
+        /// `{from}` and `{to}` two steps of a measure, lowest first ("Bold to Black").
+        look_range: template "fontLibrary.lookRange" = "{from} to {to}";
+        /// `{measure}` a measure's name, `{range}` its steps ("Weight: Bold to Black").
+        look_chip: template "fontLibrary.lookChip" = "{measure}: {range}";
+        look_unknown: count "fontLibrary.lookUnknown" = "{n} font can't be measured" | "{n} fonts can't be measured";
+        /// A smart-filter rule on a measure of the look: "Weight is below Bold".
+        smart_op_below: "fontLibrary.smartOpBelow" = "is below";
+        smart_op_above: "fontLibrary.smartOpAbove" = "is above";
     }
 }
 
