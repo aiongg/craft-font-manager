@@ -118,8 +118,13 @@ pub enum Action {
     Import { paths: Vec<PathBuf>, mark: Option<marks_ui::Mark> },
     /// Ask for font files to import with the file picker.
     PickImport,
+<<<<<<< HEAD
     /// Open the Clean Font Caches dialog.
     CleanCaches,
+=======
+    /// Put back the files of the last move to the Trash.
+    UndoTrash,
+>>>>>>> be57fe4 (Undo Move to Trash: record where each moved file went in the trash and put the files of the last move back into their folders, from the done notice's Undo or Edit > Undo Move to Trash; the record outlasts the session)
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -263,11 +268,15 @@ impl Library {
     pub fn new(ctx: &Context, language: &str, settings: SharedSettings<Prefs>) -> Self {
         let place = prefs::data_place();
         let setup = activation::Setup::for_app(&place);
-        let (marks, cache) = match place {
-            DataPlace::Nowhere => (MarksStore::in_memory(), None),
-            DataPlace::At { library, cache } => (MarksStore::open(library), cache),
+        let (marks, cache, record) = match place {
+            DataPlace::Nowhere => (MarksStore::in_memory(), None, None),
+            DataPlace::At { library, cache } => (MarksStore::open(library.clone()), cache, Some(library.join(trash::RECORD_FILE))),
         };
-        Library::with_marks(ctx, language, marks, cache, setup, settings)
+        let mut opened = Library::with_marks(ctx, language, marks, cache, setup, settings);
+        if let Some(file) = record {
+            opened.trash.keep_record(file);
+        }
+        opened
     }
 
     /// The library over the user data `marks`, its index cached in the folder `cache`, with
@@ -627,7 +636,11 @@ impl Library {
                         self.pick = Some((host.files().pick(request), PickFor::Import));
                     }
                 }
+<<<<<<< HEAD
                 Action::CleanCaches => caches::open(self, dialogs),
+=======
+                Action::UndoTrash => trash::undo(self, dialogs, words, format),
+>>>>>>> be57fe4 (Undo Move to Trash: record where each moved file went in the trash and put the files of the last move back into their folders, from the done notice's Undo or Edit > Undo Move to Trash; the record outlasts the session)
             }
         }
         // Again, so a batch asked for in this pass starts in it.

@@ -2681,9 +2681,15 @@ struct RecordedTrash {
 }
 
 impl super::trash::Trasher for RecordedTrash {
-    fn trash(&self, path: &std::path::Path) -> Result<(), String> {
-        self.moved.lock().expect("the record is open").push((path.to_path_buf(), self.fake.registered().len()));
-        Ok(())
+    fn trash(&self, paths: &[PathBuf]) -> Vec<Result<Option<super::trash::Trashed>, String>> {
+        let mut moved = self.moved.lock().expect("the record is open");
+        paths
+            .iter()
+            .map(|path| {
+                moved.push((path.clone(), self.fake.registered().len()));
+                Ok(None)
+            })
+            .collect()
     }
 }
 
@@ -2980,9 +2986,9 @@ fn turning_off_grouping_lists_each_style_of_a_family_by_name_and_turning_it_on_b
 struct PathTrash(std::sync::Mutex<Vec<PathBuf>>);
 
 impl super::trash::Trasher for PathTrash {
-    fn trash(&self, path: &std::path::Path) -> Result<(), String> {
-        self.0.lock().expect("the record is open").push(path.to_path_buf());
-        Ok(())
+    fn trash(&self, paths: &[PathBuf]) -> Vec<Result<Option<super::trash::Trashed>, String>> {
+        self.0.lock().expect("the record is open").extend(paths.iter().cloned());
+        paths.iter().map(|_| Ok(None)).collect()
     }
 }
 
@@ -3023,4 +3029,52 @@ fn clean_font_caches_moves_the_ticked_caches_to_the_trash_and_leaves_an_open_app
     assert_eq!(*trash.0.lock().expect("open"), [quark], "the ticked cache goes, the open app's stays");
     assert!(on_screen(&fx, done), "the report says what went: {:?}", seen(&fx));
     assert!(on_screen(&fx, "Each app builds its font list again the next time it starts."));
+}
+
+/// A trash that is a folder: files move into it under their own names.
+struct FolderTrash(PathBuf);
+
+impl super::trash::Trasher for FolderTrash {
+    fn trash(&self, paths: &[PathBuf]) -> Vec<Result<Option<super::trash::Trashed>, String>> {
+        let one = |from: &PathBuf| {
+            let at = self.0.join(from.file_name().expect("a file name"));
+            std::fs::rename(from, &at).map_err(|e| e.to_string())?;
+            Ok(Some(super::trash::Trashed { from: from.clone(), at, info: None }))
+        };
+        paths.iter().map(one).collect()
+    }
+}
+
+#[test]
+fn undo_puts_the_files_moved_to_the_trash_back_into_their_folder_beside_a_file_in_the_way() {
+    let (fonts, ledger, bin) = (temp_folder("undo-trash"), temp_folder("undo-trash-ledger"), temp_folder("undo-trash-bin"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    shared.borrow_mut().as_mut().expect("open").set_trasher(Arc::new(FolderTrash(bin.0.clone())));
+    let undoable = |shared: &Shared| {
+        let mut commands = Commands::default();
+        commands.update(shared.borrow().as_ref().expect("open"), &LibraryWords::default());
+        commands.states().get(&LibraryCommand::UndoTrash.into()).is_some_and(CommandState::is_enabled)
+    };
+    assert!(!undoable(&shared), "nothing to take back yet");
+
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        library.ask(Action::AskTrash(vec![hack]));
+    }
+    fx.settle();
+    let confirm = fx.by_label("Move to Trash").expect("the prompt's button");
+    fx.click(&confirm).settle();
+    let file = fonts.0.join("Hack-Regular.ttf");
+    settle_until(&mut fx, |fx| !file.exists() && fx.by_label("Undo").is_some());
+    assert!(bin.0.join("Hack-Regular.ttf").is_file(), "the file went to the trash");
+    assert!(undoable(&shared), "Edit offers Undo Move to Trash");
+
+    std::fs::write(&file, "in the way").expect("a file takes the old name");
+    let undo = fx.by_label("Undo").expect("the notice offers Undo");
+    fx.click(&undo).settle();
+    assert_eq!(std::fs::read(fonts.0.join("Hack-Regular 2.ttf")).expect("the font is back beside the file in the way"), HACK_REGULAR);
+    assert!(!bin.0.join("Hack-Regular.ttf").exists(), "the trash let go of it");
+    assert!(fx.by_label("Undo").is_none() && !undoable(&shared), "the move is taken back once");
 }

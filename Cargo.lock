@@ -1402,6 +1402,7 @@ version = "0.1.0"
 dependencies = [
  "objc2-core-foundation",
  "objc2-core-text",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -2903,6 +2904,7 @@ dependencies = [
  "craft",
  "craft-font-activation",
  "craft-font-library",
+ "craft-font-os-macos-shim",
  "craft-fonts-build",
  "craft-i18n-build",
  "eframe",

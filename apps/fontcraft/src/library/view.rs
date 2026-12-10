@@ -86,6 +86,7 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     super::activation_ui::notices(ui, library, words);
     super::export::notices(ui, library, words);
     super::import::notice(ui, library);
+    super::trash::notices(ui, library, words);
     if library.marks().read_only().is_some() {
         let out = Notice::new(Tone::Warn, words.read_only_text.clone())
             .layout(NoticeLayout::Bar)

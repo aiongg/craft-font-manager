@@ -620,9 +620,10 @@ fn clean(trasher: &dyn Trasher, picked: Vec<Found>) -> Cleaned {
     let mut cleaned = Cleaned { apps: Vec::new(), stayed: Vec::new() };
     for found in picked {
         let mut moved = false;
-        for path in found.paths {
-            match trasher.trash(&path) {
-                Ok(()) => moved = true,
+        let results = trasher.trash(&found.paths);
+        for (path, result) in found.paths.into_iter().zip(results) {
+            match result {
+                Ok(_) => moved = true,
                 Err(why) => cleaned.stayed.push((path, why)),
             }
         }

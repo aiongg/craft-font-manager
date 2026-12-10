@@ -226,6 +226,9 @@ pub enum LibraryCommand {
     /// Open the dialog that moves other apps' font caches to the Trash.
     #[command(label = "Clean Font Caches…", icon = "trash")]
     CleanFontCaches,
+    /// Put the files of the last move to the Trash back into their folders.
+    #[command(label = "Undo Move to Trash", icon = "undo")]
+    UndoTrash,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -282,6 +285,8 @@ struct StatesKey {
     /// The selected families have files in the library's folders, which can go to the Trash.
     trashable: bool,
     duplicated: bool,
+    /// Undo has a move to the Trash to take back.
+    undo_trash: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -355,6 +360,7 @@ impl Commands {
             exporting: library.exports.busy(),
             trashable: library.selection.items.iter().any(|key| library.snapshot.family(key).is_some_and(|family| family.in_library())),
             duplicated: library.snapshot.duplicated > 0,
+            undo_trash: library.trash.undoable(),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -442,6 +448,7 @@ impl Commands {
             };
             states.set(LibraryCommand::MoveToTrash, trash);
             states.set(LibraryCommand::ResolveDuplicates, CommandState::new().enabled(key.duplicated));
+            states.set(LibraryCommand::UndoTrash, CommandState::new().enabled(key.undo_trash));
         });
     }
 }
@@ -617,6 +624,7 @@ impl Library {
             LibraryCommand::ResolveDuplicates => self.place = Place::Library(View::NeedsAttention),
             LibraryCommand::ImportFonts => self.ask(Action::PickImport),
             LibraryCommand::CleanFontCaches => self.ask(Action::CleanCaches),
+            LibraryCommand::UndoTrash => self.ask(Action::UndoTrash),
         }
     }
 }

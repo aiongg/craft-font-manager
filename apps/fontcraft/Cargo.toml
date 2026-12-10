@@ -49,10 +49,18 @@ craft-font-library = { path = "../../crates/library" }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 log = { workspace = true }
 serde = { workspace = true }
+# The record of the files moved to the Trash, which Undo puts back.
+serde_json = "1"
 # The Glyphs tab's character maps and glyph names.
 skrifa = { workspace = true }
-# Move to Trash: the Recycle Bin through IFileOperation on Windows, NSFileManager on macOS, the
-# freedesktop trash elsewhere (MIT).
+
+# Move to Trash: the file manager's call, which says where the file went in the Trash.
+[target.'cfg(target_os = "macos")'.dependencies]
+craft-font-os-macos-shim = { path = "../../crates/os-macos" }
+
+# Move to Trash: the Recycle Bin through IFileOperation on Windows, the freedesktop trash
+# elsewhere (MIT).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 trash = "5.4"
 # Clean Font Caches: which apps are open, read from the system's process list in this process
 # (MIT; the version craft-platform pins).
@@ -66,7 +74,6 @@ winreg = "0.55"
 # The headless window of the flow test, and WOFF2 files made for it.
 craft = { workspace = true, features = ["screen-testing", "font-subset"] }
 epaint_default_fonts = "0.37"
-serde_json = "1"
 
 [build-dependencies]
 craft-fonts-build = { workspace = true, features = ["subset"] }
