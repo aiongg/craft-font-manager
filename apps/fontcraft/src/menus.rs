@@ -125,6 +125,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::NewTag),
         library(LibraryCommand::NewSmartFilter),
         library(LibraryCommand::SaveSearch),
+        library(LibraryCommand::EditRules),
         Node::Separator,
     ];
     if !mac {
@@ -140,7 +141,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Separator,
     ];
     edit.extend([EditCommands::Cut, EditCommands::Copy, EditCommands::Paste, EditCommands::SelectAll].map(|command| item(command.into())));
-    edit.extend([Node::Separator, library(LibraryCommand::Find), library(LibraryCommand::RenamePlace)]);
+    edit.extend([Node::Separator, library(LibraryCommand::Find), library(LibraryCommand::ClearSearch), library(LibraryCommand::RenamePlace)]);
     if mac {
         edit.push(tagged(LibraryCommand::Settings.into(), ItemRole::Settings));
     }
@@ -161,6 +162,8 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::ResetPreview),
     ];
     let fonts = vec![
+        library(LibraryCommand::BrowseFreeFonts),
+        Node::Separator,
         library(LibraryCommand::Activate),
         library(LibraryCommand::Deactivate),
         library(LibraryCommand::ToggleFavourite),
