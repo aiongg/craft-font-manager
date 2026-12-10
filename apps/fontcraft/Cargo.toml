@@ -43,6 +43,8 @@ eframe = { workspace = true, features = ["accesskit"] }
 env_logger = { workspace = true }
 craft-font-activation = { path = "../../crates/activation" }
 craft-font-library = { path = "../../crates/library" }
+# The compressed Unicode character names.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 log = { workspace = true }
 serde = { workspace = true }
 # The Glyphs tab's character maps and glyph names.

@@ -19,6 +19,7 @@ use skrifa::raw::TableProvider as _;
 use skrifa::{FontRef, GlyphId, GlyphNames, MetadataProvider as _};
 
 use super::faces::{FaceLoader, MAX_FILE_BYTES};
+pub mod names;
 use crate::words::LibraryWords;
 
 /// The id of the category of glyphs no character maps.
@@ -101,7 +102,8 @@ impl GlyphFace {
     }
 
     /// The cells a search finds: the character typed, the code point written ("U+0026", "0026"),
-    /// and the glyphs whose names hold the query, ignoring case.
+    /// the characters whose Unicode names hold the query's words, and the glyphs whose names hold the
+    /// query, ignoring case.
     fn matches(&self, query: &str) -> Vec<GlyphCell> {
         let query = query.trim();
         if query.is_empty() {
@@ -114,6 +116,11 @@ impl GlyphFace {
         }
         if let Some(c) = code_point(query) {
             found.insert(c);
+        }
+        // Unicode names: every word of the query is a word of the character's name.
+        let words = names::query_words(query);
+        if !words.is_empty() && query.chars().nth(1).is_some() {
+            found.extend(self.chars.iter().map(|(c, _)| *c).filter(|c| names::matches(*c, &words)));
         }
         let mut named: HashSet<u32> = HashSet::new();
         if let Some(font) = self.font() {

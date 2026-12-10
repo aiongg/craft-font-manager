@@ -9,7 +9,7 @@ use std::sync::Arc;
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
 use craft::egui::{Ui, vec2};
 use craft::font_manager::glyphs::{CATEGORIES, GlyphCell, GlyphSource as _, GlyphsWords, ZOOM, glyph_painter};
-use craft::ui::buttons::Button;
+use craft::ui::buttons::{Button, IconButton};
 use craft::ui::contract::{
     Bind, CollectionEvent, Entry, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger, announce,
 };
@@ -24,6 +24,7 @@ use craft::ui::tile_grid::{CaptionPlace, GridZoom, PictureEdge, ThumbnailSlider,
 use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::faces::sample_face;
+use crate::library::glyphs::names;
 use crate::library::glyphs::{CategoryNames, CopyWhat, Source, Status, copy_text};
 use crate::library::preview::Preview;
 use crate::library::{Action, Library};
@@ -148,14 +149,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
             glyphs.applied.clear();
         }
     }
-    TextField::search(words.glyphs_search.clone(), Bind::bound(&mut glyphs.query))
-        .placeholder(words.glyphs_search_hint.clone())
-        .sizing(Sizing::FillWidth)
-        .show(ui);
-    if glyphs.query != glyphs.applied {
-        ui.ctx().request_repaint();
-    }
-
     let cells = glyphs.cells_of(&source, face.id);
     // The card always shows the selected cell: with none, the first cell that draws something is
     // selected, so the grid marks and announces the glyph the card shows.
@@ -168,8 +161,23 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     if !(zoom.is_finite() && ZOOM.range().contains(&zoom)) {
         zoom = ZOOM.default_value();
     }
-    count_and_zoom(ui, words, &cells, &mut zoom);
+    let mut folded = library.settings.lock().get().glyphs.tools_folded;
+    let was_folded = folded;
+    count_and_zoom(ui, words, &cells, &mut zoom, &mut folded);
     glyphs.settings.zoom = zoom as f32;
+    if folded != was_folded {
+        library.settings.lock().update(|all| all.glyphs.tools_folded = folded);
+    }
+    // The search and the card sit under the toggle, so folding them moves only the grid.
+    if !folded {
+        TextField::search(words.glyphs_search.clone(), Bind::bound(&mut glyphs.query))
+            .placeholder(words.glyphs_search_hint.clone())
+            .sizing(Sizing::FillWidth)
+            .show(ui);
+    }
+    if glyphs.query != glyphs.applied {
+        ui.ctx().request_repaint();
+    }
 
     let family_name = family.name.to_string();
     let shown = Shown { source: &source, family: &family_name, style: &shown_style };
@@ -179,7 +187,9 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let mut out = GridOut::default();
     let mut copied: Option<String> = None;
     let card_cell = |glyphs: &crate::library::glyphs::Glyphs| glyphs.selection.lead.and_then(|at| cells.get(at)).copied();
-    if wide {
+    if folded {
+        out = grid(ui, words, &shown, &cells, &mut glyphs.selection, zoom);
+    } else if wide {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(vec2(room.x - CARD_WIDTH - gap.x, room.y), |ui| {
                 out = grid(ui, words, &shown, &cells, &mut glyphs.selection, zoom);
@@ -243,7 +253,7 @@ fn controls(ui: &mut Ui, words: &LibraryWords, source: &Source, styles: &[String
 }
 
 /// How many characters and glyphs are shown, and the cell size.
-fn count_and_zoom(ui: &mut Ui, words: &LibraryWords, cells: &[GlyphCell], zoom: &mut f64) {
+fn count_and_zoom(ui: &mut Ui, words: &LibraryWords, cells: &[GlyphCell], zoom: &mut f64, folded: &mut bool) {
     let env = Env::of(ui);
     let format = env.format();
     let characters = cells.iter().filter(|cell| matches!(cell, GlyphCell::Char(_))).count() as u64;
@@ -261,6 +271,10 @@ fn count_and_zoom(ui: &mut Ui, words: &LibraryWords, cells: &[GlyphCell], zoom: 
     let size = env.words::<GlyphsWords>().zoom.clone();
     // The count gives way to the size slider: it is cut at the pane's width, whole in its tooltip.
     Row::new().fill_width().show(ui, |ui, _| {
+        let (label, icon) = if *folded { (&words.glyphs_show_tools, "chevron_down") } else { (&words.glyphs_hide_tools, "chevron_up") };
+        if IconButton::new(IconId::new(icon)).label(label.clone()).show(ui).clicked() {
+            *folded = !*folded;
+        }
         Text::new(text.clone()).shade(Shade::Muted).elide(Elide::End).show(ui);
         ThumbnailSlider::new(size.clone(), Bind::bound(zoom), ZOOM).show(ui);
     });
@@ -295,8 +309,12 @@ fn grid(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cells: &[GlyphCell], s
                 _ => String::new(),
             };
             let tile = Tile::new(name).thumb(ThumbAspect::SQUARE, glyph_painter(&ctx, shown.source, shown.family, shown.style, cell));
-            match info.note {
-                Some(note) => tile.tooltip(note),
+            let tip = match cell {
+                GlyphCell::Char(c) => names::name_of(c),
+                _ => info.note,
+            };
+            match tip {
+                Some(tip) => tile.tooltip(tip),
                 None => tile,
             }
         });
@@ -343,6 +361,11 @@ fn card_body(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell, 
     });
     Stack::new().show(ui, |ui, _| {
         Text::new(code.to_owned()).show(ui);
+        if let GlyphCell::Char(c) = cell
+            && let Some(unicode) = names::name_of(c)
+        {
+            Text::new(unicode).show(ui);
+        }
         if let Some(name) = name {
             Text::new(name.to_owned()).shade(Shade::Muted).show(ui);
         }

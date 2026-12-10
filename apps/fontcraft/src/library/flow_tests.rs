@@ -2196,3 +2196,50 @@ fn the_sample_bar_runs_under_the_sidebar_and_the_families_and_stays_for_the_comp
     assert_eq!(shown.len(), 1, "the comparison has no sample field of its own");
     assert!(shown[0].top() >= sheet.bottom(), "the sample field is under the comparison");
 }
+
+#[test]
+fn folding_the_glyph_tools_hides_the_search_and_card_and_the_grid_moves_up() {
+    let (fonts, ledger) = (temp_folder("glyph-fold"), temp_folder("glyph-fold-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Glyphs);
+    settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_some());
+    let top = |fx: &Fixture| fx.visible(&fx.by_label("!, U+0021").expect("the grid lists !")).expect("in view").rect.top();
+    let before = top(&fx);
+    assert!(fx.by_label("Find a glyph").is_some() && on_screen(&fx, "U+0021"), "search and card show: {:?}", seen(&fx));
+    let button = fx.by_label("Hide glyph tools").expect("the toggle");
+    let at = fx.visible(&button).expect("the toggle is in view").rect.center();
+    fx.frame(vec![pointer::moved(at), pointer::press(at)]);
+    fx.frame(vec![pointer::release(at)]);
+    fx.settle();
+    assert!(fx.by_label("Find a glyph").is_none(), "the search is folded away: {:?}", seen(&fx));
+    assert!(!on_screen(&fx, "U+0021"), "the card is folded away: {:?}", seen(&fx));
+    assert!(fx.by_label("Show glyph tools").is_some(), "the toggle names the way back");
+    assert!(top(&fx) < before, "the grid moves up");
+    assert!(prefs.lock().get().glyphs.tools_folded, "the choice is kept");
+}
+
+#[test]
+fn searching_a_character_name_finds_the_character() {
+    let (fonts, ledger) = (temp_folder("glyph-name"), temp_folder("glyph-name-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Glyphs);
+    settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_some());
+    shared.borrow_mut().as_mut().expect("open").glyphs.query = "Ampersand".to_owned();
+    settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_none());
+    assert!(fx.by_label("&, U+0026").is_some(), "the ampersand is listed: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "AMPERSAND"), "the card shows the Unicode name: {:?}", seen(&fx));
+}
