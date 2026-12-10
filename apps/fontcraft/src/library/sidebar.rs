@@ -277,6 +277,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         // A library folder's name is the app's setting, so it can be renamed while the user data
         // is read only.
         let roots: Vec<&Path> = library.folder_tree().iter().filter(|node| node.depth == 0).map(|node| node.path.as_path()).collect();
+        let standard = library.standard_folder();
         let out = List::new(words.places.clone())
             .id(marks_ui::sidebar_list())
             .tree(true)
@@ -327,6 +328,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 } else if let Some(count) = entry.count {
                     row = row.trailing(format.integer(count as u64));
                 }
+                if let Row::View(View::Folder(path)) = key
+                    && standard.as_ref() == Some(path)
+                {
+                    row = row.trailing_icon(IconSpec::from(IconId::new("star_filled")), words.standard_folder_mark.clone());
+                }
                 row
             });
         for event in &out.events {
@@ -367,10 +373,15 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             Some(Row::View(View::Folder(path))) => {
                 let target = Target::View(View::Folder(path.clone()));
                 let root = root_id(library, path);
+                let standard = library.standard_folder().as_ref() == Some(path);
                 Menu::context(words.folder_menu.clone(), &out.response).show(ui, |ui, _| {
                     activation_items(ui, library, &words, target.clone());
+                    Divider::horizontal().show(ui);
+                    let label = if standard { &words.stop_using_as_standard } else { &words.use_as_standard };
+                    if MenuItem::new(label.clone()).show(ui).ran {
+                        library.set_standard_folder((!standard).then(|| path.clone()));
+                    }
                     if let Some(id) = root {
-                        Divider::horizontal().show(ui);
                         if MenuItem::new(words.rename.clone()).show(ui).ran {
                             request_rename(ui.ctx(), marks_ui::sidebar_list(), &Row::View(View::Folder(path.clone())));
                         }

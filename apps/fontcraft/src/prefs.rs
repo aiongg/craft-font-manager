@@ -55,6 +55,9 @@ pub struct Prefs {
 pub struct GlyphsPrefs {
     /// The search field and the card of the focused glyph are folded away, so the grid has the room.
     pub tools_folded: bool,
+    // Task f-libset.
+    /// What the library reads from its folders and the system, and its standard folder.
+    pub library: LibraryPrefs,
 }
 
 /// The library folders: `[folders]`.
@@ -482,6 +485,25 @@ pub struct FirstRunPrefs {
     /// The notice was closed, or the user added a folder or opened the free fonts; it never shows
     /// again.
     pub done: bool,
+}
+
+// Task f-libset.
+/// What the library reads, and where imported fonts go: `[library]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryPrefs {
+    /// Files and folders whose names start with a dot are read from the library's folders.
+    pub show_hidden: bool,
+    /// The fonts installed on the system show beside the library's own.
+    pub show_system: bool,
+    /// The folder imported fonts are copied into.
+    pub standard_folder: Option<PathBuf>,
+}
+
+impl Default for LibraryPrefs {
+    fn default() -> Self {
+        LibraryPrefs { show_hidden: false, show_system: true, standard_folder: None }
+    }
 }
 
 #[cfg(test)]

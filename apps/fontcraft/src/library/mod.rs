@@ -43,8 +43,8 @@ use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::{Folder, Format};
 use craft::settings::{SaveStatus, SharedSettings};
 use craft_font_library::{
-    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, QueryEngine, Request, Snapshot,
-    Source, Status, View,
+    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, Origin, QueryEngine, Request,
+    Snapshot, Source, Status, View,
 };
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
@@ -80,6 +80,8 @@ pub enum Place {
 pub enum Action {
     /// Ask for a folder with the folder picker.
     PickFolder,
+    /// Ask for the standard folder with the folder picker.
+    PickStandardFolder,
     /// Add these folders.
     AddFolders(Vec<PathBuf>),
     /// Ask whether to remove the library folder, then remove it.
@@ -128,6 +130,15 @@ pub enum Why {
     BackupUnusable,
     /// The system's message.
     Other(String),
+}
+
+/// What a folder picked with the picker becomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickFor {
+    /// A library folder.
+    Library,
+    /// The standard folder, added to the library unless it is in it.
+    Standard,
 }
 
 /// What a drag of library families carries: the faces of the dragged families, in order.
@@ -182,7 +193,7 @@ pub struct Library {
     actions: Vec<Action>,
     /// Repaints the window when an action changed what the views showed this pass.
     repaint: Context,
-    pick: Option<PickId>,
+    pick: Option<(PickId, PickFor)>,
     problem: Option<Problem>,
     /// Whether the window had the focus last frame.
     focused: bool,
@@ -190,6 +201,11 @@ pub struct Library {
     pub(crate) activation: activation::Activation,
     /// The fonts installed on the system, which the service lists beside the library's.
     installed: activation::InstalledFonts,
+    /// The installed files as last listed, the system's included, so a change of `show_system`
+    /// sends the list again.
+    installed_files: Option<Vec<(PathBuf, Origin)>>,
+    /// The fonts installed on the system show beside the library's own.
+    show_system: bool,
     /// Where each family comes from, by name, and the collections web downloads came from.
     pub(crate) sources: sources::Sources,
     /// What the activation command a context menu ran acts on.
@@ -236,7 +252,9 @@ impl Library {
     ) -> Self {
         let roots = roots_of(&marks);
         let wake = ctx.clone();
-        let service = LibraryService::start(roots, Options { cache, ..Options::default() }, Arc::new(move || wake.request_repaint()));
+        let read = settings.lock().get().library.clone();
+        let options = Options { cache, show_hidden: read.show_hidden, ..Options::default() };
+        let service = LibraryService::start(roots, options, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
         let installed = setup.installed_fonts();
         let sources = sources::Sources::new(setup.store_dir());
@@ -284,6 +302,8 @@ impl Library {
             focused: true,
             activation,
             installed,
+            installed_files: None,
+            show_system: read.show_system,
             sources,
             menu_target: None,
             activation_ui: activation_ui::State::default(),
@@ -420,7 +440,8 @@ impl Library {
         }
         let roots = roots_of(&self.marks);
         if let Some(files) = self.installed.changed(&roots) {
-            self.service.set_installed(files);
+            self.service.set_installed(self.shown_installed(&files));
+            self.installed_files = Some(files);
         } else if !self.installed.ready() {
             // Nothing wakes the window when the catalog's first scan ends.
             let wait = if self.installed.since().elapsed() < INSTALLED_QUICK { INSTALLED_WAIT.0 } else { INSTALLED_WAIT.1 };
@@ -481,12 +502,17 @@ impl Library {
     /// Carries out what the sidebar and the body asked for this pass, with the Host's file
     /// service and the window's dialogs, and reads the answers of earlier asks.
     pub fn act(&mut self, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, format: &Format) {
-        if let Some(id) = self.pick
+        if let Some((id, purpose)) = self.pick
             && let Some(picked) = host.files().take_answer(id)
         {
             self.pick = None;
             match picked {
-                Picked::Paths(paths) => self.add_folders(paths),
+                Picked::Paths(paths) if purpose == PickFor::Library => self.add_folders(paths),
+                Picked::Paths(paths) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        self.choose_standard_folder(path);
+                    }
+                }
                 Picked::Cancelled => {}
                 other => log::warn!("folder picker: {other:?}"),
             }
@@ -505,10 +531,14 @@ impl Library {
         }
         for action in actions {
             match action {
-                Action::PickFolder => {
+                Action::PickFolder | Action::PickStandardFolder => {
                     if self.pick.is_none() {
-                        let request = PickRequest::folder(PICK_PURPOSE).title(words.pick_folder.as_str());
-                        self.pick = Some(host.files().pick(request));
+                        let (purpose, title) = match action {
+                            Action::PickFolder => (PickFor::Library, &words.pick_folder),
+                            _ => (PickFor::Standard, &words.pick_standard_folder),
+                        };
+                        let request = PickRequest::folder(PICK_PURPOSE).title(title.as_str());
+                        self.pick = Some((host.files().pick(request), purpose));
                     }
                 }
                 Action::AddFolders(paths) => self.add_folders(paths),
@@ -563,10 +593,75 @@ impl Library {
                 {
                     self.place = Place::Library(View::All);
                 }
+                if self.standard_folder().is_some_and(|standard| !self.in_library(&standard)) {
+                    self.set_standard_folder(None);
+                }
                 self.service.set_roots(roots_of(&self.marks));
             }
             Err(e) => self.problem = Some(Problem::Change(describe(&e))),
         }
+    }
+
+    /// Whether `path` is a library folder or in one.
+    fn in_library(&self, path: &Path) -> bool {
+        self.marks.data().folders.iter().any(|f| path.starts_with(&f.path))
+    }
+
+    /// The folder imported fonts are copied into, when one is chosen.
+    pub(crate) fn standard_folder(&self) -> Option<PathBuf> {
+        self.settings.lock().get().library.standard_folder.clone()
+    }
+
+    /// Makes `folder` the standard folder; `None` leaves none.
+    pub(crate) fn set_standard_folder(&mut self, folder: Option<PathBuf>) {
+        let mut settings = self.settings.lock();
+        if settings.get().library.standard_folder != folder {
+            settings.update(|prefs| prefs.library.standard_folder = folder);
+        }
+    }
+
+    /// Makes the picked `folder` the standard folder, adding it to the library first unless it is
+    /// in it, so the fonts copied there show.
+    fn choose_standard_folder(&mut self, folder: PathBuf) {
+        if !self.in_library(&folder) {
+            self.add_folders(vec![folder.clone()]);
+            if !self.in_library(&folder) {
+                return;
+            }
+        }
+        self.set_standard_folder(Some(folder));
+    }
+
+    /// Whether hidden files and folders are read from the library's folders: saved, then every
+    /// folder is walked again.
+    pub(crate) fn set_show_hidden(&mut self, show: bool) {
+        let mut settings = self.settings.lock();
+        if settings.get().library.show_hidden != show {
+            settings.update(|prefs| prefs.library.show_hidden = show);
+        }
+        self.service.set_show_hidden(show);
+    }
+
+    /// Whether the fonts installed on the system show beside the library's own: saved, then the
+    /// installed files are listed to the service again.
+    pub(crate) fn set_show_system(&mut self, show: bool) {
+        let mut settings = self.settings.lock();
+        if settings.get().library.show_system != show {
+            settings.update(|prefs| prefs.library.show_system = show);
+        }
+        drop(settings);
+        if self.show_system == show {
+            return;
+        }
+        self.show_system = show;
+        if let Some(files) = &self.installed_files {
+            self.service.set_installed(self.shown_installed(files));
+        }
+    }
+
+    /// The installed `files` the library lists: the system's only while they show.
+    fn shown_installed(&self, files: &[(PathBuf, Origin)]) -> Vec<(PathBuf, Origin)> {
+        files.iter().filter(|(_, origin)| self.show_system || *origin != Origin::System).cloned().collect()
     }
 
     fn recover(&mut self, recovery: fn(&mut MarksStore) -> Result<(), MarksError>) {

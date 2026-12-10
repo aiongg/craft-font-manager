@@ -2279,3 +2279,73 @@ fn show_in_folder_in_a_family_s_menu_asks_the_file_manager_for_that_family_s_fil
     let held = shared.borrow();
     assert!(matches!(held.as_ref().expect("open").problem(), Some(Problem::FileMissing(_))), "the window says the file is gone");
 }
+
+// Task f-libset.
+/// Opens the settings window on the page named `name`: the smallest control of that name, since
+/// the window's panes may share it.
+fn open_settings_page(fx: &mut Fixture, shared: &Shared, name: &str) {
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::Settings, FireSource::Key);
+    fx.settle();
+    fx.settle();
+    let tree = fx.tree();
+    let page = tree
+        .keys()
+        .into_iter()
+        .filter(|&key| tree.name_of(key) == Some(name))
+        .filter_map(|key| fx.target(key))
+        .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+        .unwrap_or_else(|| panic!("the {name} page is listed: {:?}", seen(fx)));
+    fx.click(&page).settle();
+}
+
+#[test]
+fn turning_on_hidden_fonts_in_settings_lists_the_fonts_of_a_dot_folder() {
+    let (fonts, ledger) = (temp_folder("dot-folder"), temp_folder("dot-folder-ledger"));
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    let dot = fonts.0.join(".kept");
+    std::fs::create_dir_all(&dot).expect("the dot-folder is made");
+    std::fs::write(dot.join("Hack-Edited.ttf"), edited(HACK_REGULAR)).expect("a font is written");
+    let listed = |library: &Library| library.folder_tree().iter().any(|node| node.path == dot);
+    shared.borrow().as_ref().expect("open").service.rescan();
+    fx.settle();
+    assert!(!listed(shared.borrow().as_ref().expect("open")), "a dot-folder is skipped by default");
+
+    open_settings_page(&mut fx, &shared, "Library");
+    let check = fx.by_label("Show hidden fonts").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
+    fx.click(&check).settle();
+    assert!(prefs.lock().get().library.show_hidden, "the choice is in the settings");
+    let started = Instant::now();
+    while !listed(shared.borrow().as_ref().expect("open")) && started.elapsed() < READ_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
+        fx.settle();
+    }
+    assert!(listed(shared.borrow().as_ref().expect("open")), "the dot-folder's font is in the library");
+}
+
+#[test]
+fn use_as_standard_folder_in_a_folder_s_menu_marks_its_row_and_the_library_page_shows_it() {
+    let (fonts, ledger) = (temp_folder("standard"), temp_folder("standard-ledger"));
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    let folder = sidebar::folder_name(&fonts.0);
+    let marked = |fx: &Fixture| {
+        let (row, _) = sidebar_row(fx, &folder).unwrap_or_else(|| panic!("the folder is in the sidebar: {:?}", seen(fx)));
+        fx.tree().description_of(row.node).is_some_and(|text| text.contains("Standard folder"))
+    };
+    assert!(!marked(&fx), "no folder is the standard one at first");
+
+    let (row, _) = sidebar_row(&fx, &folder).expect("the folder row");
+    let at = row.center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let item = menu_item(&fx, "Use as Standard Folder");
+    fx.click(&item).settle();
+    assert_eq!(prefs.lock().get().library.standard_folder.as_ref(), Some(&fonts.0), "the choice is in the settings");
+    assert!(marked(&fx), "the row says it is the standard folder");
+
+    open_settings_page(&mut fx, &shared, "Library");
+    let path = fonts.0.display().to_string();
+    assert!(fx.texts().iter().any(|painted| painted.text == path), "the Library page names the folder: {:?}", seen(&fx));
+}

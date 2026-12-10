@@ -841,6 +841,26 @@ craft::ui::words! {
         reveal_file: "fontLibrary.revealFile" = "Show in Folder";
         /// `{folder}` the folder the other copy is in.
         reveal_copy: template "fontLibrary.revealCopy" = "Show Copy in {folder}";
+        // Task f-libset, the Settings window's Library page and the standard folder in the sidebar.
+        library_folders_help: "fontLibrary.libraryFoldersHelp" = "Removing a folder leaves its files where they are.";
+        library_no_folders: "fontLibrary.libraryNoFolders" = "No folders yet.";
+        /// `{folder}` the folder's path.
+        library_remove_named: template "fontLibrary.libraryRemoveNamed" = "Remove {folder}";
+        library_show_hidden: "fontLibrary.libraryShowHidden" = "Show hidden fonts";
+        library_show_hidden_help: "fontLibrary.libraryShowHiddenHelp" = "Fonts in files and folders whose names start with a dot.";
+        library_show_system: "fontLibrary.libraryShowSystem" = "Show fonts installed on this computer";
+        library_show_system_help: "fontLibrary.libraryShowSystemHelp" = "Off leaves them out of All Fonts and the counts. The fonts in your folders still show.";
+        library_show_non_text: "fontLibrary.libraryShowNonText" = "Show symbol, maths and emoji fonts";
+        library_show_non_text_help: "fontLibrary.libraryShowNonTextHelp" = "Off keeps them out of All Fonts and Recently Added unless you pick their category in the filters.";
+        standard_folder: "fontLibrary.standardFolder" = "Standard font folder";
+        standard_folder_help: "fontLibrary.standardFolderHelp" = "Fonts you import are copied into this folder. A folder outside the library is added to it.";
+        standard_folder_none: "fontLibrary.standardFolderNone" = "None";
+        standard_folder_choose: "fontLibrary.standardFolderChoose" = "Choose…";
+        standard_folder_clear: "fontLibrary.standardFolderClear" = "Clear";
+        pick_standard_folder: "fontLibrary.pickStandardFolder" = "Choose the Standard Font Folder";
+        use_as_standard: "fontLibrary.useAsStandard" = "Use as Standard Folder";
+        stop_using_as_standard: "fontLibrary.stopUsingAsStandard" = "Stop Using as Standard Folder";
+        standard_folder_mark: "fontLibrary.standardFolderMark" = "Standard folder";
     }
 }
 
