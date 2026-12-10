@@ -296,8 +296,9 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         .column_rule(ColumnRule::Exactly(shape.columns))
         .caption(CaptionPlace::None)
         .aspect(shape.aspect);
-    // While comparing, Space adds the lead to the comparison or takes it out.
-    let grid = if comparing { grid.space(SpaceAction::Preview) } else { grid };
+    // While comparing, Space adds the lead to the comparison or takes it out; otherwise it is the
+    // Toggle Active key's.
+    let grid = grid.space(if comparing { SpaceAction::Preview } else { SpaceAction::None });
     let grid = match view.layout {
         Layout::Tiles => grid.card().card_text(CardText::Library).card_mark(CardMark::Card),
         Layout::List => grid.picture_edge(PictureEdge::Fill).row_rules(),

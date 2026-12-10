@@ -93,6 +93,7 @@ apps/fontcraft             package fontcraft, binary fontcraft
                            activation(_ui).rs, styles.rs
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/menus.rs             the menu bar: craft-menu's model over the commands, native on macOS
+  src/shortcuts.rs         Help › Keyboard Shortcuts: the window's keymap, read-only, grouped by menu
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
 crates/library             craft-font-library: the user's font library, no UI

@@ -30,16 +30,16 @@ pub enum LibraryCommand {
     #[command(label = "Find", icon = "search", default = "Cmd+F")]
     Find,
     /// Mark the selected families as favourites, or unmark them when all are.
-    #[command(label = "Toggle Favourite", icon = "star")]
+    #[command(label = "Toggle Favourite", icon = "star", default = "Cmd+D")]
     ToggleFavourite,
     /// Ask for a folder to add to the library.
-    #[command(label = "Add Folder…", icon = "new_folder")]
+    #[command(label = "Add Folder…", icon = "new_folder", default = "Cmd+O")]
     AddFolder,
     /// Make a collection and start naming it.
-    #[command(label = "New Collection", icon = "plus")]
+    #[command(label = "New Collection", icon = "plus", default = "Cmd+N")]
     NewCollection,
     /// Make a tag and start naming it.
-    #[command(label = "New Tag", icon = "plus")]
+    #[command(label = "New Tag", icon = "plus", default = "Cmd+T")]
     NewTag,
     /// Open the smart filter editor on a new filter.
     #[command(label = "New Smart Filter…", icon = "funnel")]
@@ -52,7 +52,7 @@ pub enum LibraryCommand {
     RenamePlace,
     /// Put the names of the selected families, or of the family a context menu was opened on, on
     /// the clipboard.
-    #[command(label = "Copy Family Name", icon = "copy")]
+    #[command(label = "Copy Family Name", icon = "copy", default = "Cmd+Shift+C")]
     CopyFamilyName,
     /// Show the file of the selected family, or of the family a context menu was opened on, in the
     /// system's file manager.
@@ -65,7 +65,7 @@ pub enum LibraryCommand {
     #[command(label = "Deactivate", icon = "circle", default = "Cmd+Shift+D")]
     Deactivate,
     /// Deactivate the selected families when all their faces are active, else activate them.
-    #[command(label = "Toggle Active", icon = "success")]
+    #[command(label = "Toggle Active", icon = "success", default = "Space")]
     ToggleActive,
     /// Deactivate every font the app activated.
     #[command(label = "Deactivate All Now", icon = "circle")]
@@ -115,16 +115,16 @@ pub enum LibraryCommand {
     #[command(label = "Previous Tab", icon = "chevron_left", default = "Ctrl+Shift+Tab")]
     PreviousDetailsTab,
     /// Set the sample size and the sample text back to their defaults.
-    #[command(label = "Reset Preview", icon = "reset")]
+    #[command(label = "Reset Preview", icon = "reset", default = "Cmd+0")]
     ResetPreview,
     /// Show every script, category and standing again.
     #[command(label = "Clear Filters", icon = "funnel")]
     ClearFilters,
     /// Show the families as a list.
-    #[command(label = "List", icon = "list", kind = "radio", group = "library.layout")]
+    #[command(label = "List", icon = "list", kind = "radio", group = "library.layout", default = "Cmd+1")]
     ShowList,
     /// Show the families as tiles.
-    #[command(label = "Grid", icon = "grid", kind = "radio", group = "library.layout")]
+    #[command(label = "Grid", icon = "grid", kind = "radio", group = "library.layout", default = "Cmd+2")]
     ShowTiles,
     /// Make the samples a step larger.
     #[command(label = "Bigger", icon = "zoom_in", default = "Cmd+=", default = "Cmd++")]
@@ -186,6 +186,17 @@ pub enum LibraryCommand {
     /// List the families that can't show the sample text, dimmed.
     #[command(label = "Show Them", icon = "eye")]
     ShowUnfit,
+    // Keys and folders.
+    /// Look through every library folder again now, for fonts added, changed or removed that the
+    /// system did not report.
+    #[command(label = "Rescan Folders", icon = "refresh", default = "Cmd+R", default = "F5")]
+    Rescan,
+    /// Show the samples light on dark, or dark on light again.
+    #[command(label = "Swap Colours", icon = "swap_horizontal", default = "Cmd+Shift+I")]
+    SwapColours,
+    /// List every command with its keys.
+    #[command(label = "Keyboard Shortcuts", icon = "keyboard", default = "F1")]
+    KeyboardShortcuts,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -234,6 +245,8 @@ struct StatesKey {
     smart_filter: bool,
     /// The families that can't show the sample text are listed.
     unfit_shown: bool,
+    /// The samples show light on dark.
+    inverted: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -302,6 +315,7 @@ impl Commands {
             glyph: library.glyphs.target.map(|cell| matches!(cell, GlyphCell::Char(_))),
             smart_filter: matches!(library.place, Place::Library(View::SmartFilter(_))),
             unfit_shown: library.show_unfit,
+            inverted: library.view.inverted,
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -378,6 +392,7 @@ impl Commands {
             states.set(LibraryCommand::ClearSearch, CommandState::new().enabled(key.searching));
             states.set(LibraryCommand::EditRules, writable(&words.smart_read_only).enabled(key.writable && key.smart_filter));
             states.set(LibraryCommand::ShowUnfit, CommandState::new().enabled(key.samples && !key.unfit_shown));
+            states.set(LibraryCommand::SwapColours, CommandState::new().enabled(key.samples).checked(key.inverted));
         });
     }
 }
@@ -531,6 +546,12 @@ impl Library {
                 }
             }
             LibraryCommand::ShowUnfit => self.show_unfit = true,
+            LibraryCommand::Rescan => self.rescan(),
+            LibraryCommand::SwapColours => {
+                self.view.inverted = !self.view.inverted;
+                self.save_view();
+            }
+            LibraryCommand::KeyboardShortcuts => self.ask(Action::Shortcuts),
         }
     }
 }

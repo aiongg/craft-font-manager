@@ -120,6 +120,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
     let mac = cfg!(target_os = "macos");
     let mut file = vec![
         library(LibraryCommand::AddFolder),
+        library(LibraryCommand::Rescan),
         Node::Separator,
         library(LibraryCommand::NewCollection),
         library(LibraryCommand::NewTag),
@@ -160,6 +161,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::ZoomIn),
         library(LibraryCommand::ZoomOut),
         library(LibraryCommand::ResetPreview),
+        kind(LibraryCommand::SwapColours, false),
     ];
     let fonts = vec![
         library(LibraryCommand::BrowseFreeFonts),
@@ -175,7 +177,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         library(LibraryCommand::RetryActivation),
         library(LibraryCommand::ForgetMissing),
     ];
-    let help = vec![tagged(LibraryCommand::About.into(), ItemRole::About)];
+    let help = vec![library(LibraryCommand::KeyboardShortcuts), tagged(LibraryCommand::About.into(), ItemRole::About)];
     MenuBar::new(vec![
         Menu::new(words.file_menu.as_str(), file).english("File").role(MenuRole::File),
         Menu::new(words.edit_menu.as_str(), edit).english("Edit").role(MenuRole::Edit),
@@ -183,4 +185,25 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Menu::new(words.fonts_menu.as_str(), fonts).english("Fonts"),
         Menu::new(words.help.as_str(), help).english("Help").role(MenuRole::Help),
     ])
+}
+
+/// Where each command of the menus is, as the shortcuts list groups it: the menu's title, the
+/// submenus' and the item's label, as shown. A command in two places keeps the first.
+pub(crate) fn paths(ctx: &Context, words: &LibraryWords) -> Vec<(CommandRef, Vec<String>)> {
+    fn walk(nodes: &[Node], above: &[String], paths: &mut Vec<(CommandRef, Vec<String>)>) {
+        for node in nodes {
+            match node {
+                Node::Item(item) if !paths.iter().any(|(command, _)| *command == item.command) => {
+                    paths.push((item.command.clone(), [above, std::slice::from_ref(&item.label)].concat()));
+                }
+                Node::Submenu { label, children, .. } => walk(children, &[above, std::slice::from_ref(label)].concat(), paths),
+                _ => {}
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    for menu in model(ctx, words).menus {
+        walk(&menu.children, &[menu.title], &mut paths);
+    }
+    paths
 }
