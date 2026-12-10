@@ -54,6 +54,10 @@ pub enum LibraryCommand {
     /// the clipboard.
     #[command(label = "Copy Family Name", icon = "copy")]
     CopyFamilyName,
+    /// Show the file of the selected family, or of the family a context menu was opened on, in the
+    /// system's file manager.
+    #[command(label = "Show in Folder", icon = "folder_open", default = "Cmd+Shift+R")]
+    RevealFile,
     /// Activate the selected families, or the sidebar item a context menu was opened on.
     #[command(label = "Activate", icon = "success", default = "Cmd+Shift+A")]
     Activate,
@@ -323,6 +327,7 @@ impl Commands {
             states.set(LibraryCommand::SaveSearch, writable(&words.smart_read_only).enabled(key.writable && key.searching));
             states.set(LibraryCommand::RenamePlace, CommandState::new().enabled(key.renamable && key.writable));
             states.set(LibraryCommand::CopyFamilyName, CommandState::new().enabled(key.selected));
+            states.set(LibraryCommand::RevealFile, CommandState::new().enabled(key.selected));
             // While comparing, the details pane shows the comparison and Escape leaves compare mode.
             states.set(LibraryCommand::CloseDetails, CommandState::new().enabled(key.details_shown && !key.compare.comparing && !key.region_over));
             for command in [LibraryCommand::NextDetailsTab, LibraryCommand::PreviousDetailsTab] {
@@ -445,6 +450,16 @@ impl Library {
                 let names = family_names(&self.snapshot, &keys);
                 if !names.is_empty() {
                     self.ask(Action::CopyText(names));
+                }
+            }
+            LibraryCommand::RevealFile => {
+                let menu = if source == FireSource::Menu { self.menu_target.take() } else { None };
+                let keys = match menu {
+                    Some(Target::Families(keys)) => keys,
+                    _ => self.selection.items.clone(),
+                };
+                if let Some(path) = keys.first().and_then(|key| self.reveal_target(key)) {
+                    self.ask(Action::Reveal(path));
                 }
             }
             LibraryCommand::CloseDetails if self.widened() => self.fold_back(ctx),

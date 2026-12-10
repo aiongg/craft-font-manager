@@ -835,6 +835,12 @@ craft::ui::words! {
         // Task f-glyphs: the toggle that folds away the Glyphs tab's search and card.
         glyphs_hide_tools: "fontLibrary.glyphsHideTools" = "Hide glyph tools";
         glyphs_show_tools: "fontLibrary.glyphsShowTools" = "Show glyph tools";
+        // f-reveal
+        /// `{file}` the file's path.
+        reveal_missing: template "fontLibrary.revealMissing" = "Can't show {file} in its folder: the file is gone.";
+        reveal_file: "fontLibrary.revealFile" = "Show in Folder";
+        /// `{folder}` the folder the other copy is in.
+        reveal_copy: template "fontLibrary.revealCopy" = "Show Copy in {folder}";
     }
 }
 

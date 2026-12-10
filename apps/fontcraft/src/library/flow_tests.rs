@@ -2243,3 +2243,39 @@ fn searching_a_character_name_finds_the_character() {
     assert!(fx.by_label("&, U+0026").is_some(), "the ampersand is listed: {:?}", seen(&fx));
     assert!(on_screen(&fx, "AMPERSAND"), "the card shows the Unicode name: {:?}", seen(&fx));
 }
+
+/// Records the files asked to show in a file manager.
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<Vec<PathBuf>>);
+
+impl super::reveal::Revealer for Recorded {
+    fn reveal(&self, path: &std::path::Path) {
+        self.0.lock().expect("the record is open").push(path.to_path_buf());
+    }
+}
+
+#[test]
+fn show_in_folder_in_a_family_s_menu_asks_the_file_manager_for_that_family_s_file_and_says_when_it_is_gone() {
+    let (fonts, ledger) = (temp_folder("reveal"), temp_folder("reveal-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let record = Arc::new(Recorded::default());
+    shared.borrow_mut().as_mut().expect("open").set_revealer(record.clone());
+
+    fx.advance(1.0);
+    let at = family_tile(&fx, "Hack").center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let item = menu_item(&fx, "Show in Folder");
+    fx.click(&item).settle();
+    run_fired(&mut fx, &shared);
+    fx.settle();
+    assert_eq!(*record.0.lock().expect("open"), [fonts.0.join("Hack-Regular.ttf")], "the family's file is shown");
+
+    std::fs::remove_file(fonts.0.join("Ubuntu-Light.ttf")).expect("the file is removed");
+    shared.borrow_mut().as_mut().expect("open").ask(Action::Reveal(fonts.0.join("Ubuntu-Light.ttf")));
+    fx.settle();
+    assert_eq!(record.0.lock().expect("open").len(), 1, "a missing file is not shown");
+    let held = shared.borrow();
+    assert!(matches!(held.as_ref().expect("open").problem(), Some(Problem::FileMissing(_))), "the window says the file is gone");
+}

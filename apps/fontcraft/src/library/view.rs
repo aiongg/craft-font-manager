@@ -108,6 +108,7 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
             Problem::Change(e) => words.change_failed.fill(&[("error", &why(e))]).to_string(),
             Problem::Recovery(e) => words.recovery_failed.fill(&[("error", &why(e))]).to_string(),
             Problem::ComparisonFull => super::compare::full_text(words, env.format()),
+            Problem::FileMissing(path) => words.reveal_missing.fill(&[("file", &path.display().to_string())]).to_string(),
         };
         if Notice::new(Tone::Bad, message).layout(NoticeLayout::Bar).dismiss().show(ui).dismissed {
             library.ask(Action::Dismiss);

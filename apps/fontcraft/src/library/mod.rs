@@ -19,6 +19,7 @@ mod glyphs;
 pub mod layout;
 pub mod marks_ui;
 pub mod preview;
+pub mod reveal;
 pub mod samples;
 pub mod sidebar;
 mod smart_ui;
@@ -97,6 +98,8 @@ pub enum Action {
     About,
     /// Put text on the clipboard and say so.
     CopyText(String),
+    /// Show a font file in the system's file manager.
+    Reveal(PathBuf),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -110,6 +113,8 @@ pub enum Problem {
     Recovery(Why),
     /// The comparison has no room for the families asked to join it.
     ComparisonFull,
+    /// A font file to show in its folder is gone.
+    FileMissing(PathBuf),
 }
 
 /// Why a change to the user data failed, for the notice to word.
@@ -201,6 +206,8 @@ pub struct Library {
     pub(crate) glyphs: glyphs::Glyphs,
     /// What the window's width left room for.
     room: layout::Room,
+    /// Shows font files in the system's file manager.
+    revealer: Arc<dyn reveal::Revealer>,
 }
 
 impl Library {
@@ -285,7 +292,22 @@ impl Library {
             compare,
             glyphs,
             room: layout::Room::default(),
+            revealer: Arc::new(reveal::SystemRevealer),
         }
+    }
+
+    /// Shows font files with `revealer` in place of the system's file manager.
+    #[cfg(test)]
+    pub(crate) fn set_revealer(&mut self, revealer: Arc<dyn reveal::Revealer>) {
+        self.revealer = revealer;
+    }
+
+    /// The file `Show in Folder` opens for the family `key`: the file of the face its sample is
+    /// drawn in.
+    pub(crate) fn reveal_target(&self, key: &FamilyKey) -> Option<PathBuf> {
+        let family = self.snapshot.family(key)?;
+        let face = self.snapshot.sample_face(family).or_else(|| self.snapshot.faces_of(family).first())?;
+        self.snapshot.preferred(face).map(|(file, _)| file.key.path.clone())
     }
 
     /// The collections of the index fonts are downloaded from, in its order.
@@ -502,6 +524,8 @@ impl Library {
                     let _ = dialogs.open_unless_open(HostedAbout::new(info, Credits::new(Vec::new(), Vec::new(), 0)));
                 }
                 Action::CopyText(text) => glyphs::copy(&self.repaint, words, &text),
+                Action::Reveal(path) if path.is_file() => self.revealer.reveal(&path),
+                Action::Reveal(path) => self.problem = Some(Problem::FileMissing(path)),
             }
         }
     }
