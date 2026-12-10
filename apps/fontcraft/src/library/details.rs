@@ -570,6 +570,7 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
     let mut copy = None;
     let mut reveal = None;
     let mut css = None;
+    let mut print = None;
     let mut resolve = None;
     for face in faces {
         let Some((file, scanned)) = snapshot.preferred(face) else { continue };
@@ -610,6 +611,9 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             if Button::new(words.copy_css_face.clone()).variant(Variant::GHOST).icon(IconId::new("copy")).id_salt("copy-css").show(ui).clicked() {
                 css = Some(face);
             }
+            if Button::new(words.print_button.clone()).variant(Variant::GHOST).id_salt("print").show(ui).clicked() {
+                print = Some(face.id);
+            }
             if let Some(asked) = copies(ui, library, snapshot, face, words) {
                 match asked {
                     CopyAsk::Reveal(path) => reveal = Some(path),
@@ -620,6 +624,10 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
     }
     if let Some(face) = css {
         super::export::copy_face_css(library, snapshot, face);
+    }
+    if let Some(face) = print {
+        let ask = super::print::Ask::Open { kind: super::print::Kind::Specimen, family: family.key.clone(), face: Some(face) };
+        library.ask(Action::Print(ask));
     }
     if let Some(name) = copy {
         library.ask(Action::CopyText(name));

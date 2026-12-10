@@ -23,6 +23,7 @@ mod import;
 pub mod layout;
 pub mod marks_ui;
 pub mod preview;
+pub mod print;
 pub mod reveal;
 pub mod samples;
 pub mod sidebar;
@@ -122,6 +123,8 @@ pub enum Action {
     CleanCaches,
     /// Put back the files of the last move to the Trash.
     UndoTrash,
+    /// Open the Print dialog, or save a sheet as PDF.
+    Print(print::Ask),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -256,6 +259,8 @@ pub struct Library {
     pub(crate) import: import::State,
     /// Other apps' font caches being cleaned.
     caches: caches::State,
+    /// The Print dialog's sheet and the print or save under way.
+    pub(crate) printing: print::Printing,
 }
 
 impl Library {
@@ -356,6 +361,7 @@ impl Library {
             copies: copies::State::default(),
             import: import::State::default(),
             caches: caches::State::default(),
+            printing: print::Printing::default(),
         }
     }
 
@@ -591,6 +597,7 @@ impl Library {
         activation_ui::pump(self, dialogs, words);
         compare::say(self, words, format);
         export::pump(self, host, words, format);
+        print::pump(self, host, dialogs, words);
         let actions = std::mem::take(&mut self.actions);
         if !actions.is_empty() {
             self.repaint.request_repaint();
@@ -625,6 +632,7 @@ impl Library {
                 Action::Export(ask) => export::carry_out(self, host, words, ask),
                 Action::AskTrash(keys) => trash::ask(self, dialogs, words, cancel, format, &keys),
                 Action::Import { paths, mark } => import::begin(self, words, format, paths, mark),
+                Action::Print(ask) => print::carry_out(self, host, dialogs, words, ask),
                 Action::PickImport => {
                     if self.pick.is_none() {
                         let request = PickRequest::open_many(IMPORT_PURPOSE)

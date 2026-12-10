@@ -9,6 +9,7 @@ use std::sync::Arc;
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
 use craft::egui::{Ui, vec2};
 use craft::font_manager::glyphs::{CATEGORIES, GlyphCell, GlyphSource as _, GlyphsWords, ZOOM, glyph_painter};
+use craft::theme::variant::Variant;
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::contract::{
     Bind, CollectionEvent, Entry, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger, announce,
@@ -27,6 +28,7 @@ use crate::library::faces::sample_face;
 use crate::library::glyphs::names;
 use crate::library::glyphs::{CategoryNames, CopyWhat, Source, Status, copy_text};
 use crate::library::preview::Preview;
+use crate::library::print;
 use crate::library::{Action, Library};
 use crate::words::LibraryWords;
 
@@ -136,7 +138,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let shown_style = face.style.to_string();
     let mut style = shown_style.clone();
     let mut category = glyphs.settings.category.clone();
-    controls(ui, words, &source, &styles, &mut style, &mut category);
+    let print_glyphs = controls(ui, words, &source, &styles, &mut style, &mut category);
     if style != shown_style {
         preview.face = faces.iter().find(|face| *face.style == *style).map(|face| face.id);
         glyphs.target = None;
@@ -226,13 +228,17 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     if let Some(text) = copied {
         library.ask(Action::CopyText(text));
     }
+    if print_glyphs {
+        library.ask(Action::Print(print::Ask::Open { kind: print::Kind::Glyphs, family: key.clone(), face: Some(face.id) }));
+    }
 }
 
-/// The style and the set to show.
-fn controls(ui: &mut Ui, words: &LibraryWords, source: &Source, styles: &[String], style: &mut String, category: &mut String) {
+/// The style and the set to show, and Print Glyphs…; returns whether it was pressed.
+fn controls(ui: &mut Ui, words: &LibraryWords, source: &Source, styles: &[String], style: &mut String, category: &mut String) -> bool {
     let env = Env::of(ui);
     let gw = env.words::<GlyphsWords>();
     let ids = ui.scope_id().with("glyph-controls");
+    let mut pressed = false;
     Row::new().id(ids).fill_width().wrap(true).show(ui, |ui, _| {
         Row::new().show(ui, |ui, _| {
             Text::new(words.glyphs_style.clone()).show(ui);
@@ -249,7 +255,9 @@ fn controls(ui: &mut Ui, words: &LibraryWords, source: &Source, styles: &[String
                 .collect();
             Select::new(gw.category.clone(), Bind::bound(category), &entries).id(ids.with("category")).show(ui);
         });
+        pressed = Button::new(words.print_glyphs_button.clone()).variant(Variant::GHOST).id_salt("print-glyphs").show(ui).clicked();
     });
+    pressed
 }
 
 /// How many characters and glyphs are shown, and the cell size.

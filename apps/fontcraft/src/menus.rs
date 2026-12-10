@@ -131,6 +131,8 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Separator,
         library(LibraryCommand::ExportCollection),
         Node::Separator,
+        library(LibraryCommand::PrintSpecimen),
+        Node::Separator,
     ];
     if !mac {
         file.push(library(LibraryCommand::Settings));

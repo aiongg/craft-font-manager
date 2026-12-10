@@ -50,6 +50,7 @@ codegen-units = 1
 # craft-libs' own patches that this crate graph uses, which `[patch]` applies only at the workspace
 # root: its vendored crates, and the egui and winit forks at the revisions `craft::egui_fork` names.
 [patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
 hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
 hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }
 linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "39c5e954288f5ac3bffab5106178177a589150cb" }

@@ -233,6 +233,14 @@ pub enum LibraryCommand {
     /// the status stays.
     #[command(label = "Show Sample Bar", icon = "text_cursor", default = "Cmd+Shift+B")]
     ToggleSampleBar,
+    // Task f-print.
+    /// Open the Print dialog over the specimen of the family the details pane is about, in the
+    /// style it shows.
+    #[command(label = "Print Specimen…", icon = "file", default = "Cmd+P")]
+    PrintSpecimen,
+    /// Open the Print dialog over every character of the style the details pane shows.
+    #[command(label = "Print Glyphs…", icon = "file")]
+    PrintGlyphs,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -293,6 +301,9 @@ struct StatesKey {
     undo_trash: bool,
     /// The sample bar shows its sample text and controls.
     sample_bar: bool,
+    /// A family to print, and a print or a save under way.
+    printable: bool,
+    printing: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -368,6 +379,8 @@ impl Commands {
             duplicated: library.snapshot.duplicated > 0,
             undo_trash: library.trash.undoable(),
             sample_bar: library.sample_bar_shown(),
+            printable: library.shown_lead().is_some(),
+            printing: library.printing.busy(),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -457,6 +470,9 @@ impl Commands {
             states.set(LibraryCommand::ResolveDuplicates, CommandState::new().enabled(key.duplicated));
             states.set(LibraryCommand::UndoTrash, CommandState::new().enabled(key.undo_trash));
             states.set(LibraryCommand::ToggleSampleBar, CommandState::new().enabled(key.samples).checked(key.sample_bar));
+            for command in [LibraryCommand::PrintSpecimen, LibraryCommand::PrintGlyphs] {
+                states.set(command, CommandState::new().enabled(key.printable && !key.printing));
+            }
         });
     }
 }
@@ -635,6 +651,13 @@ impl Library {
             LibraryCommand::UndoTrash => self.ask(Action::UndoTrash),
             LibraryCommand::ToggleSampleBar => {
                 self.settings.lock().update(|prefs| prefs.sample_bar.shown = !prefs.sample_bar.shown);
+            }
+            LibraryCommand::PrintSpecimen | LibraryCommand::PrintGlyphs => {
+                if let Some(family) = self.shown_lead() {
+                    let kind = if command == LibraryCommand::PrintSpecimen { super::print::Kind::Specimen } else { super::print::Kind::Glyphs };
+                    let face = self.details.preview.face;
+                    self.ask(Action::Print(super::print::Ask::Open { kind, family, face }));
+                }
             }
         }
     }
