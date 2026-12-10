@@ -35,7 +35,6 @@ use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
 use super::faces::{Sample, Shown, paint_name, sample_face};
 use super::facts_cache::Facts;
-use super::features_ui;
 use super::marks_ui::{self, Edit, Request};
 use super::preview::Preview;
 use super::{Action, Library, Place, styles, tabs};
@@ -186,7 +185,6 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         if let Some(picked) = picked_tab {
             tab = picked;
         }
-        applied_line(ui, library, &snapshot, family, &words, &mut preview);
         match tab {
             DetailsTab::Styles => styles::show(ui, library, &words, &key),
             DetailsTab::Info => info(ui, library, &snapshot, family, &words),
@@ -597,48 +595,3 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
         library.ask(Action::CopyText(name));
     }
 }
-
-/// Under the tabs, what the preview tabs apply when any of it differs from the family's default:
-/// "Bold · Features: Oldstyle figures, Set 1 · wght 650", and Reset. Nothing when none does.
-fn applied_line(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords, preview: &mut Preview) {
-    let sample = sample_face(snapshot, family);
-    let picked = preview.face.filter(|&id| sample.is_none_or(|face| face.id != id)).and_then(|id| snapshot.face(id));
-    let shown = preview.face.and_then(|id| snapshot.face(id)).or(sample);
-    let mut parts: Vec<String> = picked.map(|face| face.style.to_string()).into_iter().collect();
-    let features = features_ui::on_names(library, words, &family.key, preview);
-    if !features.is_empty() {
-        parts.push(words.applied_features.fill(&[("names", &features.join(", "))]).to_string());
-    }
-    // The axes the shown style reads with their defaults; a coordinate at its axis's default
-    // changes nothing.
-    let axes = match shown.map(|face| library.facts.get(snapshot, face)) {
-        Some(Facts::Ready(facts)) => facts.axes.clone(),
-        _ => Vec::new(),
-    };
-    let env = Env::of(ui);
-    let format = env.format();
-    for (tag, &value) in &preview.coords {
-        let default = axes.iter().find(|axis| axis.tag == *tag).map(|axis| axis.default);
-        if default.is_some_and(|default| (default - value).abs() < AXIS_SAME) {
-            continue;
-        }
-        let decimals = if value.fract().abs() < AXIS_SAME { 0 } else { 1 };
-        parts.push(format!("{} {}", String::from_utf8_lossy(tag), format.number_ungrouped(f64::from(value), decimals)));
-    }
-    if parts.is_empty() {
-        return;
-    }
-    let mut reset = false;
-    Row::new().wrap(true).gap(Gap::Item).label(words.applied.clone()).show(ui, |ui, _| {
-        Text::new(parts.join(words.detail_join.as_str())).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-        reset = Button::new(words.applied_reset.clone()).variant(Variant::GHOST).show(ui).clicked();
-    });
-    if reset {
-        preview.face = None;
-        preview.features.clear();
-        preview.coords.clear();
-    }
-}
-
-/// How near an axis coordinate is to a value to count as it.
-const AXIS_SAME: f32 = 0.005;

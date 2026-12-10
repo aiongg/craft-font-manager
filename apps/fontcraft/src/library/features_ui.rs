@@ -1,7 +1,7 @@
 //! The OpenType features of a face, grouped, each a checkbox that writes into the preview state's
 //! `features`. The Features tab lists them beside what the selected one does; the Test tab and
 //! compare mode have them in a popover, with a sample of what each changes drawn without and with
-//! it; the details pane's applied line names the ones on ([`on_names`]).
+//! it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -243,27 +243,6 @@ pub fn face_entries(library: &Library, key: &FamilyKey, preview: &Preview) -> Ve
         Some((face, Facts::Ready(facts))) => entries(face, &facts),
         _ => Vec::new(),
     }
-}
-
-/// The names of the features `preview` changes, as the style it shows names them: each feature
-/// turned on, and "… off" for each the shaper turns on by default that is turned off.
-pub fn on_names(library: &Library, words: &LibraryWords, key: &FamilyKey, preview: &Preview) -> Vec<String> {
-    let changed: Vec<(Tag, bool)> =
-        preview.features.iter().map(|(&tag, &value)| (tag, value != 0)).filter(|&(tag, on)| on || DEFAULT_ON.contains(&tag)).collect();
-    if changed.is_empty() {
-        return Vec::new();
-    }
-    let list = face_entries(library, key, preview);
-    changed
-        .iter()
-        .map(|&(tag, on)| {
-            let name = match list.iter().find(|entry| entry.tag == tag) {
-                Some(entry) => name_of(words, entry).as_str().to_owned(),
-                None => tag_text(tag),
-            };
-            if on { name } else { words.feature_off.fill(&[("name", &name)]).to_string() }
-        })
-        .collect()
 }
 
 /// A feature's sample as a picture of `size`.

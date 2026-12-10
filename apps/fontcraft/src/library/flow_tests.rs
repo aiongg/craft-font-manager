@@ -1067,7 +1067,7 @@ fn a_library_folder_shows_with_its_parent_and_renaming_it_shows_its_new_name_unt
 }
 
 #[test]
-fn a_feature_checked_in_the_features_tab_shows_in_the_applied_line_under_the_tabs_with_reset() {
+fn reset_shows_beside_the_features_list_while_a_feature_is_ticked_and_the_list_stays_put() {
     let (fonts, ledger) = (temp_folder("features"), temp_folder("features-ledger"));
     let fake = Arc::new(Fake::default());
     let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
@@ -1089,18 +1089,21 @@ fn a_feature_checked_in_the_features_tab_shows_in_the_applied_line_under_the_tab
         assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert!(fx.by_label("Reset to defaults").is_none(), "nothing to reset before a tick");
     let check = fx.by_label("Use Fractions").expect("the row has a checkbox");
+    let before = check.rect;
     fx.click(&check).settle();
     assert!(
         shared.borrow().as_ref().expect("open").details.preview.features.get(b"frac").is_some_and(|&value| value != 0),
         "the choice is in the preview"
     );
-    set_tab(DetailsTab::Test);
-    fx.settle();
-    assert!(on_screen(&fx, "Features: Fractions"), "the applied line names the feature: {:?}", seen(&fx));
-    let reset = fx.by_label("Reset").expect("the applied line has Reset");
+    let ticked = fx.by_label("Use Fractions").expect("the row is still there").rect;
+    assert_eq!(ticked, before, "ticking moves nothing");
+    let reset = fx.by_label("Reset to defaults").expect("the list has Reset to defaults");
     fx.click(&reset).settle();
     assert!(shared.borrow().as_ref().expect("open").details.preview.features.is_empty(), "the features are cleared");
+    assert!(fx.by_label("Reset to defaults").is_none(), "Reset hides again");
+    assert_eq!(fx.by_label("Use Fractions").expect("the row is still there").rect, before, "resetting moves nothing");
 }
 
 #[test]

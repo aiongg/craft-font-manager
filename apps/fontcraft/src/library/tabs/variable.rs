@@ -86,7 +86,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let variable_sample = sample_face(&snapshot, family).filter(|face| face.flags.contains(FaceFlags::VARIABLE));
     let Some(default) = variable_sample.or_else(|| faces.first().copied()) else { return };
     let face = super::shown_face(&faces, default, preview);
-    // The applied line names the features of the style this tab shows.
+    // The other preview tabs show this style too.
     preview.face.get_or_insert(face.id);
     let facts = match library.facts.get(&snapshot, face) {
         Facts::Loading => {
@@ -200,7 +200,7 @@ fn default_and_current(ui: &mut Ui, shown: &Shown<'_>, coords: &BTreeMap<Tag, f3
 fn css_bar(ui: &mut Ui, shown: &Shown<'_>, coords: &mut BTreeMap<Tag, f32>) -> Option<String> {
     let changed = changed(shown.axes, coords);
     let declaration = format!("font-variation-settings: {};", css(&changed));
-    let press = panel::css_bar(ui, shown.words, shown.words.variable_css.clone(), &declaration, !changed.is_empty());
+    let press = panel::css_bar(ui, shown.words, shown.words.variable_css.clone(), &declaration, Some(!changed.is_empty()));
     if press.reset {
         coords.clear();
     }
