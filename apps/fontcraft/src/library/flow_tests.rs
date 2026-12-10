@@ -24,7 +24,7 @@ use craft::ui::runtime::frame;
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::{AppShell, Slot, SlotSize, WindowDialogs};
 use craft::ui::testing::{Fixture, Room, pointer};
-use craft_font_activation::Fake;
+use craft_font_activation::{Fake, OsError};
 use craft_font_library::{FamilyKey, MarksStore, View};
 use epaint_default_fonts::{EGUI_ICONS, HACK_REGULAR, UBUNTU_LIGHT};
 use skrifa::MetadataProvider as _;
@@ -363,7 +363,7 @@ fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
         hack
     };
     fx.settle();
-    let toggle = fx.by_label("Activate").expect("the pane lists the family's face with its toggle");
+    let toggle = fx.by_label("Activate Regular").expect("the pane lists the family's face with its toggle, named for the style");
     fx.click(&toggle).settle();
     {
         let held = shared.borrow();
@@ -371,12 +371,12 @@ fn the_details_pane_shows_the_selected_family_s_styles_and_toggles_a_face() {
     }
     fx.settle();
     assert!(!fake.registered().is_empty(), "the system registered the file");
-    assert!(fx.by_label("Deactivate").is_some(), "the face's toggle turns to deactivate: {:?}", seen(&fx));
+    assert!(fx.by_label("Deactivate Regular").is_some(), "the face's toggle turns to deactivate: {:?}", seen(&fx));
 
     let close = fx.by_label("Close Details").expect("the pane has a close button");
     fx.click(&close).settle();
     run_fired(&mut fx, &shared);
-    assert!(fx.by_label("Deactivate").is_none(), "the pane is closed");
+    assert!(fx.by_label("Deactivate Regular").is_none(), "the pane is closed");
     let held = shared.borrow();
     let library = held.as_ref().expect("open");
     assert!(!library.panes_shown().details);
@@ -1895,7 +1895,7 @@ fn a_damaged_style_says_so_in_one_line_instead_of_a_sample_and_cannot_be_activat
         assert!(started.elapsed() < READ_WAIT, "the style's block says it is damaged: {:?}", seen(&fx));
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(fx.by_label("Activate").is_none(), "a damaged style has no toggle");
+    assert!(fx.by_label("Activate Regular").is_none(), "a damaged style has no toggle");
     assert!(!on_screen(&fx, "Installed on this computer"), "the Styles tab has no installed line");
     drop(hack);
 }
@@ -2001,4 +2001,97 @@ fn escape_while_naming_a_new_collection_takes_it_back_and_enter_keeps_it() {
     fx.settle();
     fx.key(Key::Enter, Modifiers::NONE).settle();
     assert_eq!(collections(&shared), 1, "Enter keeps it under its name");
+}
+
+#[test]
+fn a_style_the_system_refused_says_so_in_the_header_the_styles_tab_and_one_plain_line_of_the_notice() {
+    let (fonts, ledger) = (temp_folder("said-no"), temp_folder("said-no-ledger"));
+    let fake = Arc::new(Fake::default());
+    fake.fail(fonts.0.join("Hack-Regular.ttf"), OsError::Damaged("the file's tables disagree".to_owned()));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    let toggle = fx.by_label("Activate Regular").expect("the style's button names the style");
+    fx.click(&toggle).settle();
+    assert!(shared.borrow().as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
+    settle_until(&mut fx, |fx| on_screen(fx, "1 font couldn't be activated."));
+    assert!(on_screen(&fx, "1 style couldn't be activated"), "the header names the refusal: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Couldn't be activated. The system says the font file is damaged."), "the style's block says why: {:?}", seen(&fx));
+    let reasons = fx.texts().iter().filter(|painted| painted.text == "The system says the font file is damaged.").count();
+    assert_eq!(reasons, 1, "the notice gives the reason once, in plain words: {:?}", seen(&fx));
+    assert!(!fx.texts().iter().any(|painted| painted.text.contains("refused")), "no developer words: {:?}", seen(&fx));
+}
+
+#[test]
+fn the_glyph_the_card_shows_is_the_grid_s_selected_cell() {
+    let (fonts, ledger) = (temp_folder("glyph-selected"), temp_folder("glyph-selected-ledger"));
+    let fake = Arc::new(Fake::default());
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Glyphs);
+    settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_some());
+    assert!(on_screen(&fx, "U+0021"), "the card shows the first glyph that draws: {:?}", seen(&fx));
+    let cell = fx.by_label("!, U+0021").expect("the grid lists the glyph");
+    assert_eq!(fx.tree().selected_of(cell.node), Some(true), "the grid marks the card's glyph as selected");
+}
+
+#[test]
+fn an_active_family_s_menu_offers_deactivate_alone_and_show_details() {
+    let (fonts, ledger) = (temp_folder("active-menu"), temp_folder("active-menu-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let has_item = |fx: &Fixture, name: &str| {
+        let tree = fx.tree();
+        tree.keys().into_iter().any(|key| tree.name_of(key) == Some(name) && tree.role_of(key) == Some(Role::MENU_ITEM))
+    };
+    activate_hack(&mut fx, &shared);
+    fx.advance(1.0);
+    let at = family_tile(&fx, "Hack").center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let items = |fx: &Fixture| {
+        let tree = fx.tree();
+        tree.keys()
+            .into_iter()
+            .filter(|&key| tree.role_of(key) == Some(Role::MENU_ITEM))
+            .filter_map(|key| tree.name_of(key).map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert!(has_item(&fx, "Deactivate") && !has_item(&fx, "Activate"), "an active family offers Deactivate alone: {:?}", items(&fx));
+    assert!(has_item(&fx, "Show Details"), "the menu shows the family's details: {:?}", items(&fx));
+}
+
+#[test]
+fn tab_reaches_the_sidebar_s_divider_before_the_details_pane_s() {
+    let (fonts, ledger) = (temp_folder("divider-order"), temp_folder("divider-order-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    let mut order: Vec<String> = Vec::new();
+    for _ in 0..80 {
+        fx.key(Key::Tab, Modifiers::NONE).settle();
+        let tree = fx.tree();
+        if let Some(name) = tree.name_of(tree.focused_key()).filter(|name| name.starts_with("Resize ")) {
+            if order.iter().any(|seen| seen == name) {
+                break;
+            }
+            order.push(name.to_owned());
+        }
+    }
+    assert_eq!(order, ["Resize sidebar", "Resize details"], "the dividers come in Tab order as they stand, left to right");
 }

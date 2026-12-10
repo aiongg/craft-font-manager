@@ -393,7 +393,8 @@ pub(super) fn family_menu(
     family_menu_over(ui, library, snapshot, Menu::context(words.family_menu.clone(), response), request.key.clone(), keys, words);
 }
 
-/// The family menu as `menu` shows it, over the families `keys`; Open Font shows `lead`.
+/// The family menu as `menu` shows it, over the families `keys`; Show Details shows `lead`.
+/// Activate shows while some face of the families isn't wanted, Deactivate while some is.
 pub(super) fn family_menu_over(
     ui: &mut Ui,
     library: &mut Library,
@@ -412,9 +413,14 @@ pub(super) fn family_menu_over(
         Place::Catalogue { .. } | Place::Compare => None,
     };
     let mut asks: Vec<Request> = Vec::new();
+    let activity: Vec<_> = keys.iter().map(|key| library.activation.index().of(snapshot, key)).collect();
+    let activate = activity.iter().any(|family| family.activatable() > 0 && !family.all_wanted());
+    let deactivate = activity.iter().any(|family| family.on() + family.pending + family.troubled() > 0);
+    // A family activation can't change offers both rows, off, with the reason.
+    let offer = if activate || deactivate { (activate, deactivate) } else { (true, true) };
     menu.show(ui, |ui, _| {
-        super::sidebar::activation_items(ui, library, words, Target::Families(keys.clone()));
-        if MenuItem::command(LibraryCommand::OpenFont).show(ui).ran {
+        super::sidebar::activation_items_offering(ui, library, words, Target::Families(keys.clone()), offer);
+        if MenuItem::command(LibraryCommand::ShowDetails).show(ui).ran {
             library.menu_target = Some(Target::Families(vec![lead.clone()]));
         }
         if MenuItem::command(LibraryCommand::CompareFamilies).show(ui).ran {

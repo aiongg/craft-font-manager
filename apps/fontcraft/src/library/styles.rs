@@ -1,5 +1,6 @@
 //! The details pane's Styles tab: the faces of the pane's family, each a name over its sample,
-//! with a toggle for a face that can be activated and a line pointing to Info for a damaged one.
+//! with a toggle for a face that can be activated, a line pointing to Info for a damaged one, and
+//! a line saying why for one that couldn't be activated.
 
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use craft_font_library::{Check, FaceId, FaceRecord, FamilyKey, Issue, Snapshot};
 
 use super::Library;
 use super::activation::{Change, Target};
+use super::activation_ui::refusal_text;
 use super::faces::{FaceLoader, Sample, Shown, paint_line};
 use super::samples;
 use crate::prefs::{DetailsTab, SampleAlign};
@@ -69,12 +71,14 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                 Row::new().sizing(Sizing::FillWidth).align(RowAlign::SpaceBetween).show(ui, |ui, _| {
                     Text::new(face.style.to_string()).role(TypeRole::Label).show(ui);
                     if let Some(change) = change {
-                        let (button, label) = match change {
-                            Change::Deactivate => (&words.style_deactivate, &words.deactivate_family),
-                            _ => (&words.style_activate, &words.activate_family),
+                        let (button, named, label) = match change {
+                            Change::Deactivate => (&words.style_deactivate, &words.style_deactivate_named, &words.deactivate_family),
+                            _ => (&words.style_activate, &words.style_activate_named, &words.activate_family),
                         };
                         let enabled = refused.is_none();
-                        if Button::new(button.clone())
+                        // The face shows the verb; the name says which style it acts on.
+                        if Button::new(named.fill(&[("style", &*face.style)]).to_string())
+                            .painted(button.clone())
                             .description(label.fill(&[("family", &full)]).to_string())
                             .variant(Variant::SECONDARY)
                             .enabled(enabled)
@@ -85,6 +89,9 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key
                         }
                     }
                 });
+                if let Some((line, tone)) = trouble(face_state, words) {
+                    Text::new(line).tone(tone).show(ui);
+                }
                 if damaged {
                     Row::new().wrap(true).gap(Gap::Inline).show(ui, |ui, _| {
                         Text::new(words.style_damaged_row.clone()).tone(Tone::Bad).show(ui);
@@ -140,6 +147,18 @@ fn face_state<'a>(snapshot: &Snapshot, state: &'a ActivationState, face: FaceId)
 fn is_damaged(snapshot: &Snapshot, face: &FaceRecord, state: &FaceState) -> bool {
     matches!(state, FaceState::Blocked(Blocked::Damaged(_)))
         || snapshot.preferred(face).is_some_and(|(file, _)| matches!(file.check, Some(Check::Damaged(_))))
+}
+
+/// The line under the name of a wanted face that isn't active, in its tone: why the system or a
+/// check refused it, or that its file can't be reached. A damaged file has a line of its own.
+fn trouble(state: &FaceState, words: &LibraryWords) -> Option<(String, Tone)> {
+    let refused = |reason: &str| words.style_refused_row.fill(&[("reason", reason)]).to_string();
+    match state {
+        FaceState::Failed(why) => Some((refused(&refusal_text(why, words)), Tone::Bad)),
+        FaceState::Blocked(Blocked::Conflict(_)) => Some((refused(words.refusal_system_font.as_str()), Tone::Bad)),
+        FaceState::Waiting(_) => Some((words.style_waiting_row.as_str().to_owned(), Tone::Neutral)),
+        _ => None,
+    }
 }
 
 /// What a toggle of a face in `state` does: `None` while it can't change.

@@ -291,7 +291,7 @@ craft::ui::words! {
         act_missing: count "fontLibrary.actMissing" = "{n} active font's file is gone from the library." | "{n} active fonts' files are gone from the library.";
         act_blocked: count "fontLibrary.actBlocked" = "{n} font is blocked: its file is damaged, or it would replace a font the system ships." | "{n} fonts are blocked: their files are damaged, or they would replace fonts the system ships.";
         act_not_found: count "fontLibrary.actNotFound" = "{n} font wasn't found in the library." | "{n} fonts weren't found in the library.";
-        act_failed: count "fontLibrary.actFailed" = "The system refused {n} font." | "The system refused {n} fonts.";
+        act_failed: count "fontLibrary.actFailed" = "{n} font couldn't be activated." | "{n} fonts couldn't be activated.";
         act_error: template "fontLibrary.actError" = "Activation changes couldn't be saved: {error}";
         act_ledger_title: "fontLibrary.actLedgerTitle" = "Activation is read-only";
         act_ledger_text: template "fontLibrary.actLedgerText" = "The record of active fonts can't be used ({reason}). Fonts can't be activated or deactivated until you restore its backup.";
@@ -466,12 +466,12 @@ craft::ui::words! {
         // The Glyphs tab.
         glyphs_search: "fontLibrary.glyphsSearch" = "Find a glyph";
         glyphs_search_hint: "fontLibrary.glyphsSearchHint" = "Character, U+0026 or glyph name";
-        glyphs_unencoded: "fontLibrary.glyphsUnencoded" = "Unencoded glyphs";
+        glyphs_unencoded: "fontLibrary.glyphsUnencoded" = "Extra glyphs";
         /// `{query}` the search field's text.
         glyphs_matches: template "fontLibrary.glyphsMatches" = "Matches for “{query}”";
         glyphs_empty: "fontLibrary.glyphsEmpty" = "No glyphs in this category";
         glyphs_unavailable: "fontLibrary.glyphsUnavailable" = "This font's glyphs can't be shown: its file can't be read or is too large.";
-        glyphs_no_character: "fontLibrary.glyphsNoCharacter" = "No character maps to this glyph, so it can't be copied as text.";
+        glyphs_no_character: "fontLibrary.glyphsNoCharacter" = "This glyph has no character of its own, so it can't be copied as text.";
         /// `{text}` what was put on the clipboard.
         glyphs_copied: template "fontLibrary.glyphsCopied" = "Copied “{text}”";
         glyphs_menu: "fontLibrary.glyphsMenu" = "Glyph";
@@ -571,7 +571,7 @@ craft::ui::words! {
         back_to_list: "fontLibrary.backToList" = "Back to list";
         // Task B5, the Glyphs tab's count, card and copy menu.
         glyphs_count: count "fontLibrary.glyphsCount" = "{n} character" | "{n} characters";
-        glyphs_count_unencoded: count "fontLibrary.glyphsCountUnencoded" = "{n} glyph without a character" | "{n} glyphs without a character";
+        glyphs_count_unencoded: count "fontLibrary.glyphsCountUnencoded" = "{n} extra glyph" | "{n} extra glyphs";
         /// `{gid}` the glyph's number in the font.
         glyphs_card_id: template "fontLibrary.glyphsCardId" = "Glyph {gid}";
         glyphs_card: "fontLibrary.glyphsCard" = "Selected glyph";
@@ -815,6 +815,23 @@ craft::ui::words! {
         remove_folder_title: "fontLibrary.removeFolderTitle" = "Remove Folder";
         /// `{address}` the default server's address.
         online_server_help_default: template "fontLibrary.onlineServerHelpDefault" = "Leave it empty to use the suite's server, {address}. Previews come from this server, and installs try it first.";
+        // Task info (E4 fixes): the details header, the Styles tab's refused styles and the
+        // activation notice's reasons.
+        /// `{family}` the family's name.
+        family_more: template "fontLibrary.familyMore" = "More actions for {family}";
+        details_not_activated: count "fontLibrary.detailsNotActivated" = "{n} style couldn't be activated" | "{n} styles couldn't be activated";
+        /// `{style}` the style's name.
+        style_activate_named: template "fontLibrary.styleActivateNamed" = "Activate {style}";
+        /// `{style}` the style's name.
+        style_deactivate_named: template "fontLibrary.styleDeactivateNamed" = "Deactivate {style}";
+        /// `{reason}` one of the sentences below that say why.
+        style_refused_row: template "fontLibrary.styleRefusedRow" = "Couldn't be activated. {reason}";
+        style_waiting_row: "fontLibrary.styleWaitingRow" = "Not active yet: its file can't be reached.";
+        refusal_conflict: "fontLibrary.refusalConflict" = "Another font with the same name is already in use.";
+        refusal_system_font: "fontLibrary.refusalSystemFont" = "The system has its own font with this name.";
+        refusal_damaged: "fontLibrary.refusalDamaged" = "The system says the font file is damaged.";
+        /// `{reason}` the system's own words, untranslated.
+        refusal_other: template "fontLibrary.refusalOther" = "The system couldn't use the font file: {reason}";
     }
 }
 
