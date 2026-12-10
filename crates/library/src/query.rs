@@ -85,7 +85,8 @@ pub enum View {
     Active,
     /// Families with no active face that are not wholly installed ([`FamilyActivity::is_inactive`]).
     Inactive,
-    /// Families with a wanted face that is waiting, held back or refused.
+    /// Families with a wanted face that is waiting, held back or refused, and families with a face
+    /// in the library's folders more than once ([`Snapshot::family_copies`]).
     NeedsAttention,
     /// Families with an installed copy of a face: from anywhere, or from one [`Origin`].
     Installed(Option<Origin>),
@@ -1387,8 +1388,11 @@ impl Marked {
         }));
         let activity: Vec<FamilyActivity> = (0..n as u32).map(|i| activation.family(snapshot, i)).collect();
         let by_activity = |keep: fn(&FamilyActivity) -> bool| Arc::new(Bits::from_fn(n, |i| activity.get(i).is_some_and(keep)));
-        let (active, inactive, attention) =
-            (by_activity(FamilyActivity::is_active), by_activity(FamilyActivity::is_inactive), by_activity(FamilyActivity::needs_attention));
+        let (active, inactive) = (by_activity(FamilyActivity::is_active), by_activity(FamilyActivity::is_inactive));
+        // A family whose face is in the library more than once needs a copy picked, active or not.
+        let attention = Arc::new(Bits::from_fn(n, |i| {
+            activity.get(i).is_some_and(FamilyActivity::needs_attention) || snapshot.families.get(i).is_some_and(|f| snapshot.family_copies(f) > 1)
+        }));
         Marked {
             key,
             favourites: families_of(&data.favourites),

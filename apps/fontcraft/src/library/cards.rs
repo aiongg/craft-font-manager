@@ -202,8 +202,13 @@ impl<'a> Card<'a> {
         let source = self.sources.family(&family.key);
         let missing =
             (fit.missing > 0).then(|| words.missing_chars.text(u64::from(fit.missing), &self.format.integer(u64::from(fit.missing))).to_string());
+        let copies = match self.snapshot.family_copies(family) {
+            n @ 2.. => Some(words.copies_badge.text(n as u64, &self.format.integer(n as u64)).to_string()),
+            _ => None,
+        };
         let mut detail = vec![styles.clone()];
         detail.extend(source.map(str::to_owned));
+        detail.extend(copies.clone());
         detail.extend(missing.clone());
         detail.extend(chips.iter().cloned());
         detail.extend(auto.iter().map(|word| (*word).to_owned()));
@@ -248,6 +253,7 @@ impl<'a> Card<'a> {
             favourite,
             compared,
             card,
+            copies: if card { None } else { copies },
         };
         let text = samples::for_family(&self.view.sample, family.scripts, &family.own_sample, samples::Pick::of(self.view));
         // Only the user's text can miss characters: a family's own sample is in a script it covers.
@@ -400,6 +406,8 @@ struct Caption<'a> {
     /// The family's place in the comparison while comparing, as its numbered mark shows it.
     compared: Option<String>,
     card: bool,
+    /// How many copies of a face the family has in the library's folders, in words; none for one.
+    copies: Option<String>,
 }
 
 /// A part of a row's caption line after the name, which gives way when the line is short.
@@ -411,6 +419,7 @@ enum Part {
     Partly,
     Missing,
     Look(usize),
+    Copies,
 }
 
 impl Part {
@@ -418,6 +427,7 @@ impl Part {
     fn turn(self) -> u8 {
         match self {
             Part::Look(_) => 0,
+            Part::Copies => 1,
             Part::Partly => 1,
             Part::Chip(_) => 2,
             Part::Source => 3,
@@ -518,6 +528,9 @@ impl Caption<'_> {
         if let Some(word) = &self.missing {
             parts.push((Part::Missing, width(word, TypeRole::Caption) + gap));
         }
+        if let Some(word) = &self.copies {
+            parts.push((Part::Copies, width(word, TypeRole::Caption) + pad + gap));
+        }
         parts.extend(self.chips.iter().enumerate().map(|(at, chip)| (Part::Chip(at), width(chip, TypeRole::Caption) + pad + gap)));
         if let Some(word) = self.partly {
             parts.push((Part::Partly, width(word, TypeRole::Caption) + gap));
@@ -544,6 +557,9 @@ impl Caption<'_> {
         }
         if let Some(word) = self.missing.as_deref().filter(|_| kept(Part::Missing)) {
             line.text(draw, word, TypeRole::Caption, muted, gap, f32::INFINITY);
+        }
+        if let Some(word) = self.copies.as_deref().filter(|_| kept(Part::Copies)) {
+            line.chip(draw, word, style, gap);
         }
         for (at, chip) in self.chips.iter().enumerate() {
             if kept(Part::Chip(at)) {

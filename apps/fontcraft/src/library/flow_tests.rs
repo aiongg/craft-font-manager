@@ -2754,3 +2754,67 @@ fn a_woff2_file_in_a_library_folder_lists_its_family_draws_its_sample_and_names_
     fx.settle();
     assert!(on_screen(&fx, "WOFF2"), "the Info tab names the format: {:?}", seen(&fx));
 }
+
+/// Whether `library` has the face of the family `name` registered from the file at `path`.
+fn active_from(library: &Library, name: &str, path: &std::path::Path) -> bool {
+    let key = family(library, name);
+    let snapshot = &library.snapshot;
+    let face = snapshot.family(&key).and_then(|family| snapshot.faces_of(family).first()).map(|face| face.id);
+    face.is_some_and(|face| library.activation.state().wanted_in(path).contains(&face))
+}
+
+#[test]
+fn a_font_in_two_folders_lists_both_copies_in_info_and_use_hide_and_show_pick_the_copy() {
+    let (fonts, ledger) = (temp_folder("copies"), temp_folder("copies-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let other = fonts.0.join("Other");
+    std::fs::create_dir_all(&other).expect("the folder is made");
+    std::fs::write(other.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a copy is written");
+    let (first, second) = (fonts.0.join("Hack-Regular.ttf"), other.join("Hack-Regular.ttf"));
+    shared.borrow().as_ref().expect("open").service.rescan();
+    let copies = |shared: &Shared| {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        let key = family(library, "Hack");
+        library.snapshot.family(&key).map_or(0, |family| library.snapshot.family_copies(family))
+    };
+    settle_until(&mut fx, |_| copies(&shared) == 2);
+    assert_eq!(copies(&shared), 2, "the library sees both copies");
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        library.change_activation(&Target::Families(vec![hack.clone()]), super::activation::Change::Activate);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+        library.selection = Selection::single(hack);
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Info);
+    }
+    // Room for the whole Info tab, so its buttons need no scrolling.
+    fx.room(vec2(1120.0, 2400.0));
+    fx.settle();
+    let folder = |path: &std::path::Path| path.parent().expect("in a folder").display().to_string();
+    assert!(on_screen(&fx, &folder(&first)) && on_screen(&fx, &folder(&second)), "each copy shows its folder: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Active") && on_screen(&fx, "Not in use"), "each copy says where it stands: {:?}", seen(&fx));
+    assert!(active_from(shared.borrow().as_ref().expect("open"), "Hack", &first), "the shorter path is the copy in use");
+
+    let use_copy = fx.by_label("Use This Copy").expect("the copy not in use can be used");
+    fx.click(&use_copy);
+    settle_until(&mut fx, |_| active_from(shared.borrow().as_ref().expect("open"), "Hack", &second));
+    assert!(active_from(shared.borrow().as_ref().expect("open"), "Hack", &second), "the picked copy is the active one");
+
+    // The first row is the copy in use; hiding it makes the other the one in use.
+    let hide = fx.by_label("Hide This Copy").expect("either copy can be hidden");
+    fx.click(&hide);
+    settle_until(&mut fx, |fx| on_screen(fx, "Hidden copies"));
+    assert!(on_screen(&fx, "Hidden copies"), "the hidden copy is listed apart: {:?}", seen(&fx));
+    assert!(fx.by_label("Hide This Copy").is_none(), "the last copy can't be hidden");
+    assert_eq!(copies(&shared), 1, "the library leaves the hidden copy out");
+    settle_until(&mut fx, |_| active_from(shared.borrow().as_ref().expect("open"), "Hack", &first));
+    assert!(active_from(shared.borrow().as_ref().expect("open"), "Hack", &first), "the font stays active from the copy left");
+
+    let show = fx.by_label("Show").expect("the hidden copy can be shown");
+    fx.click(&show);
+    settle_until(&mut fx, |fx| !on_screen(fx, "Hidden copies"));
+    assert!(!on_screen(&fx, "Hidden copies"), "nothing is hidden: {:?}", seen(&fx));
+    assert_eq!(copies(&shared), 2, "the library lists both copies again");
+}

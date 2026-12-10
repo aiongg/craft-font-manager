@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +34,7 @@ use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, F
 
 use super::activation::{Change, Target};
 use super::commands::LibraryCommand;
+use super::copies::Standing;
 use super::faces::{Sample, Shown, paint_name, sample_face};
 use super::facts_cache::Facts;
 use super::marks_ui::{self, Edit, Request};
@@ -560,7 +561,7 @@ fn marks(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Famil
 }
 
 /// The Info tab: the family's facts, then each face's: its PostScript name, version, format, file,
-/// file size, what the integrity check found and its other copies.
+/// file size, what the integrity check found and, when it has more than one, its copies.
 fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) {
     let env = Env::of(ui);
     let units = env.units();
@@ -569,11 +570,9 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
     let mut copy = None;
     let mut reveal = None;
     let mut css = None;
+    let mut resolve = None;
     for face in faces {
         let Some((file, scanned)) = snapshot.preferred(face) else { continue };
-        let other_files: Vec<&Path> =
-            snapshot.copies(face).iter().skip(1).filter_map(|&copy| snapshot.scanned(copy)).map(|(file, _)| file.key.path.as_path()).collect();
-        let others: Vec<String> = other_files.iter().filter_map(|path| path.parent().map(|folder| folder.display().to_string())).collect();
         let findings = match &file.check {
             Some(Check::Ok | Check::Warn(_)) => Some(words.fact_no_findings.as_str().to_owned()),
             Some(Check::Damaged(issues)) => {
@@ -597,7 +596,6 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             (&words.fact_size, Some(units.file_size(file.key.stamp.len))),
             (&words.fact_checks, findings),
             (&words.fact_technical_notes, notes),
-            (&words.fact_other_copies, (!others.is_empty()).then(|| others.join("\n"))),
         ];
         Section::new(face.style.to_string()).initially_open(true).id_salt(face.id.0).show(ui, |ui, _| {
             fact_grid(ui, &facts);
@@ -609,14 +607,14 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             if Button::new(words.reveal_file.clone()).variant(Variant::GHOST).icon(IconId::new("folder_open")).id_salt("reveal").show(ui).clicked() {
                 reveal = Some(file.key.path.clone());
             }
-            for (at, path) in other_files.iter().enumerate() {
-                let label = words.reveal_copy.fill(&[("folder", &path.parent().map_or_else(String::new, |folder| folder.display().to_string()))]);
-                if Button::new(label).variant(Variant::GHOST).icon(IconId::new("folder_open")).id_salt(("reveal-copy", at)).show(ui).clicked() {
-                    reveal = Some(path.to_path_buf());
-                }
-            }
             if Button::new(words.copy_css_face.clone()).variant(Variant::GHOST).icon(IconId::new("copy")).id_salt("copy-css").show(ui).clicked() {
                 css = Some(face);
+            }
+            if let Some(asked) = copies(ui, library, snapshot, face, words) {
+                match asked {
+                    CopyAsk::Reveal(path) => reveal = Some(path),
+                    other => resolve = Some((face.id, other)),
+                }
             }
         });
     }
@@ -629,4 +627,90 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
     if let Some(path) = reveal {
         library.ask(Action::Reveal(path));
     }
+    match resolve {
+        Some((face, CopyAsk::Use(path))) => library.use_copy(face, &path),
+        Some((face, CopyAsk::Hide(path))) => library.hide_copy(face, &path),
+        Some((_, CopyAsk::Show(path))) => library.show_copy(&path),
+        Some((_, CopyAsk::Reveal(_))) | None => {}
+    }
+}
+
+/// What a click in a face's copies asks for.
+enum CopyAsk {
+    Reveal(PathBuf),
+    Use(PathBuf),
+    Hide(PathBuf),
+    Show(PathBuf),
+}
+
+/// The copies of `face` when it has more than one, hidden ones included: each with its folder,
+/// then its file name, date, size, version and where it stands, and the buttons that show it in
+/// its folder, use it or hide it; then the hidden copies, each with the button that shows it in
+/// the library again.
+fn copies(ui: &mut Ui, library: &Library, snapshot: &Snapshot, face: &FaceRecord, words: &LibraryWords) -> Option<CopyAsk> {
+    let (listed, hidden) = super::copies::copies_of(library, snapshot, face);
+    if listed.len() + hidden.len() < 2 {
+        return None;
+    }
+    let env = Env::of(ui);
+    let (units, dates) = (env.units(), env.dates());
+    let refused = library.activation.refused(words);
+    let hideable = snapshot.library_copies(face) > 1;
+    let folder_of = |path: &Path| path.parent().map_or_else(String::new, |folder| folder.display().to_string());
+    let mut asked = None;
+    Text::new(words.copies_heading.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    for (at, info) in listed.iter().enumerate() {
+        let folder = folder_of(&info.path);
+        let mut facts: Vec<String> = Vec::new();
+        facts.extend(info.path.file_name().map(|name| name.to_string_lossy().into_owned()));
+        facts.extend(info.modified.map(|secs| dates.format(DateTime::from_unix(secs, TimeZone::Local), DateStyle::DATE)));
+        facts.push(units.file_size(info.len));
+        facts.extend(info.version.as_deref().map(version_number));
+        let standing = match info.standing {
+            Standing::Active => &words.copy_active,
+            Standing::InUse => &words.copy_in_use,
+            Standing::NotInUse => &words.copy_not_in_use,
+            Standing::Installed => &words.copy_installed,
+        };
+        let own = info.standing != Standing::Installed;
+        Stack::new().label(words.copy_in.fill(&[("folder", &folder)])).show(ui, |ui, _| {
+            Row::new().wrap(true).gap(Gap::Inline).show(ui, |ui, _| {
+                SelectableText::new(words.copy_in.fill(&[("folder", &folder)]), &folder).show(ui);
+                Text::new(standing.clone()).role(TypeRole::Caption).show(ui);
+            });
+            Text::new(Label::from(facts.join(" · "))).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+            Row::new().wrap(true).gap(Gap::Inline).show(ui, |ui, _| {
+                let reveal = Button::new(words.reveal_file.clone()).variant(Variant::GHOST).icon(IconId::new("folder_open"));
+                if reveal.id_salt(("copy-reveal", at)).show(ui).clicked() {
+                    asked = Some(CopyAsk::Reveal(info.path.clone()));
+                }
+                if own && info.standing != Standing::Active {
+                    let button = Button::new(words.use_copy.clone()).variant(Variant::GHOST).id_salt(("copy-use", at));
+                    let button = match &refused {
+                        Some(why) => button.enabled(false).tooltip(why.clone()),
+                        None => button,
+                    };
+                    if button.show(ui).clicked() {
+                        asked = Some(CopyAsk::Use(info.path.clone()));
+                    }
+                }
+                if own && hideable && Button::new(words.hide_copy.clone()).variant(Variant::GHOST).id_salt(("copy-hide", at)).show(ui).clicked() {
+                    asked = Some(CopyAsk::Hide(info.path.clone()));
+                }
+            });
+        });
+    }
+    if !hidden.is_empty() {
+        Text::new(words.hidden_copies.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        for (at, path) in hidden.iter().enumerate() {
+            let folder = folder_of(path);
+            Row::new().wrap(true).gap(Gap::Inline).label(words.hidden_copy_in.fill(&[("folder", &folder)])).show(ui, |ui, _| {
+                Text::new(Label::from(path.display().to_string())).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                if Button::new(words.show_copy.clone()).variant(Variant::GHOST).id_salt(("copy-show", at)).show(ui).clicked() {
+                    asked = Some(CopyAsk::Show(path.clone()));
+                }
+            });
+        }
+    }
+    asked
 }

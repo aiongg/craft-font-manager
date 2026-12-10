@@ -6,6 +6,7 @@ pub(crate) mod activation_ui;
 mod cards;
 pub mod commands;
 pub mod compare;
+pub mod copies;
 pub mod details;
 pub mod export;
 pub mod faces;
@@ -236,6 +237,8 @@ pub struct Library {
     pub(crate) exports: export::Exports,
     /// The files on their way to the system's Trash.
     trash: trash::State,
+    /// The faces moving to another of their copies.
+    copies: copies::State,
 }
 
 impl Library {
@@ -265,7 +268,8 @@ impl Library {
         let roots = roots_of(&marks);
         let wake = ctx.clone();
         let read = settings.lock().get().library.clone();
-        let options = Options { cache, show_hidden: read.show_hidden, ..Options::default() };
+        let copies = Arc::new(settings.lock().get().copies.choices());
+        let options = Options { cache, show_hidden: read.show_hidden, copies, ..Options::default() };
         let service = LibraryService::start(roots, options, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
         let installed = setup.installed_fonts();
@@ -327,6 +331,7 @@ impl Library {
             revealer: Arc::new(reveal::SystemRevealer),
             exports: export::Exports::default(),
             trash: trash::State::new(Arc::new(trash::SystemTrash)),
+            copies: copies::State::default(),
         }
     }
 
@@ -470,6 +475,7 @@ impl Library {
         if self.activation.sync(&library, &self.status, &self.snapshot) {
             self.query.set_activation(Arc::clone(self.activation.index()));
         }
+        copies::follow(self, &library);
         if self.tree.0 != self.snapshot.generation || self.tree.1 != roots {
             let nodes = folders::folder_tree(&roots, &self.snapshot);
             self.tree = (self.snapshot.generation, roots, nodes);

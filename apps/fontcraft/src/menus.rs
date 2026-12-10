@@ -178,6 +178,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Separator,
         library(LibraryCommand::RetryActivation),
         library(LibraryCommand::ForgetMissing),
+        library(LibraryCommand::ResolveDuplicates),
         Node::Separator,
         library(LibraryCommand::MoveToTrash),
     ];

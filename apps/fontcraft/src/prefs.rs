@@ -50,6 +50,26 @@ pub struct Prefs {
     // Task f-libset.
     /// What the library reads from its folders and the system, and its standard folder.
     pub library: LibraryPrefs,
+    // Task f-dupes.
+    /// The user's choices among copies of a font.
+    pub copies: CopyPrefs,
+}
+
+/// The copies of a font in more than one place: `[copies]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CopyPrefs {
+    /// Font files the library leaves out while their fonts have another copy.
+    pub hidden: Vec<PathBuf>,
+    /// Font files the library uses before the other copies of their fonts.
+    pub chosen: Vec<PathBuf>,
+}
+
+impl CopyPrefs {
+    /// The choices for the library.
+    pub fn choices(&self) -> craft_font_library::CopyChoices {
+        craft_font_library::CopyChoices { hidden: self.hidden.iter().cloned().collect(), chosen: self.chosen.iter().cloned().collect() }
+    }
 }
 
 /// The details pane's Glyphs tab: `[glyphs]`.
