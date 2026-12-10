@@ -3,21 +3,24 @@
 //! the Fonts panel shows.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use craft::behavior::{CancelReason, DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
+use craft::behavior::{CancelReason, ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft::egui::Ui;
 use craft::i18n::Format;
+use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
-    Bind, CollectionEvent, DropKind, DropPlace, Gap, OsFiles, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec,
-    Trigger, request_rename,
+    Bind, CollectionEvent, ColumnSpec, DropKind, DropPlace, Gap, OsFiles, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+    SpaceAction, ToggleColumn, TooltipSpec, Trigger, request_rename,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
-use craft::ui::list::{List, ListRow, OpenSet, RowEvent, RowInk, TrailingFace, TrailingPart};
+use craft::ui::list::{List, ListRow, OpenSet, RowInk, ToggleCell, ToggleFace, ToggleState};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::commands::FireSource;
@@ -25,14 +28,16 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::TypeRole;
 use craft_font_library::{Counts, MarkId, View};
 
-use super::activation::Target;
+use super::activation::{Target, changeable, wanted};
 use super::commands::LibraryCommand;
 use super::smart_ui::Ask;
 use super::{Action, Library, Place, marks_ui};
 use crate::words::LibraryWords;
 
-/// The Activate part at the end of a group row.
-const ACTIVATE: TrailingPart = TrailingPart::new(0);
+/// The column of the activation dots, at the start of each row.
+const DOT: ColumnKey = ColumnKey::new("activation");
+/// The column of the rows' labels.
+const NAME: ColumnKey = ColumnKey::new("name");
 
 /// A section of the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,7 +69,17 @@ pub enum Row {
 pub struct SidebarState {
     /// The open groups; sections start open, folders closed.
     open: OpenSet<Row>,
+    /// How active each group row's fonts are, for what they were counted from.
+    activity: Option<(ActivityKey, Arc<Activity>)>,
 }
+
+/// What the activity of the group rows is counted from: the snapshot (its address and
+/// generation), the user data's revision, and the activation state's and index's.
+type ActivityKey = (usize, u64, u64, u64, u64);
+
+/// For each group row's view, how many of its library faces are on (active or wanted active)
+/// and how many activation can change.
+type Activity = HashMap<View, (u32, u32)>;
 
 impl SidebarState {
     pub fn new() -> Self {
@@ -72,7 +87,7 @@ impl SidebarState {
         for head in [Head::Collections, Head::SmartFilters, Head::Tags, Head::Folders, Head::Online] {
             open.set(&Row::Head(head), true);
         }
-        SidebarState { open }
+        SidebarState { open, activity: None }
     }
 
     /// Opens the section `head`, so a row new in it shows.
@@ -95,42 +110,150 @@ struct Entry {
     unavailable: bool,
 }
 
-/// The rows the tree shows: each one whose groups above it are all open.
-struct Shown<'a>(Vec<&'a Entry>);
+/// The rows the tree shows: each one whose groups above it are all open, with the activity of
+/// the group rows' fonts.
+struct Shown<'a> {
+    rows: Vec<&'a Entry>,
+    activity: &'a Activity,
+    /// Activation takes requests.
+    takes: bool,
+}
+
+impl Shown<'_> {
+    /// The dot of row `at`: how many of its fonts are on, out of how many; `None` for a row
+    /// without one.
+    fn dot(&self, at: usize) -> Option<(u32, u32)> {
+        match &self.rows.get(at)?.key {
+            Row::View(view) if has_dot(view) => Some(self.activity.get(view).copied().unwrap_or_default()),
+            _ => None,
+        }
+    }
+}
 
 impl DisplayOrder<Row> for Shown<'_> {
     fn len(&self) -> usize {
-        self.0.len()
+        self.rows.len()
     }
 
     fn key(&self, at: usize) -> Row {
-        self.0.get(at).map_or(Row::Head(Head::Online), |e| e.key.clone())
+        self.rows.get(at).map_or(Row::Head(Head::Online), |e| e.key.clone())
     }
 
     fn index_of(&self, key: &Row) -> Option<usize> {
-        self.0.iter().position(|e| e.key == *key)
+        self.rows.iter().position(|e| e.key == *key)
     }
 
     fn depth(&self, at: usize) -> usize {
-        self.0.get(at).map_or(0, |e| e.depth)
+        self.rows.get(at).map_or(0, |e| e.depth)
     }
 
     fn has_children(&self, at: usize) -> bool {
-        self.0.get(at).is_some_and(|e| e.group)
+        self.rows.get(at).is_some_and(|e| e.group)
     }
 
     /// A hint can't take the lead, so keyboard navigation passes it by.
     fn enabled(&self, at: usize) -> bool {
-        self.0.get(at).is_none_or(|e| !matches!(e.key, Row::Hint(_)))
+        self.rows.get(at).is_none_or(|e| !matches!(e.key, Row::Hint(_)))
     }
 
     /// Type-ahead skips hints.
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        self.0.get(at).filter(|e| !matches!(e.key, Row::Hint(_))).map(|e| Cow::Borrowed(e.label.as_str()))
+        self.rows.get(at).filter(|e| !matches!(e.key, Row::Hint(_))).map(|e| Cow::Borrowed(e.label.as_str()))
     }
 }
 
-impl ItemSource<Row> for Shown<'_> {}
+impl ItemSource<Row> for Shown<'_> {
+    /// A dot is on while every font of its row that can be is on.
+    fn toggled(&self, at: usize, column: &ColumnKey) -> bool {
+        *column == DOT && self.dot(at).is_some_and(|(on, total)| total > 0 && on >= total)
+    }
+
+    /// A dot takes a press while its row has fonts to change and activation takes requests.
+    fn toggle_enabled(&self, at: usize, column: &ColumnKey) -> bool {
+        *column == DOT && self.takes && self.dot(at).is_some_and(|(_, total)| total > 0)
+    }
+}
+
+/// Whether the row of `view` stands for a group of fonts, which its dot activates.
+fn has_dot(view: &View) -> bool {
+    matches!(view, View::Favourites | View::Collection(_) | View::Tag(_) | View::SmartFilter(_) | View::Folder(_))
+}
+
+/// The activity of the group rows, counted again only when the snapshot, the user data or the
+/// activation state changed since the last count.
+fn activity(library: &mut Library) -> Arc<Activity> {
+    let key = (
+        Arc::as_ptr(&library.snapshot) as usize,
+        library.snapshot.generation,
+        library.marks().revision(),
+        library.activation.state().generation,
+        library.activation.index().revision(),
+    );
+    if let Some((have, activity)) = &library.sidebar.activity
+        && *have == key
+    {
+        return Arc::clone(activity);
+    }
+    let activity = Arc::new(count_activity(library));
+    library.sidebar.activity = Some((key, Arc::clone(&activity)));
+    activity
+}
+
+/// Counts the activity of every group row: the faces an activation of its view would change,
+/// and how many of them are on. Folders are counted in one pass over the faces, so a library of
+/// many folders and fonts counts quickly.
+fn count_activity(library: &mut Library) -> Activity {
+    let state = library.activation.state_arc();
+    let mut activity = Activity::new();
+    let data = library.marks().data();
+    let mut views = vec![View::Favourites];
+    views.extend(data.collections.iter().map(|c| View::Collection(c.id)));
+    views.extend(data.tags.iter().map(|t| View::Tag(t.id)));
+    views.extend(data.smart_filters.iter().map(|f| View::SmartFilter(f.id)));
+    for view in views {
+        let (mut on, mut total) = (0, 0);
+        for face in library.target_faces(&Target::View(view.clone())) {
+            let face = state.face(face);
+            if changeable(face) {
+                total += 1;
+                on += u32::from(wanted(face));
+            }
+        }
+        activity.insert(view, (on, total));
+    }
+
+    let snapshot = Arc::clone(&library.snapshot);
+    let folders: HashMap<&Path, usize> = library.folder_tree().iter().enumerate().map(|(at, node)| (node.path.as_path(), at)).collect();
+    let mut counts = vec![(0u32, 0u32); folders.len()];
+    let mut holding = Vec::new();
+    for face in snapshot.faces.iter().filter(|face| face.in_library()) {
+        let face_state = state.face(face.id);
+        if !changeable(face_state) {
+            continue;
+        }
+        // Each folder that holds a copy of the face, counted once however many copies it holds.
+        holding.clear();
+        for copy in snapshot.copies(face) {
+            let Some(file) = snapshot.files.get(copy.file as usize) else { continue };
+            for dir in file.key.path.ancestors().skip(1) {
+                if let Some(&at) = folders.get(dir)
+                    && !holding.contains(&at)
+                {
+                    holding.push(at);
+                }
+            }
+        }
+        let on = u32::from(wanted(face_state));
+        for &at in &holding {
+            counts[at].0 += on;
+            counts[at].1 += 1;
+        }
+    }
+    for (node, count) in library.folder_tree().iter().zip(counts) {
+        activity.insert(View::Folder(node.path.clone()), count);
+    }
+    activity
+}
 
 /// The row of `place`.
 fn row_of(place: &Place) -> Row {
@@ -269,7 +392,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let format = env.format();
     let rows = entries(library, &counts, &words);
     let groups: Vec<Row> = rows.iter().filter(|e| e.group).map(|e| e.key.clone()).collect();
-    let shown_rows = Shown(shown(&rows, &library.sidebar.open));
+    let activity = activity(library);
+    let refused = library.activation.refused(&words);
+    let shown_rows = Shown { rows: shown(&rows, &library.sidebar.open), activity: &activity, takes: refused.is_none() };
     let mut selection = Selection::single(row_of(&library.place));
     Stack::new().sizing(Sizing::Fill).label(words.sidebar.clone()).show(ui, |ui, _| {
         marks_ui::start_rename(ui.ctx(), library);
@@ -279,10 +404,18 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         // is read only.
         let roots: Vec<&Path> = library.folder_tree().iter().filter(|node| node.depth == 0).map(|node| node.path.as_path()).collect();
         let standard = library.standard_folder();
+        let columns = vec![
+            ColumnSpec::toggle(DOT, words.style_activate.clone(), ToggleColumn::default()),
+            ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0)),
+        ];
         let out = List::new(words.places.clone())
             .id(marks_ui::sidebar_list())
             .tree(true)
+            .header(false)
+            .columns(columns)
+            .space(SpaceAction::ToggleCell)
             .rename(true)
+            .rename_column(NAME)
             .can_rename(|key: &Row| match key {
                 Row::View(View::Collection(_) | View::Tag(_)) => writable,
                 Row::View(View::Folder(path)) => roots.contains(&path.as_path()),
@@ -295,26 +428,23 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             }))
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
-                let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
+                let Some(entry) = shown_rows.rows.get(item.at) else { return ListRow::new(Label::Empty) };
+                let mut row = ListRow::new(entry.label.clone()).depth(entry.depth).cells(item.cells());
+                // Every row keeps the dots' column, so the labels line up and none moves.
+                row = match shown_rows.dot(item.at) {
+                    Some(dot) => row.toggle(dot_cell(dot, &words, refused.as_ref())),
+                    None => row.in_label_column(),
+                };
                 // One muted line, cut where the sidebar is narrow: a row's label doesn't wrap, and
                 // wrapped lines under an empty label leave a blank line above the hint.
                 if matches!(key, Row::Hint(_)) {
-                    return ListRow::new(entry.label.clone()).depth(entry.depth).ink(RowInk::Muted);
+                    return row.ink(RowInk::Muted);
                 }
-                let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
                 if entry.group {
                     row = row.group(library.sidebar.open.is_open(key));
                 }
                 if matches!(key, Row::Head(_)) {
                     row = row.role(TypeRole::SectionCaption);
-                }
-                if let Row::View(View::Collection(_) | View::Tag(_) | View::Folder(_) | View::SmartFilter(_)) = key {
-                    // First, so it takes the end column and the count stands before it.
-                    row = row.trailing_part_revealed(
-                        ACTIVATE,
-                        TrailingFace::Strong(words.style_activate.clone()),
-                        words.activate_family.fill(&[("family", entry.label.as_str())]),
-                    );
                 }
                 if let Row::View(View::Collection(id)) = key
                     && let Some(c) = library.marks().data().collections.iter().find(|c| c.id == *id)
@@ -342,9 +472,14 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             });
         for event in &out.events {
             match event {
-                CollectionEvent::Item(Row::View(view), RowEvent::Trailing { part, .. }) if *part == ACTIVATE => {
-                    library.menu_target = Some(Target::View(view.clone()));
-                    library.run(ui.ctx(), LibraryCommand::ToggleActive, FireSource::Menu);
+                // A dot activates every font of its row, or deactivates them when all are on, as
+                // the row's menu does; the place shown and the selection stay.
+                CollectionEvent::Toggle(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) => {
+                    if let Row::View(view) = &after.key {
+                        library.menu_target = Some(Target::View(view.clone()));
+                        let command = if after.on { LibraryCommand::Activate } else { LibraryCommand::Deactivate };
+                        library.run(ui.ctx(), command, FireSource::Menu);
+                    }
                 }
                 CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                     if let Some(place) = keys.last().and_then(place_of) {
@@ -442,6 +577,28 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             });
         });
     });
+}
+
+/// The dot of a group row whose fonts are `on` out of `total`: an empty ring while none is on,
+/// a half-filled ring while some are, a filled dot while all are. It is named for the row, and
+/// its tooltip says what a click does, or why activation is refused.
+fn dot_cell((on, total): (u32, u32), words: &LibraryWords, refused: Option<&Label>) -> ToggleCell {
+    let state = match () {
+        _ if on == 0 || total == 0 => ToggleState::Off,
+        _ if on >= total => ToggleState::On,
+        _ => ToggleState::Mixed,
+    };
+    let filled = if state == ToggleState::Mixed { "contrast" } else { "circle_filled" };
+    let face = ToggleFace::icons(IconId::new(filled), IconId::new("circle"));
+    // The list fills `{row}` with the row's label.
+    let name = words.activate_family.fill(&[("family", "{row}")]);
+    let cell = ToggleCell::new(DOT, face, state, name).on_tone(Tone::Good).always_visible();
+    match refused {
+        Some(why) => cell.tooltip(why.clone()),
+        None if total == 0 => cell,
+        None if state == ToggleState::On => cell.tooltip(words.sidebar_deactivate_all.clone()),
+        None => cell.tooltip(words.sidebar_activate_all.clone()),
+    }
 }
 
 /// The Activate and Deactivate rows of a context menu over `target`, which run their command on

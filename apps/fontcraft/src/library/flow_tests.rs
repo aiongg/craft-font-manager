@@ -1021,12 +1021,15 @@ fn menu_item(fx: &Fixture, name: &str) -> craft::ui::testing::Target {
     node.and_then(|node| fx.target(node)).unwrap_or_else(|| panic!("the menu has {name}: {:?}", seen(fx)))
 }
 
-/// The sidebar row whose name starts with `start`, and its name.
+/// The sidebar row whose name starts with `start`, and its name; the row's label cell has the
+/// same name.
 fn sidebar_row(fx: &Fixture, start: &str) -> Option<(craft::ui::testing::Target, String)> {
     let list = fx.by_label("Places")?;
     let tree = fx.tree();
     let key = tree.keys().into_iter().find(|&key| {
-        tree.name_of(key).is_some_and(|name| name.starts_with(start)) && fx.target(key).is_some_and(|row| list.rect.contains_rect(row.rect))
+        tree.name_of(key).is_some_and(|name| name.starts_with(start))
+            && tree.role_of(key) != Some(Role::CELL)
+            && fx.target(key).is_some_and(|row| list.rect.contains_rect(row.rect))
     })?;
     Some((fx.target(key)?, tree.name_of(key)?.to_owned()))
 }
@@ -3162,4 +3165,52 @@ fn the_sample_field_keeps_its_place_while_the_status_changes_and_has_as_much_roo
     fx.settle();
     assert!(on_screen(&fx, "1 of 2 families · 1 selected"), "the status counts the filtered families: {:?}", seen(&fx));
     assert!((rect(&fx, "Sample text").left() - field.left()).abs() < 0.5, "a filter leaves the field where it was");
+}
+
+#[test]
+fn a_folder_s_activation_dot_activates_its_fonts_reads_mixed_when_some_are_on_and_deactivates_them_when_all_are() {
+    let (fonts, ledger) = (temp_folder("sidebar-dot"), temp_folder("sidebar-dot-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let (label, hack, ubuntu) = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let label = library.sources.folder_labels(std::slice::from_ref(&fonts.0), &LibraryWords::default()).remove(0);
+        let (hack, ubuntu) = (family(library, "Hack"), family(library, "Ubuntu"));
+        library.selection = Selection::single(ubuntu.clone());
+        (label, hack, ubuntu)
+    };
+    fx.settle();
+    let name = format!("Activate {label}");
+    let dot = |fx: &Fixture| fx.by_label(&name).expect("the folder's row shows its activation dot, named for the folder");
+    let state = |fx: &Fixture| fx.tree().toggled_of(dot(fx).node);
+    let wait = |fx: &mut Fixture| {
+        assert!(shared.borrow().as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
+        fx.settle();
+    };
+    assert_eq!(state(&fx), Some(craft::behavior::Mixed::Same(false)), "nothing is active yet");
+
+    fx.click(&dot(&fx)).settle();
+    wait(&mut fx);
+    assert_eq!(fake.registered().len(), 2, "the dot activated both fonts of the folder");
+    assert_eq!(state(&fx), Some(craft::behavior::Mixed::Same(true)));
+    {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        assert_eq!(library.place, Place::Library(View::All), "the place shown stays");
+        assert_eq!(library.selection.items, [ubuntu], "the selection stays on Ubuntu");
+    }
+
+    shared.borrow_mut().as_mut().expect("open").change_activation(&Target::Families(vec![hack]), super::activation::Change::Deactivate);
+    wait(&mut fx);
+    assert_eq!(state(&fx), Some(craft::behavior::Mixed::Mixed), "with one of two fonts on, the dot reads mixed");
+
+    // From mixed a click activates them all, and once all are on it deactivates them.
+    fx.click(&dot(&fx)).settle();
+    wait(&mut fx);
+    assert_eq!(fake.registered().len(), 2, "the click from mixed activated the rest");
+    fx.click(&dot(&fx)).settle();
+    wait(&mut fx);
+    assert!(fake.registered().is_empty(), "the click with all on deactivated them");
+    assert_eq!(state(&fx), Some(craft::behavior::Mixed::Same(false)));
 }

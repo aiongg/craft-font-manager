@@ -1093,6 +1093,9 @@ craft::ui::words! {
         print_version: template "fontLibrary.printVersion" = "Version {version}";
         print_paragraph: "fontLibrary.printParagraph" = "Paragraph";
         print_characters: "fontLibrary.printCharacters" = "Characters";
+        // sidedots: the activation dot of a sidebar row that stands for a group of fonts.
+        sidebar_activate_all: "fontLibrary.sidebarActivateAll" = "Activate All";
+        sidebar_deactivate_all: "fontLibrary.sidebarDeactivateAll" = "Deactivate All";
     }
 }
 
