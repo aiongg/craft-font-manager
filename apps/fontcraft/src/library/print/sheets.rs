@@ -15,9 +15,12 @@ use craft::pdf::write::backend::text::{Font, GlyphId, KrillaGlyph, TextDirection
 use craft::pdf::write::backend::{SerializeSettings, surface::Surface};
 use craft::pdf::write::{self, Metadata, WriteError, Writer};
 use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::pen::ControlBoundsPen;
+use skrifa::outline::{DrawSettings, OutlineGlyphCollection};
 use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider};
 
+use crate::prefs::{DEFAULT_GLYPH_SIZE, GLYPH_SIZES};
 use crate::words::LibraryWords;
 
 /// The paper a sheet is laid out on.
@@ -100,10 +103,6 @@ impl Default for GlyphLook {
     }
 }
 
-/// The sizes a glyph sheet can print its glyphs at, in points.
-pub const GLYPH_SIZES: std::ops::RangeInclusive<f64> = 6.0..=48.0;
-/// The glyphs' size until the user picks another.
-pub const DEFAULT_GLYPH_SIZE: f32 = 12.0;
 /// The headings' colour when the theme's accent is too pale for white paper.
 const DARK_GRAY: Rgb = [64, 64, 64];
 
@@ -166,10 +165,12 @@ const WATERFALL: [f32; 12] = [8.0, 9.0, 10.0, 12.0, 14.0, 18.0, 24.0, 30.0, 36.0
 /// Room for the size beside each waterfall line.
 const SIZE_COLUMN: f32 = 34.0;
 /// The glyph grid's cells: the narrowest a cell may be, as a multiple of the glyphs' size and in
-/// points, and the room round a glyph and under its code point.
+/// points; the height of a glyph's box, as a multiple of the glyphs' size; and the room between a
+/// glyph's box and its cell's edges and code point.
 const CELL_WIDTH_PER_SIZE: f32 = 2.2;
 const CELL_MIN_WIDTH: f32 = 22.0;
-const CELL_PAD: f32 = 6.0;
+const GLYPH_BOX: f32 = 1.4;
+const GLYPH_GAP: f32 = 3.0;
 /// The size of a cell's code point and of the section headings.
 const CODE_SIZE: f32 = 5.5;
 const HEADING_SIZE: f32 = 7.0;
@@ -646,24 +647,32 @@ fn glyph_sheet(sheet: &Sheet, style: &FaceData, look: &GlyphLook) -> Result<Writ
     // The grid: as many columns as cells of the narrowest width fit, stretched to the room.
     let columns = ((out.room() / (size * CELL_WIDTH_PER_SIZE).max(CELL_MIN_WIDTH)).floor() as usize).max(1);
     let cell_width = out.room() / columns as f32;
-    let cell_height = CELL_PAD + size * 1.3 + CODE_SIZE + CELL_PAD;
+    // Each cell: a glyph's box with the code point under it.
+    let glyph_box = Area { width: cell_width - 2.0 * GLYPH_GAP, height: size * GLYPH_BOX };
+    let code_above = out.faces[label].above(CODE_SIZE);
+    let cell_height = GLYPH_GAP + glyph_box.height + GLYPH_GAP + out.faces[label].line(CODE_SIZE) + 1.0;
     let face = &out.faces[0];
-    let upem = face.upem;
-    let advances = face.parsed().map(|font| {
-        let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
-        mapped.iter().map(|(_, gid)| metrics.advance_width(skrifa::GlyphId::new(*gid)).unwrap_or(0.0)).collect::<Vec<f32>>()
-    });
-    let advances = advances.unwrap_or_else(|| vec![0.0; mapped.len()]);
-
-    // The characters by block, in code point order; the blocks the table leaves out are one "Other".
-    let mut sections: Vec<(String, Vec<usize>)> = Vec::new();
-    for (at, (c, _)) in mapped.iter().enumerate() {
-        let block = super::blocks::block_of(*c).map_or_else(|| words.print_other_block.as_str().to_owned(), str::to_owned);
-        match sections.last_mut() {
-            Some((name, ats)) if *name == block => ats.push(at),
-            _ => sections.push((block, vec![at])),
+    let (upem, ascent, descent) = (face.upem, face.ascent, face.descent);
+    // The baseline the glyphs share in their boxes, as far down the box as the face's ascent
+    // reaches down its height.
+    let span = ascent - descent;
+    let shared = if span > 0.0 { (ascent / span).clamp(0.5, 0.9) } else { 0.8 } * glyph_box.height;
+    let (advances, inks) = match face.parsed() {
+        Some(font) => {
+            let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+            let outlines = font.outline_glyphs();
+            mapped
+                .iter()
+                .map(|(_, gid)| {
+                    let gid = skrifa::GlyphId::new(*gid);
+                    let advance = metrics.advance_width(gid).unwrap_or(0.0);
+                    (advance, ink(&outlines, gid).unwrap_or([0.0, descent, advance, ascent]))
+                })
+                .unzip()
         }
-    }
+        None => (vec![0.0; mapped.len()], vec![[0.0, descent, 0.0, ascent]; mapped.len()]),
+    };
+    let sections = sections(mapped.iter().map(|(c, _)| *c), words.print_other_block.as_str());
 
     // The heading: the sheet's kind and the date, the name in the font itself when it can draw
     // it, the facts, and a strong rule.
@@ -720,15 +729,15 @@ fn glyph_sheet(sheet: &Sheet, style: &FaceData, look: &GlyphLook) -> Result<Writ
                 out.put(Item::Frame { x: left, y, w: cell_width, h: cell_height, color: outline });
                 let Some(&at) = row.get(column) else { continue };
                 let (c, glyph) = mapped[at];
-                let advance = advances.get(at).copied().unwrap_or(0.0) / upem;
-                // A glyph wider than its cell is drawn smaller.
-                let room = cell_width - 4.0;
-                let shown = if advance * size > room && advance > 0.0 { room / advance } else { size };
-                let x = left + (cell_width - advance * shown) / 2.0;
-                out.put(Item::Glyph { face: 0, size: shown, x, y: y + CELL_PAD + size, glyph, advance, text: c.to_string() });
+                let advance = advances[at] / upem;
+                let ink = inks[at].map(|unit| unit / upem);
+                let placed = glyph_box.fit(ink, size, shared);
+                let (x, baseline) = (left + GLYPH_GAP + placed.x, y + GLYPH_GAP + placed.baseline);
+                out.put(Item::Glyph { face: 0, size: placed.size, x, y: baseline, glyph, advance, text: c.to_string() });
                 let code = format!("{:04X}", u32::from(c));
                 let code_x = left + (cell_width - out.faces[label].width(&code, CODE_SIZE)) / 2.0;
-                out.put(Item::Text { face: label, size: CODE_SIZE, x: code_x, y: y + cell_height - CELL_PAD + 1.0, text: code, color: MUTED });
+                let code_y = y + GLYPH_GAP + glyph_box.height + GLYPH_GAP + code_above;
+                out.put(Item::Text { face: label, size: CODE_SIZE, x: code_x, y: code_y, text: code, color: MUTED });
             }
             y += cell_height;
         }
@@ -736,6 +745,74 @@ fn glyph_sheet(sheet: &Sheet, style: &FaceData, look: &GlyphLook) -> Result<Writ
     }
     let footer = words.print_glyphs_footer.fill(&[("name", &name)]);
     out.finish(&footer, words, format)
+}
+
+/// The characters `chars`, in code point order, as sections: each Unicode block's run of them
+/// under its name, then those in no block under `other`. Each section holds the characters'
+/// places in `chars`. Block names are Unicode's own and stay in English, as code point names do.
+fn sections(chars: impl Iterator<Item = char>, other: &str) -> Vec<(String, Vec<usize>)> {
+    let mut sections: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut outside = Vec::new();
+    for (at, c) in chars.enumerate() {
+        let Some(block) = unicode_blocks::find_unicode_block(c) else {
+            outside.push(at);
+            continue;
+        };
+        match sections.last_mut() {
+            Some((name, ats)) if name == block.name() => ats.push(at),
+            _ => sections.push((block.name().to_owned(), vec![at])),
+        }
+    }
+    if !outside.is_empty() {
+        sections.push((other.to_owned(), outside));
+    }
+    sections
+}
+
+/// The control box of glyph `gid`'s outline in font units, `[x_min, y_min, x_max, y_max]` with y
+/// up: it holds the ink. None for a glyph without an outline, such as a bitmap or an empty glyph.
+fn ink(outlines: &OutlineGlyphCollection<'_>, gid: skrifa::GlyphId) -> Option<[f32; 4]> {
+    let mut pen = ControlBoundsPen::new();
+    outlines.get(gid)?.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen).ok()?;
+    let bounds = pen.bounding_box()?;
+    Some([bounds.x_min, bounds.y_min, bounds.x_max, bounds.y_max])
+}
+
+/// A glyph's box in a cell, in points.
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    width: f32,
+    height: f32,
+}
+
+/// Where a glyph is drawn in its box: its size, and its origin and baseline from the box's left
+/// and top.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    size: f32,
+    x: f32,
+    baseline: f32,
+}
+
+impl Area {
+    /// Places a glyph whose ink spans `ink` (`[x_min, y_min, x_max, y_max]` in ems, y up) at
+    /// `size`, centred across the box. It sits on the baseline the glyphs share, `shared` below
+    /// the box's top, while its ink fits there; otherwise it is centred in the box, drawn smaller
+    /// when it is wider or taller than the box.
+    fn fit(self, ink: [f32; 4], size: f32, shared: f32) -> Placed {
+        let [x_min, y_min, x_max, y_max] = ink;
+        let (wide, tall) = (x_max - x_min, y_max - y_min);
+        let fits = |scale: f32| wide * scale <= self.width && tall * scale <= self.height;
+        let on_shared = fits(size) && y_max * size <= shared && shared - y_min * size <= self.height;
+        let size = if fits(size) {
+            size
+        } else {
+            let room = |have: f32, ink: f32| if ink > 0.0 { have / ink } else { f32::INFINITY };
+            size.min(room(self.width, wide)).min(room(self.height, tall))
+        };
+        let baseline = if on_shared { shared } else { self.height / 2.0 + (y_max + y_min) / 2.0 * size };
+        Placed { size, x: self.width / 2.0 - (x_min + x_max) / 2.0 * size, baseline }
+    }
 }
 
 /// Whether `face` draws every character of `text` but its spaces.
@@ -805,5 +882,39 @@ mod tests {
         let deep = [40, 60, 160];
         assert_eq!(paper_accent(deep), deep, "a deep accent reads on white paper");
         assert_ne!(paper_accent([250, 230, 120]), [250, 230, 120], "a pale accent would not read on white paper");
+    }
+
+    #[test]
+    fn characters_in_no_block_share_one_section_after_the_blocks() {
+        // U+2FE0 and U+2FFFD lie between blocks; the others are in blocks.
+        let chars = ['A', 'B', '\u{2FE0}', '\u{3042}', '\u{1F600}', '\u{2FFFD}'];
+        let sections = sections(chars.into_iter(), "Other");
+        let others: Vec<usize> = sections.iter().enumerate().filter(|(_, (name, _))| name == "Other").map(|(at, _)| at).collect();
+        assert_eq!(others, [sections.len() - 1], "one section of characters in no block, after the blocks");
+        assert_eq!(sections[sections.len() - 1].1, [2, 5], "it holds every character in no block");
+        let mut names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), sections.len(), "each block is one section");
+    }
+
+    #[test]
+    fn a_glyph_stays_inside_its_box() {
+        let area = Area { width: 20.0, height: 14.0 };
+        let (size, shared) = (10.0, 11.0);
+        let inside = |ink: [f32; 4]| {
+            let placed = area.fit(ink, size, shared);
+            let [x_min, y_min, x_max, y_max] = ink.map(|em| em * placed.size);
+            let (left, right) = (placed.x + x_min, placed.x + x_max);
+            let (top, bottom) = (placed.baseline - y_max, placed.baseline - y_min);
+            assert!(left >= 0.0 && right <= area.width && top >= 0.0 && bottom <= area.height, "{ink:?} drawn inside its box: {placed:?}");
+            placed
+        };
+        let plain = inside([0.05, 0.0, 0.6, 0.7]);
+        assert!(plain.size == size && plain.baseline == shared, "a glyph that fits keeps its size and the shared baseline");
+        assert!(inside([0.0, -0.2, 0.6, 1.8]).size < size, "a glyph taller than its box is drawn smaller");
+        assert!(inside([0.0, 0.0, 2.6, 0.7]).size < size, "a glyph wider than its box is drawn smaller");
+        inside([0.0, -0.6, 0.5, 0.5]);
+        inside([-0.3, 0.6, -0.05, 0.8]);
     }
 }

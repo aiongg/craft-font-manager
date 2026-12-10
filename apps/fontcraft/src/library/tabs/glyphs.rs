@@ -24,13 +24,13 @@ use craft::ui::text::{NumberField, TextField};
 use craft::ui::tile_grid::{CaptionPlace, GridZoom, PictureEdge, ThumbnailSlider, Tile, TileGrid};
 use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
+use crate::library::commands::LibraryCommand;
 use crate::library::faces::sample_face;
 use crate::library::glyphs::names;
 use crate::library::glyphs::{CategoryNames, CopyWhat, Source, Status, copy_text};
 use crate::library::preview::Preview;
-use crate::library::print;
-use crate::library::print::sheets::{DEFAULT_GLYPH_SIZE, GLYPH_SIZES};
 use crate::library::{Action, Library};
+use crate::prefs::GLYPH_SIZES;
 use crate::words::LibraryWords;
 
 /// The first of the panel's categories, the whole font.
@@ -139,12 +139,9 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let shown_style = face.style.to_string();
     let mut style = shown_style.clone();
     let mut category = glyphs.settings.category.clone();
-    let saved_size = library.settings.lock().get().print.glyph_size;
-    let mut print_size = if saved_size.is_finite() { f64::from(saved_size) } else { f64::from(DEFAULT_GLYPH_SIZE) };
-    let print_press = print_row(ui, words, &mut print_size);
-    let print_size = print_size.clamp(*GLYPH_SIZES.start(), *GLYPH_SIZES.end()) as f32;
-    if print_size != saved_size {
-        library.settings.lock().update(|all| all.print.glyph_size = print_size);
+    let print_size = library.settings.lock().get().print.glyph_points();
+    if let Some(size) = print_row(ui, words, print_size) {
+        library.settings.lock().update(|all| all.print.glyph_size = size);
     }
     let glyphs = &mut library.glyphs;
     controls(ui, words, &source, &styles, &mut style, &mut category);
@@ -237,45 +234,26 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     if let Some(text) = copied {
         library.ask(Action::CopyText(text));
     }
-    let (kind, family, face) = (print::Kind::Glyphs, key.clone(), Some(face.id));
-    match print_press {
-        PrintPress::Print => library.ask(Action::Print(print::Ask::Open { kind, family, face })),
-        PrintPress::Save => library.ask(Action::Print(print::Ask::SaveAs { kind, family, face })),
-        PrintPress::None => {}
-    }
 }
 
-/// What the print row asked for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PrintPress {
-    None,
-    /// Print…: the Print dialog.
-    Print,
-    /// Save as PDF…: straight to the save picker.
-    Save,
-}
-
-/// The print row: the glyphs' size on the sheet, Print… and Save as PDF…; returns which was pressed.
-fn print_row(ui: &mut Ui, words: &LibraryWords, size: &mut f64) -> PrintPress {
+/// The print row: the glyphs' size on the sheet, then Print… and Save as PDF…, which fire their
+/// commands and are off while a sheet is being printed or saved. Returns the size the user typed.
+fn print_row(ui: &mut Ui, words: &LibraryWords, size: f32) -> Option<f32> {
     let ids = ui.scope_id().with("glyph-print");
-    let mut pressed = PrintPress::None;
+    let shown = Some(f64::from(size));
+    let mut typed = shown;
     Row::new().id(ids).fill_width().wrap(true).show(ui, |ui, _| {
         Text::new(words.glyphs_print_at.clone()).show(ui);
-        let mut typed = Some(*size);
         NumberField::new(words.glyphs_print_at.clone(), Bind::bound(&mut typed))
             .range(GLYPH_SIZES)
             .unit_kind(UnitKind::Points)
             .id(ids.with("size"))
             .show(ui);
-        *size = typed.unwrap_or(*size);
-        if Button::new(words.print_button.clone()).variant(Variant::GHOST).id_salt("print-glyphs").show(ui).clicked() {
-            pressed = PrintPress::Print;
-        }
-        if Button::new(words.glyphs_save_pdf.clone()).variant(Variant::GHOST).id_salt("save-glyphs-pdf").show(ui).clicked() {
-            pressed = PrintPress::Save;
-        }
+        Button::new(words.print_button.clone()).command(LibraryCommand::PrintGlyphs).variant(Variant::GHOST).id_salt("print-glyphs").show(ui);
+        Button::new(words.glyphs_save_pdf.clone()).command(LibraryCommand::SaveGlyphsPdf).variant(Variant::GHOST).id_salt("save-glyphs-pdf").show(ui);
     });
-    pressed
+    let typed = typed.filter(|typed| Some(*typed) != shown)?;
+    Some(typed.clamp(*GLYPH_SIZES.start(), *GLYPH_SIZES.end()) as f32)
 }
 
 /// The style and the set to show.

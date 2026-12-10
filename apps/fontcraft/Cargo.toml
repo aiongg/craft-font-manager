@@ -60,6 +60,8 @@ skrifa = { workspace = true }
 # Clean Font Caches: which apps are open, read from the system's process list in this process
 # (MIT; the version craft-platform pins).
 sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
+# The Unicode blocks the glyph sheet groups its characters by (MIT).
+unicode-blocks = "0.1.11"
 
 # Move to Trash: the file manager's call, which says where the file went in the Trash.
 [target.'cfg(target_os = "macos")'.dependencies]

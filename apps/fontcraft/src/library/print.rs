@@ -1,9 +1,9 @@
-//! Printing: File › Print Specimen…, the Info tab's Print… and the Glyphs tab's Print Glyphs…
-//! open the Print dialog over a family's specimen or a style's glyphs. The dialog previews the
-//! pages; Print sends them to the printer chosen, and Save as PDF asks where to save them. Each
-//! sheet is laid out and written as PDF off the UI thread.
+//! Printing: File › Print Specimen…, the Info tab's Print… and the Glyphs tab's Print… open the
+//! Print dialog over a family's specimen or a style's glyphs. The dialog previews the pages; Print
+//! sends them to the printer chosen, and Save as PDF asks where to save them. The Glyphs tab's
+//! Save as PDF… asks where to save its sheet without the dialog. Each sheet is laid out and
+//! written as PDF off the UI thread.
 
-pub mod blocks;
 pub mod sheets;
 
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use craft::egui::{Context, FontFamily, pos2, vec2};
 use craft::host::{Host, PickId, PickRequest, Picked};
-use craft::i18n::Format;
+use craft::i18n::{DateStyle, DateTime, Format, TimeZone};
 use craft::print::ui::{
     Destination, Duplex, HostedPrint, PrintAnswer, PrintFinish, PrintLayout, PrintSection, PrintSheet, Printer, SheetPage, State,
 };
@@ -197,14 +197,15 @@ fn request(library: &Library, kind: Kind, key: &FamilyKey, face: Option<FaceId>)
 }
 
 /// How a glyph sheet of the file at `path` looks: the size last chosen, the file's format, the
-/// theme's accent as paper shows it, and today's date.
+/// theme's accent as paper shows it, and today's date on the system's clock, as the user's region
+/// writes dates.
 fn glyph_look(library: &Library, path: Option<&std::path::Path>) -> GlyphLook {
-    let size = library.settings.lock().get().print.glyph_size;
+    let size = library.settings.lock().get().print.glyph_points();
     let format = path.and_then(|path| path.extension()).map(|ext| ext.to_string_lossy().to_uppercase()).unwrap_or_default();
     let ctx = &library.repaint;
     let env = Env::of_root(ctx);
     let accent = StyleCx::of_env(ctx, &env).color(env.tokens.color.accent.solid).egui();
-    let date = env.today().map(|day| format!("{:04}-{:02}-{:02}", day.year, day.month, day.day));
+    let date = Some(env.dates().format(DateTime::from_system(std::time::SystemTime::now(), TimeZone::Local), DateStyle::DATE));
     GlyphLook { size, format, accent: sheets::paper_accent([accent.r(), accent.g(), accent.b()]), date }
 }
 

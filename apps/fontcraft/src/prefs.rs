@@ -61,7 +61,12 @@ pub struct Prefs {
     pub print: PrintPrefs,
 }
 
-/// The Print dialog: `[print]`.
+/// The sizes a glyph sheet can print its glyphs at, in points.
+pub const GLYPH_SIZES: std::ops::RangeInclusive<f64> = 6.0..=48.0;
+/// The glyph sheet's glyph size until the user picks another.
+pub const DEFAULT_GLYPH_SIZE: f32 = 12.0;
+
+/// The Print dialog's last choices and the Glyphs tab's glyph size: `[print]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrintPrefs {
@@ -69,13 +74,22 @@ pub struct PrintPrefs {
     pub paper: String,
     /// The specimen shows every style of the family.
     pub every_style: bool,
-    /// The size the glyph sheet prints its glyphs at, in points.
+    /// The size the glyph sheet prints its glyphs at, in points, as the Glyphs tab sets it; read it
+    /// through [`PrintPrefs::glyph_points`].
     pub glyph_size: f32,
+}
+
+impl PrintPrefs {
+    /// The glyph sheet's glyph size: the saved one within [`GLYPH_SIZES`], or the default when the
+    /// file holds no number.
+    pub fn glyph_points(&self) -> f32 {
+        if self.glyph_size.is_finite() { self.glyph_size.clamp(*GLYPH_SIZES.start() as f32, *GLYPH_SIZES.end() as f32) } else { DEFAULT_GLYPH_SIZE }
+    }
 }
 
 impl Default for PrintPrefs {
     fn default() -> Self {
-        PrintPrefs { paper: String::new(), every_style: false, glyph_size: crate::library::print::sheets::DEFAULT_GLYPH_SIZE }
+        PrintPrefs { paper: String::new(), every_style: false, glyph_size: DEFAULT_GLYPH_SIZE }
     }
 }
 
