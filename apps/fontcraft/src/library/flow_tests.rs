@@ -2350,6 +2350,7 @@ fn use_as_standard_folder_in_a_folder_s_menu_marks_its_row_and_the_library_page_
     assert!(fx.texts().iter().any(|painted| painted.text == path), "the Library page names the folder: {:?}", seen(&fx));
 }
 
+#[test]
 fn rescan_finds_a_font_written_into_a_folder_that_reported_no_change() {
     let (fonts, ledger) = (temp_folder("rescan"), temp_folder("rescan-ledger"));
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
