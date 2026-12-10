@@ -7,7 +7,7 @@ use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
 use craft::ui::choice::{Radio, RadioGroup};
 use craft::ui::contract::{Bind, Gap, Props as _, RowAlign, Show as _, ShowContainer as _};
-use craft::ui::layout_components::Stack;
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
@@ -35,14 +35,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let in_library = matches!(library.place, Place::Library(_));
     let mut ask = None;
-    Bar::new(words.top_bar.clone(), BarKind::Tool)
-        .tab_stops()
-        .gap(Gap::Item)
-        .align(RowAlign::Center)
-        .leading(|ui, _| {
-            ToggleButton::command(LibraryCommand::ToggleSidebar).icon(IconId::new("panel_left")).icon_only().show(ui);
-        })
-        .show(ui, |ui, _| {
+    Bar::new(words.top_bar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+        // The toggle stands in the body, whose members sit on the line's middle, so it lines up with
+        // the search field; the search field and the sort button are centred in the room after it.
+        ToggleButton::command(LibraryCommand::ToggleSidebar).icon(IconId::new("panel_left")).icon_only().show(ui);
+        Row::new().fill_width().gap(Gap::Item).align(RowAlign::Center).show(ui, |ui, _| {
             TextField::search(words.search.clone(), Bind::bound(&mut library.search))
                 .placeholder(words.search_hint.clone())
                 .id(search_id())
@@ -57,6 +54,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 ask = Some(action);
             }
         });
+    });
     if let Some(action) = ask {
         library.ask(action);
     }

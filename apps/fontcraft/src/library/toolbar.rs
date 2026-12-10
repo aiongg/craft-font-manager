@@ -14,13 +14,13 @@ use craft::i18n::{Direction, Format};
 use craft::settings::SharedSettings;
 use craft::theme::Variant;
 use craft::theme::variant::{Emphasis, Tone};
-use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
+use craft::ui::bars::{Bar, BarKind, StatusMessage};
 use craft::ui::buttons::{Button, IconButton, Link, ToggleButton};
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{
     Bind, Entry, Gap, PaneEdge, Politeness, Props as _, ShellPane, Show as _, ShowContainer as _, SizeLimits, Sizing, Trigger, announce, clicked,
 };
-use craft::ui::display::{Badge, Divider};
+use craft::ui::display::{Badge, Divider, Elide, Progress, Shade, Text};
 use craft::ui::docking::SplitArea;
 use craft::ui::docking::SplitFramesCx as _;
 use craft::ui::docking::tree::FrameRules;
@@ -129,7 +129,9 @@ pub fn over_bottom_bar<S>(
 ) {
     let env = Env::of(ui);
     let words = env.words::<LibraryWords>().clone();
-    let line = env.tokens.size.bar.options;
+    // The split makes no frame smaller than a pane's least extent, so the bar's line is at least
+    // that tall and its controls sit in the middle of the whole frame.
+    let line = env.tokens.size.bar.options.max(env.tokens.size.pane.least);
     let rect = ui.available_rect_before_wrap();
     let prefs = settings.lock().get().sample_bar.clone();
     if !prefs.shown || !library(state).shows_samples() {
@@ -179,9 +181,8 @@ pub fn over_bottom_bar<S>(
     }
 }
 
-/// The height past which the bottom bar is taller than its line of `line`: half a control more.
-/// The split lays its frames out on a coarse grid, so the frame of one line can be a little taller
-/// than `line`.
+/// The height past which the bottom bar is taller than its line of `line`: half a control more,
+/// so a drag that ends near one line sets one line back.
 fn taller_than(line: f32, env: &Env) -> f32 {
     line + env.tokens.size.control.md / 2.0
 }
@@ -246,18 +247,27 @@ struct Status {
     /// The share done while the library reads its folders or an export runs; `Some(None)` while
     /// it can't tell.
     progress: Option<Option<f32>>,
+    /// The widest counts the library can show, whose width the status keeps whatever it says, so
+    /// the sample field after it stays put while the counts, the selection or the progress change.
+    room: String,
 }
 
 impl Status {
-    /// Shows the status at the start of the bottom line: the text ends in an ellipsis when the
-    /// line is short, and shows whole on hover.
+    /// Shows the status at the start of the bottom line, as wide as its `room`: a text longer
+    /// than that ends in an ellipsis and shows whole on hover. Progress shows its bar under the
+    /// text, inside the same width.
     fn show(&self, ui: &mut Ui) {
+        let text = |shade| Text::new(self.text.clone()).shade(shade).elide(Elide::End).sample(self.room.clone());
         match self.progress {
             Some(fraction) => {
-                StatusProgress::new(self.text.clone(), fraction).show(ui);
+                Stack::new().gap(Gap::None).show(ui, |ui, _| {
+                    text(Shade::Muted).show(ui);
+                    let bar = fraction.map_or_else(Progress::indeterminate, Progress::new);
+                    bar.label(self.text.clone()).show(ui);
+                });
             }
             None => {
-                StatusMessage::new(self.text.clone()).show(ui);
+                text(Shade::Faint).show(ui);
             }
         }
     }
@@ -294,7 +304,26 @@ fn status(library: &mut Library, words: &LibraryWords, format: &Format) -> Statu
         }
         (None, None) => (counts(library, words, format), None),
     };
-    Status { text, progress: busy.then_some(fraction) }
+    Status { text, progress: busy.then_some(fraction), room: widest_counts(library, words, format) }
+}
+
+/// The widest counts the library can show: every family shown of every family, every family
+/// hidden when the library has symbol, maths or emoji fonts to hide, and every family selected.
+/// Its width changes only when the library's size does.
+fn widest_counts(library: &Library, words: &LibraryWords, format: &Format) -> String {
+    let all = library.snapshot.families.len() as u64;
+    let all_text = format.integer(all);
+    let styles = library.snapshot.grouping == Grouping::Styles;
+    let entries = if styles { &words.shown_styles } else { &words.shown_families };
+    let families = entries.text(all, &all_text);
+    let mut text = words.shown_of.fill(&[("shown", &all_text), ("families", &families)]).to_string();
+    if !library.view.show_non_text && library.snapshot.families.iter().any(|family| !family.category.is_text()) {
+        text.push_str(words.detail_join.as_str());
+        text.push_str(&words.hidden_families.text(all, &all_text));
+    }
+    text.push_str(words.detail_join.as_str());
+    text.push_str(&words.selected_families.text(all, &all_text));
+    text
 }
 
 /// How many families show of the place's, how many the view hides and how many are selected:
