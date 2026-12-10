@@ -86,8 +86,9 @@ apps/fontcraft             package fontcraft, binary fontcraft
   src/library/             the library in the window: state and actions (mod.rs), commands,
                            top bar (topbar.rs), panes (layout.rs),
                            sidebar, body (view.rs), filter column (filters.rs), rows and cards
-                           (cards.rs), preview toolbar (toolbar.rs), details pane (details.rs; preview tabs in
-                           tabs/, their shared state in preview.rs), glyphs.rs, compare.rs, features_ui.rs,
+                           (cards.rs), view bar, sample bar and status bar (toolbar.rs),
+                           details pane (details.rs; preview tabs in tabs/, their shared state in
+                           preview.rs), glyphs.rs, compare.rs, features_ui.rs,
                            facts_cache.rs, marks_ui.rs, smart_ui.rs, faces.rs, samples.rs,
                            activation(_ui).rs, styles.rs
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
