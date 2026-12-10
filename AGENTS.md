@@ -90,14 +90,20 @@ apps/fontcraft             package fontcraft, binary fontcraft
                            details pane (details.rs; preview tabs in tabs/, their shared state in
                            preview.rs), glyphs.rs, compare.rs, features_ui.rs,
                            facts_cache.rs, marks_ui.rs, smart_ui.rs, faces.rs, samples.rs,
-                           activation(_ui).rs, styles.rs
+                           activation(_ui).rs, styles.rs, Show in Folder (reveal.rs), CSS and
+                           collection export (export.rs), Move to Trash (trash.rs), copies of a
+                           font in several files (copies.rs), Import Fonts (import.rs)
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/menus.rs             the menu bar: craft-menu's model over the commands, native on macOS
+  src/settings.rs          the Settings window: Appearance, Library, Activation, Online, Start-up
+  src/startup/             Settings › Start-up: starting the app as the user signs in
   src/shortcuts.rs         Help › Keyboard Shortcuts: the window's keymap, read-only, grouped by menu
   src/prefs.rs             Prefs: config.toml through craft-settings
   src/words.rs             the I18n: craft-i18n's rows joined with the panel's own
-crates/library             craft-font-library: the user's font library, no UI
-crates/activation          craft-font-activation: making library fonts active, no UI
+crates/library             craft-font-library: the user's font library, no UI; WOFF and WOFF2
+                           files unpacked as they are read (webfont.rs)
+crates/activation          craft-font-activation: making library fonts active, no UI; web fonts
+                           activated as the plain fonts they hold (unpacked.rs)
 crates/os-macos            craft-font-os-macos-shim: the CoreText calls
 ```
 
