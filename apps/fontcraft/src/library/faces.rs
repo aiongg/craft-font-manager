@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use craft::egui::epaint::text::PlacedRow;
 use craft::egui::{Color32, Galley, Pos2, Rect, Vec2};
 use craft::i18n::{Direction, base_direction};
 use craft::ui::fonts::{FaceBytes, FaceState, FontRef};
@@ -139,11 +140,18 @@ struct Breaks {
     elide: bool,
     /// The side of the widest line the others keep to.
     side: Side,
+    /// Wrapped lines, except each paragraph's last, run the whole of `wrap`.
+    justify: bool,
 }
 
 impl Breaks {
     /// One whole line.
-    const LINE: Breaks = Breaks { wrap: None, elide: false, side: Side::Left };
+    const LINE: Breaks = Breaks { wrap: None, elide: false, side: Side::Left, justify: false };
+
+    /// Lines wrapped at `width`, placed by `align` in the direction of `text`.
+    fn wrapped(width: f32, align: SampleAlign, text: &str) -> Breaks {
+        Breaks { wrap: Some(width), elide: false, side: side_of(align, text), justify: align.justified() }
+    }
 }
 
 /// A laid-out sample.
@@ -200,7 +208,11 @@ fn lay_out(painter: &ContentPainterCx<'_>, sample: &Sample<'_>, size: f32, break
     };
     let doc = DocText { wrap: breaks.wrap, align: breaks.side.align(), elide: breaks.elide, ..DocText::new(&runs) };
     let laid = painter.layout(&doc);
-    Laid { galley: laid.galley, first_baseline: laid.first_baseline, gap, color: sample.color, size }
+    let mut galley = laid.galley;
+    if let (true, Some(width)) = (breaks.justify, breaks.wrap) {
+        justify(&mut galley, width, breaks.side);
+    }
+    Laid { galley, first_baseline: laid.first_baseline, gap, color: sample.color, size }
 }
 
 /// Whether the face of `covers` lacks `c`, which then shows as a box. Spaces and controls are
@@ -337,8 +349,9 @@ pub fn exact_baseline(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample
 /// placed across `rect` by `align` and the block centred in its height. A face whose first line
 /// does not fit the height shows on one line ([`paint_line`]).
 pub fn paint_wrapped_sample(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) {
-    let side = side_of(align, sample.text);
-    let laid = lay_out(painter, &sample, sample.points, Breaks { wrap: Some(rect.width()), elide: false, side });
+    let breaks = Breaks::wrapped(rect.width(), align, sample.text);
+    let side = breaks.side;
+    let laid = lay_out(painter, &sample, sample.points, breaks);
     let rows = &laid.galley.rows;
     let whole = rows.iter().take_while(|row| row.max_y() <= rect.height()).count();
     let Some(last) = whole.checked_sub(1).and_then(|at| rows.get(at)) else {
@@ -375,8 +388,9 @@ pub fn paint_block_gaps(painter: &ContentPainterCx<'_>, clip: Rect, block: &Bloc
 /// across `rect` by `align` in the text's own direction. For text typed in the face: lines that
 /// don't fit the height run past it rather than shrink.
 pub fn lay_out_block(painter: &ContentPainterCx<'_>, rect: Rect, sample: Sample<'_>, align: SampleAlign) -> Block {
-    let side = side_of(align, sample.text);
-    let laid = lay_out(painter, &sample, sample.points, Breaks { wrap: Some(rect.width()), elide: false, side });
+    let breaks = Breaks::wrapped(rect.width(), align, sample.text);
+    let side = breaks.side;
+    let laid = lay_out(painter, &sample, sample.points, breaks);
     let x = rect.left() + (rect.width() - laid.size().x).max(0.0) * side.share();
     Block { galley: laid.galley, at: Pos2::new(x, rect.top()), gap: laid.gap, color: laid.color, size: laid.size }
 }
@@ -411,12 +425,71 @@ impl Side {
 
 /// The side `align` puts `text` at, read in the text's own direction.
 fn side_of(align: SampleAlign, text: &str) -> Side {
-    let rtl = base_direction(text) == Some(Direction::Rtl);
-    match (align, rtl) {
-        (SampleAlign::Centre, _) => Side::Centre,
-        (SampleAlign::Start, false) | (SampleAlign::End, true) => Side::Left,
-        (SampleAlign::Start, true) | (SampleAlign::End, false) => Side::Right,
+    let at_end = match align.line() {
+        SampleAlign::Start | SampleAlign::JustifyStart => false,
+        SampleAlign::End | SampleAlign::JustifyEnd => true,
+        SampleAlign::Centre | SampleAlign::JustifyCentre => return Side::Centre,
+    };
+    if at_end == (base_direction(text) == Some(Direction::Rtl)) { Side::Left } else { Side::Right }
+}
+
+/// Stretches each wrapped row of `galley` that ends inside a paragraph to `width`: its first ink
+/// at the left edge, its last at the right, the room left over shared out between the spaces
+/// among its words. The other rows (a paragraph's last, and a row without a space between its
+/// words) keep to `side`. Unchanged unless some row stretches.
+fn justify(galley: &mut Arc<Galley>, width: f32, side: Side) {
+    let count = galley.rows.len();
+    let stretches = |at: usize, placed: &PlacedRow| at + 1 < count && !placed.ends_with_newline;
+    if !galley.rows.iter().enumerate().any(|(at, placed)| stretches(at, placed) && words_of(placed).is_some()) {
+        return;
     }
+    let galley = Arc::make_mut(galley);
+    let pixels = galley.pixels_per_point.max(f32::EPSILON);
+    let snap = |x: f32| (x * pixels).round() / pixels;
+    for (at, placed) in galley.rows.iter_mut().enumerate() {
+        let words = if stretches(at, placed) { words_of(placed) } else { None };
+        let Some((first, last, spaces)) = words else {
+            placed.pos.x = snap((width - placed.size.x).max(0.0) * side.share());
+            continue;
+        };
+        let row = Arc::make_mut(&mut placed.row);
+        let order: Vec<usize> = row.visual_order().collect();
+        let left = row.glyphs[order[first]].pos.x;
+        let ink = row.glyphs[order[last]].max_x() - left;
+        let per_space = (width - ink).max(0.0) / spaces as f32;
+        let mut passed = 0;
+        for (seen, &index) in order.iter().enumerate() {
+            let glyph = &mut row.glyphs[index];
+            let dx = snap(per_space * passed as f32 - left);
+            if seen > first && seen < last && glyph.chr.is_whitespace() {
+                passed += 1;
+            }
+            glyph.pos.x += dx;
+            if !glyph.uv_rect.is_nothing() {
+                let from = glyph.first_vertex as usize;
+                for vertex in row.visuals.mesh.vertices.iter_mut().skip(from).take(4) {
+                    vertex.pos.x += dx;
+                }
+            }
+        }
+        row.size.x = width;
+        row.visuals.mesh_bounds = row.visuals.mesh.calc_bounds();
+        placed.pos.x = 0.0;
+    }
+    galley.rect = galley.rows.iter().fold(Rect::ZERO, |rect, placed| rect.union(placed.rect()));
+    galley.mesh_bounds =
+        galley.rows.iter().fold(Rect::NOTHING, |bounds, placed| bounds.union(placed.visuals.mesh_bounds.translate(placed.pos.to_vec2())));
+}
+
+/// The visual positions of the first and last glyph of `placed` with ink, and how many spaces lie
+/// between them; `None` for a row without such a space.
+fn words_of(placed: &PlacedRow) -> Option<(usize, usize, usize)> {
+    let order: Vec<usize> = placed.visual_order().collect();
+    let inked = |&(_, &index): &(usize, &usize)| !placed.glyphs[index].chr.is_whitespace();
+    let first = order.iter().enumerate().find(inked)?.0;
+    let last = order.iter().enumerate().rev().find(inked)?.0;
+    let spaces = order[first..last].iter().filter(|&&index| placed.glyphs[index].chr.is_whitespace()).count();
+    (spaces > 0).then_some((first, last, spaces))
 }
 
 /// Paints `line` on its baseline in `rect`, placed across it by `align` in the direction of `text`,

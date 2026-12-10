@@ -375,6 +375,30 @@ pub enum SampleAlign {
     Centre,
     /// At the reading end.
     End,
+    /// Wrapped lines run from edge to edge; a paragraph's last line, and a single line, at the
+    /// reading start.
+    JustifyStart,
+    /// Wrapped lines run from edge to edge; a paragraph's last line, and a single line, centred.
+    JustifyCentre,
+    /// Wrapped lines run from edge to edge; a paragraph's last line, and a single line, at the
+    /// reading end.
+    JustifyEnd,
+}
+
+impl SampleAlign {
+    /// Where a line that is not stretched sits: a single line, or a justified paragraph's last.
+    pub fn line(self) -> SampleAlign {
+        match self {
+            SampleAlign::Start | SampleAlign::JustifyStart => SampleAlign::Start,
+            SampleAlign::Centre | SampleAlign::JustifyCentre => SampleAlign::Centre,
+            SampleAlign::End | SampleAlign::JustifyEnd => SampleAlign::End,
+        }
+    }
+
+    /// Whether wrapped lines, except each paragraph's last, run from edge to edge.
+    pub fn justified(self) -> bool {
+        self != self.line()
+    }
 }
 
 /// How the library view lays out its families.

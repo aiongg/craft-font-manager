@@ -1,4 +1,4 @@
-//! Sample text: the text a family shows, chosen from the scripts it covers, and the preview toolbar's
+//! Sample text: the text a family shows, chosen from the scripts it covers, and the sample bar's
 //! presets.
 
 use craft_font_library::traits::{SCRIPT_EMOJI, SCRIPT_LATIN, script_codes};
@@ -7,10 +7,57 @@ use crate::prefs::LibraryView;
 
 /// The English pangram, the sample for Latin.
 pub const PANGRAM: &str = "The quick brown fox jumps over the lazy dog";
-/// The Latin alphabet, both cases.
-pub const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz";
-/// Digits and common symbols.
-pub const NUMERALS: &str = "0123456789 & ? ! @ # % ( ) [ ] { } $ € £ ¥";
+/// The Samples menu's Latin texts, each named in the menu by itself: pangrams in English, German
+/// and French, and the word type designers proof spacing with.
+pub const SENTENCES: [&str; 7] = [
+    PANGRAM,
+    "Pack my box with five dozen liquor jugs.",
+    "Sphinx of black quartz, judge my vow.",
+    "How vexingly quick daft zebras jump!",
+    "Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich.",
+    "Portez ce vieux whisky au juge blond qui fume.",
+    "Handgloves",
+];
+/// The Latin alphabet in capitals.
+pub const UPPER_CASE: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/// The Latin alphabet in small letters.
+pub const LOWER_CASE: &str = "abcdefghijklmnopqrstuvwxyz";
+/// Digits, punctuation and common symbols.
+pub const NUMERALS: &str = "0123456789 .,:;!? “” ‘’ ()[]{} &@#%*/ $€£¥";
+
+/// The Hebrew pangram.
+const HEBREW: &str = "דג סקרן שט בים מאוכזב ולפתע מצא חברה";
+
+/// The Samples menu's right-to-left texts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RightToLeft {
+    /// An Arabic pangram.
+    Arabic,
+    /// The opening line of the Shahnameh.
+    Persian,
+    /// The first sentence of the Universal Declaration of Human Rights.
+    Urdu,
+    /// The Hebrew pangram.
+    Hebrew,
+    /// An Arabic greeting with Latin words, punctuation and digits in it.
+    ArabicLatin,
+}
+
+impl RightToLeft {
+    /// Every text, in the order of the menu.
+    pub const ALL: [RightToLeft; 5] = [RightToLeft::Arabic, RightToLeft::Persian, RightToLeft::Urdu, RightToLeft::Hebrew, RightToLeft::ArabicLatin];
+
+    /// The text.
+    pub fn text(self) -> &'static str {
+        match self {
+            RightToLeft::Arabic => "نص حكيم له سر قاطع وذو شأن عظيم مكتوب على ثوب أخضر ومغلف بجلد أزرق",
+            RightToLeft::Persian => "به نام خداوند جان و خرد کزین برتر اندیشه برنگذرد",
+            RightToLeft::Urdu => "تمام انسان آزاد اور حقوق و عزت کے اعتبار سے برابر پیدا ہوئے ہیں۔",
+            RightToLeft::Hebrew => HEBREW,
+            RightToLeft::ArabicLatin => "مرحبا بالعالم — Hello, world! 123",
+        }
+    }
+}
 
 /// Sentences by ISO 15924 script, for families without Latin.
 const BY_SCRIPT: &[(&str, &str)] = &[
@@ -20,7 +67,7 @@ const BY_SCRIPT: &[(&str, &str)] = &[
     ("Deva", "सभी मनुष्यों को गौरव और अधिकारों के मामले में जन्मजात स्वतन्त्रता प्राप्त है"),
     ("Grek", "Ξεσκεπάζω την ψυχοφθόρα βδελυγμία"),
     ("Hang", "다람쥐 헌 쳇바퀴에 타고파"),
-    ("Hebr", "דג סקרן שט בים מאוכזב ולפתע מצא חברה"),
+    ("Hebr", HEBREW),
     ("Hira", "いろはにほへと ちりぬるを 色は匂へど 散りぬるを"),
     ("Kana", "いろはにほへと ちりぬるを 色は匂へど 散りぬるを"),
     ("Hani", "天地玄黄，宇宙洪荒。日月盈昃，辰宿列张。"),
@@ -51,10 +98,13 @@ impl Pick {
     }
 }
 
-/// Whether `text` is one of the presets: the sentence, alphabet or numerals, or a script's
-/// sentence. A language choice replaces a preset, never text the user typed.
+/// Whether `text` is one of the Samples menu's texts. A language choice replaces a preset, never
+/// text the user typed.
 pub fn is_preset(text: &str) -> bool {
-    [PANGRAM, ALPHABET, NUMERALS].contains(&text) || BY_SCRIPT.iter().any(|(_, sentence)| *sentence == text)
+    SENTENCES.contains(&text)
+        || [UPPER_CASE, LOWER_CASE, NUMERALS].contains(&text)
+        || RightToLeft::ALL.iter().any(|preset| preset.text() == text)
+        || BY_SCRIPT.iter().any(|(_, sentence)| *sentence == text)
 }
 
 /// The sample text and reading direction choosing the language `code` (an ISO 15924 script code,
