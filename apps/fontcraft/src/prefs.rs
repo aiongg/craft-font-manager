@@ -90,19 +90,11 @@ impl CopyPrefs {
 
 // Task f-samplebar2.
 /// The sample bar at the bottom of the window: `[sample_bar]`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SampleBarPrefs {
-    /// Whether the sample text and its controls show beside the status.
-    pub shown: bool,
     /// The height the user dragged the bar to, in points; none is one line.
     pub height: Option<f32>,
-}
-
-impl Default for SampleBarPrefs {
-    fn default() -> Self {
-        SampleBarPrefs { shown: true, height: None }
-    }
 }
 
 /// The details pane's Glyphs tab: `[glyphs]`.

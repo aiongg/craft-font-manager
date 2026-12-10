@@ -3076,11 +3076,11 @@ fn undo_puts_the_files_moved_to_the_trash_back_into_their_folder_beside_a_file_i
 }
 
 #[test]
-fn the_status_and_the_sample_field_share_the_bottom_line_which_grows_taller_and_hides_whole() {
+fn the_status_and_the_sample_field_share_the_bottom_line_which_grows_taller() {
     let (fonts, ledger) = (temp_folder("bottom-bar"), temp_folder("bottom-bar-ledger"));
     let fake = Arc::new(Fake::default());
     let prefs = settings();
-    let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
+    let (mut fx, _shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
     let rect = |fx: &Fixture, name: &str| fx.by_label(name).unwrap_or_else(|| panic!("{name} shows: {:?}", seen(fx))).rect;
     let (status, field, samples, bar) = (rect(&fx, "2 families"), rect(&fx, "Sample text"), rect(&fx, "Samples"), rect(&fx, "Bottom bar"));
     assert!(status.top() < field.center().y && field.center().y < status.bottom(), "the status and the field are on one line: {status:?} {field:?}");
@@ -3092,15 +3092,6 @@ fn the_status_and_the_sample_field_share_the_bottom_line_which_grows_taller_and_
     assert!((tall_status.bottom() - status.bottom()).abs() < 1.0, "the status stays on the bottom line: {status:?} {tall_status:?}");
     assert!(tall_field.height() > field.height() + 40.0, "the field takes the bar's new height: {field:?} {tall_field:?}");
     assert!(prefs.lock().get().sample_bar.height.is_some(), "the height is saved");
-
-    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSampleBar, FireSource::Menu);
-    fx.settle();
-    for name in ["Bottom bar", "2 families", "Sample text"] {
-        assert!(fx.by_label(name).is_none(), "hiding the sample bar hides the whole bottom bar: {name}");
-    }
-    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ToggleSampleBar, FireSource::Key);
-    fx.settle();
-    assert!(rect(&fx, "Sample text").height() > field.height() + 40.0, "the bar comes back at its saved height");
 }
 
 #[test]
