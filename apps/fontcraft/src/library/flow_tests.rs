@@ -1090,20 +1090,27 @@ fn reset_shows_beside_the_features_list_while_a_feature_is_ticked_and_the_list_s
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(fx.by_label("Reset to defaults").is_none(), "nothing to reset before a tick");
+    // Where the card's title, its help line and a row stand.
+    let places = |fx: &Fixture| {
+        let at = |pick: &dyn Fn(&str) -> bool| fx.texts().iter().find(|painted| pick(&painted.text)).map(|painted| painted.rect);
+        let title = at(&|text| text.contains("features in Ubuntu"));
+        let help = at(&|text| text.starts_with("Features are switches"));
+        (title, help, fx.by_label("Use Fractions").map(|row| row.rect))
+    };
+    let start = places(&fx);
+    assert!(start.0.is_some() && start.1.is_some(), "the card shows its title and help: {:?}", seen(&fx));
     let check = fx.by_label("Use Fractions").expect("the row has a checkbox");
-    let before = check.rect;
     fx.click(&check).settle();
     assert!(
         shared.borrow().as_ref().expect("open").details.preview.features.get(b"frac").is_some_and(|&value| value != 0),
         "the choice is in the preview"
     );
-    let ticked = fx.by_label("Use Fractions").expect("the row is still there").rect;
-    assert_eq!(ticked, before, "ticking moves nothing");
+    assert_eq!(places(&fx), start, "ticking moves nothing");
     let reset = fx.by_label("Reset to defaults").expect("the list has Reset to defaults");
     fx.click(&reset).settle();
     assert!(shared.borrow().as_ref().expect("open").details.preview.features.is_empty(), "the features are cleared");
     assert!(fx.by_label("Reset to defaults").is_none(), "Reset hides again");
-    assert_eq!(fx.by_label("Use Fractions").expect("the row is still there").rect, before, "resetting moves nothing");
+    assert_eq!(places(&fx), start, "resetting moves nothing");
 }
 
 #[test]

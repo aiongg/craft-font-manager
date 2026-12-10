@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, ItemSource, Selection};
-use craft::egui::{Id, Sense, Ui, vec2};
+use craft::egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use craft::theme::Variant;
 use craft::theme::variant::{Emphasis, Tone};
 use craft::ui::buttons::IconButton;
@@ -203,19 +203,23 @@ fn list_card(
     selected: &mut Option<Tag>,
     sizing: Sizing,
 ) {
-    let mut reset = false;
+    // Reset shows only while a feature is ticked. It sits over a room kept beside the title and
+    // takes no part in the layout, so nothing in the card moves when it comes and goes.
+    let side = Env::of(ui).tokens.size.control.md;
+    let mut heading = Rect::NOTHING;
+    let mut room = Rect::NOTHING;
     Row::new().gap(Gap::Item).show(ui, |ui, _| {
-        Text::new(title.clone()).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui);
-        // Reset shows only while a feature is ticked; its room stays so the list never moves.
-        let side = Env::of(ui).tokens.size.control.md;
-        if features.is_empty() {
-            ui.allocate_exact_size(vec2(side, side), Sense::hover());
-        } else {
-            reset = IconButton::new(IconId::new("reset")).label(words.features_reset_defaults.clone()).show(ui).clicked();
-        }
+        heading = Text::new(title.clone()).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui).rect;
+        room = ui.allocate_exact_size(vec2(side, 0.0), Sense::hover()).0;
     });
-    if reset {
-        features.clear();
+    // The row may skip its body on a frame; nothing to place Reset over then.
+    if !features.is_empty() && heading.is_finite() && room.is_finite() {
+        let middle = heading.center().y;
+        let slot = Rect::from_min_max(pos2(room.left(), middle - side / 2.0), pos2(room.right(), middle + side / 2.0));
+        let mut over = ui.new_child(UiBuilder::new().max_rect(slot).layout(Layout::top_down(Align::Center)));
+        if IconButton::new(IconId::new("reset")).label(words.features_reset_defaults.clone()).show(&mut over).clicked() {
+            features.clear();
+        }
     }
     Text::new(words.features_help.clone()).shade(Shade::Muted).show(ui);
     let mut selection = selected.map_or_else(Selection::default, |tag| Selection::single(Key::Feature(tag)));
