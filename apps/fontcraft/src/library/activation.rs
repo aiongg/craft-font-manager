@@ -385,6 +385,20 @@ pub fn activity(state: &FaceState) -> FaceActivity {
     }
 }
 
+/// Whether activation can change a face in `state`: an installed or unsupported font is left as
+/// it is.
+pub(crate) fn changeable(state: &FaceState) -> bool {
+    !matches!(state, FaceState::Installed | FaceState::Unsupported(_))
+}
+
+/// Whether a face in `state` counts as on for a toggle: active, or wanted active.
+pub(crate) fn wanted(state: &FaceState) -> bool {
+    matches!(
+        state,
+        FaceState::Active | FaceState::Implied | FaceState::Pending | FaceState::Waiting(_) | FaceState::Blocked(_) | FaceState::Failed(_)
+    )
+}
+
 /// What an activation command acts on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -454,25 +468,11 @@ impl Library {
             return;
         }
         let state = Arc::clone(&self.activation.state);
-        let faces: Vec<FaceId> = self
-            .target_faces(target)
-            .into_iter()
-            .filter(|&face| !matches!(state.face(face), FaceState::Installed | FaceState::Unsupported(_)))
-            .collect();
+        let faces: Vec<FaceId> = self.target_faces(target).into_iter().filter(|&face| changeable(state.face(face))).collect();
         let activate = match change {
             Change::Activate => true,
             Change::Deactivate => false,
-            Change::Toggle => !faces.iter().all(|&face| {
-                matches!(
-                    state.face(face),
-                    FaceState::Active
-                        | FaceState::Implied
-                        | FaceState::Pending
-                        | FaceState::Waiting(_)
-                        | FaceState::Blocked(_)
-                        | FaceState::Failed(_)
-                )
-            }),
+            Change::Toggle => !faces.iter().all(|&face| wanted(state.face(face))),
         };
         self.activation.change(activate, faces);
     }
