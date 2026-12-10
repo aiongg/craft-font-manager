@@ -127,9 +127,9 @@ Status: **Done** works today and stays in 1.0 (its screens are being redesigned)
 | Tick features to apply them to the font's previews | Done |
 | Stylistic set and character variant names from the font | In progress |
 | Affected characters per feature; show them in Glyphs | 1.x |
-| See the default and the result together (A/B) | 1.0 |
+| See the default and the result together (A/B) | Done |
 | Figure styles as choices (lining/oldstyle, proportional/tabular) | Done |
-| Copy `font-feature-settings` CSS | 1.x |
+| Copy `font-feature-settings` CSS | Done |
 | Per-script feature sets and localised forms | Later |
 
 ### Variable fonts
@@ -140,7 +140,7 @@ Status: **Done** works today and stays in 1.0 (its screens are being redesigned)
 | Named instances | Done |
 | Reset to default | Done |
 | Axis values carry into Test and Compare | Done |
-| Copy CSS `font-variation-settings` | 1.x |
+| Copy CSS `font-variation-settings` | Done |
 | Find variable fonts by axis | 1.x |
 | Colour font palettes | Later |
 
@@ -192,7 +192,7 @@ Status: **Done** works today and stays in 1.0 (its screens are being redesigned)
 | Appearance (follows the Craft suite: theme, Comfortable/Compact) | Done |
 | Activation settings | Done |
 | Library settings (folders, hidden files, system fonts) | 1.x |
-| Online settings (allow downloads, sources) | In progress |
+| Online settings (allow downloads, download server) | Done |
 | Keyboard shortcuts list | 1.x |
 | Start-up and tray | 1.x |
 
