@@ -2349,3 +2349,83 @@ fn use_as_standard_folder_in_a_folder_s_menu_marks_its_row_and_the_library_page_
     let path = fonts.0.display().to_string();
     assert!(fx.texts().iter().any(|painted| painted.text == path), "the Library page names the folder: {:?}", seen(&fx));
 }
+
+fn rescan_finds_a_font_written_into_a_folder_that_reported_no_change() {
+    let (fonts, ledger) = (temp_folder("rescan"), temp_folder("rescan-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let in_library = |library: &Library| library.snapshot.families.iter().filter(|f| f.in_library()).count();
+    {
+        // A service that hears of no change and polls no folder while the test runs.
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let options = craft_font_library::service::Options {
+            watch: craft_font_library::watch::WatchMode::Poll,
+            poll_every: Duration::from_secs(3600),
+            ..craft_font_library::service::Options::default()
+        };
+        library.service = craft_font_library::service::LibraryService::start(super::roots_of(&library.marks), options, Arc::new(|| {}));
+    }
+    settle_until(&mut fx, |_| shared.borrow().as_ref().is_some_and(|library| in_library(library) == 2));
+    std::fs::write(fonts.0.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
+    fx.settle();
+    assert_eq!(in_library(shared.borrow().as_ref().expect("open")), 2, "nothing reported the new file");
+
+    fx.key(Key::F5, Modifiers::NONE).settle();
+    run_fired(&mut fx, &shared);
+    settle_until(&mut fx, |_| shared.borrow().as_ref().is_some_and(|library| in_library(library) == 3));
+    assert_eq!(in_library(shared.borrow().as_ref().expect("open")), 3, "the rescan found the new font");
+}
+
+#[test]
+fn keyboard_shortcuts_lists_each_command_with_its_keys_under_its_menu() {
+    let (fonts, ledger) = (temp_folder("shortcuts"), temp_folder("shortcuts-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    fx.key(Key::F1, Modifiers::NONE).settle();
+    run_fired(&mut fx, &shared);
+    fx.settle();
+    assert!(on_screen(&fx, "Keyboard Shortcuts"), "the list opens: {:?}", seen(&fx));
+
+    // Its search finds a command by its name; the row shows both its keys, under its menu.
+    let search = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("Search")));
+        node.and_then(|node| fx.target(node)).expect("the list has a search field")
+    };
+    fx.click(&search).type_text("rescan").settle();
+    let at = |fx: &Fixture, text: &str| fx.texts().iter().find(|painted| painted.text == text).map(|painted| painted.rect);
+    let row = at(&fx, "Rescan Folders").unwrap_or_else(|| panic!("the search finds Rescan Folders: {:?}", seen(&fx)));
+    let key = at(&fx, "F5").unwrap_or_else(|| panic!("its F5 is listed: {:?}", seen(&fx)));
+    assert!(key.top() < row.bottom() && row.top() < key.bottom(), "F5 is on the command's row");
+    let menu = at(&fx, "File").unwrap_or_else(|| panic!("the row's menu heads it: {:?}", seen(&fx)));
+    assert!(menu.bottom() <= row.top(), "the File menu's heading is over the row");
+    assert!(!on_screen(&fx, "Copy Family Name"), "the search hides the other commands: {:?}", seen(&fx));
+}
+
+#[test]
+fn space_toggles_the_selected_family_s_activation_but_types_a_space_in_the_sample_field() {
+    let (fonts, ledger) = (temp_folder("space"), temp_folder("space-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let tile = {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|key| tree.name_of(*key).is_some_and(|name| name.starts_with("Hack, ")));
+        node.and_then(|node| fx.target(node)).expect("Hack's tile is on screen")
+    };
+    fx.click(&tile).advance(MULTI_CLICK_TIME).settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").selection.items.len(), 1, "Hack is selected");
+
+    let sample = fx.by_label("Sample text").expect("the sample bar's field");
+    fx.click(&sample).settle();
+    fx.type_text("A").type_key(Key::Space, " ").type_text("B").settle();
+    run_fired(&mut fx, &shared);
+    assert_eq!(shared.borrow().as_ref().expect("open").view.sample, "A B", "the field took the space");
+    assert!(fake.registered().is_empty(), "a space typed in the field activates nothing");
+
+    fx.click(&tile).advance(MULTI_CLICK_TIME).settle();
+    fx.type_key(Key::Space, " ").settle();
+    run_fired(&mut fx, &shared);
+    assert!(!fake.registered().is_empty(), "Space in the families activated Hack");
+    fx.type_key(Key::Space, " ").settle();
+    run_fired(&mut fx, &shared);
+    assert!(fake.registered().is_empty(), "Space again deactivated it");
+}

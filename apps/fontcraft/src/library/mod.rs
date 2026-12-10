@@ -102,6 +102,8 @@ pub enum Action {
     CopyText(String),
     /// Show a font file in the system's file manager.
     Reveal(PathBuf),
+    /// Show the keyboard shortcuts.
+    Shortcuts,
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -425,8 +427,7 @@ impl Library {
     /// fonts again.
     pub fn sync(&mut self, focused: bool) {
         if focused && !self.focused {
-            self.service.rescan();
-            self.activation.request(craft_font_activation::Request::CheckInstalled);
+            self.rescan();
         }
         self.focused = focused;
         // Applied every frame (a repeat moves nothing) and confirmed once the move is saved, so a
@@ -487,6 +488,13 @@ impl Library {
         tick.next_deadline
     }
 
+    /// Looks through the library's folders and at the installed fonts again now; the status bar
+    /// shows the reading of what changed.
+    pub(crate) fn rescan(&mut self) {
+        self.service.rescan();
+        self.activation.request(craft_font_activation::Request::CheckInstalled);
+    }
+
     /// Saves the user data now.
     pub fn flush(&mut self) {
         if let Err(e) = self.marks.flush() {
@@ -518,6 +526,7 @@ impl Library {
             }
         }
         let _ = dialogs.take::<HostedAbout>();
+        crate::shortcuts::take(dialogs);
         if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>() {
             sidebar::take_remove_answer(self, &mut answer);
             smart_ui::take_delete_answer(self, &mut answer);
@@ -556,6 +565,7 @@ impl Library {
                 Action::CopyText(text) => glyphs::copy(&self.repaint, words, &text),
                 Action::Reveal(path) if path.is_file() => self.revealer.reveal(&path),
                 Action::Reveal(path) => self.problem = Some(Problem::FileMissing(path)),
+                Action::Shortcuts => crate::shortcuts::open(&self.repaint, dialogs, words),
             }
         }
     }
