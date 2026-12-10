@@ -56,6 +56,19 @@ pub struct Prefs {
     // Task f-samplebar2.
     /// The sample bar at the bottom of the window.
     pub sample_bar: SampleBarPrefs,
+    // Task f-print.
+    /// The Print dialog's last choices.
+    pub print: PrintPrefs,
+}
+
+/// The Print dialog: `[print]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrintPrefs {
+    /// The paper last printed on, `a4` or `letter`; empty takes the usual paper of the language.
+    pub paper: String,
+    /// The specimen shows every style of the family.
+    pub every_style: bool,
 }
 
 /// The copies of a font in more than one place: `[copies]`.

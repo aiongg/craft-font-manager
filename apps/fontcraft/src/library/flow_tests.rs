@@ -3102,3 +3102,49 @@ fn the_status_and_the_sample_field_share_the_bottom_line_which_grows_taller_and_
     fx.settle();
     assert!(rect(&fx, "Sample text").height() > field.height() + 40.0, "the bar comes back at its saved height");
 }
+
+#[test]
+fn print_specimen_previews_the_pages_and_save_as_pdf_writes_them_to_a_file() {
+    use super::print::{Ask, Choices, Done};
+
+    let (fonts, ledger, into) = (temp_folder("print"), temp_folder("print-ledger"), temp_folder("print-into"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.printing.set_discover(Arc::new(Vec::new));
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::PrintSpecimen, FireSource::Menu);
+    fx.settle();
+    assert!(on_screen(&fx, "Print Specimen"), "the Print dialog opens: {:?}", seen(&fx));
+    let started = Instant::now();
+    while !on_screen(&fx, "A4, 1 page") {
+        assert!(started.elapsed() < READ_WAIT, "the preview lays out one page: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+        fx.settle();
+    }
+    assert!(on_screen(&fx, "No printers were found. Save as PDF still works."), "the dialog says why only saving works: {:?}", seen(&fx));
+
+    // Save as PDF, with the file the save picker gives.
+    let file = into.0.join("Hack.pdf");
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let request = library.printing.open_request().expect("the dialog prints Hack's specimen");
+        library.ask(Action::Print(Ask::Save { request, choices: Choices::default(), into: file.clone() }));
+    }
+    let started = Instant::now();
+    let outcome = loop {
+        fx.settle();
+        if let Some(outcome) = shared.borrow().as_ref().and_then(|library| library.printing.outcome.clone()) {
+            break outcome;
+        }
+        assert!(started.elapsed() < READ_WAIT, "the save ends");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(outcome.done, Ok(Done::Saved(file.clone())), "{outcome:?}");
+    assert!(std::fs::read(&file).expect("the PDF is written").starts_with(b"%PDF"), "the file is a PDF");
+    assert!(fx.texts().iter().any(|painted| painted.text.starts_with("Saved 1 page")), "a note says what was saved: {:?}", seen(&fx));
+}

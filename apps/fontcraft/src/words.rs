@@ -1055,6 +1055,45 @@ craft::ui::words! {
         bottom_bar: "fontLibrary.bottomBar" = "Bottom bar";
         resize_sample_bar: "fontLibrary.resizeSampleBar" = "Resize sample bar";
         hide_sample_bar: "fontLibrary.hideSampleBar" = "Hide Sample Bar";
+        // Task f-print: the Print dialog over a family's specimen or a style's glyphs, the sheets'
+        // own words, and what a print or a save did.
+        print_specimen_title: "fontLibrary.printSpecimenTitle" = "Print Specimen";
+        print_glyphs_title: "fontLibrary.printGlyphsTitle" = "Print Glyphs";
+        print_section: "fontLibrary.printSection" = "Sheet";
+        print_styles: "fontLibrary.printStyles" = "Styles";
+        print_this_style: "fontLibrary.printThisStyle" = "This style";
+        print_every_style: "fontLibrary.printEveryStyle" = "Every style";
+        print_paper: "fontLibrary.printPaper" = "Paper";
+        print_a4: "fontLibrary.printA4" = "A4";
+        print_letter: "fontLibrary.printLetter" = "Letter";
+        print_pages: count "fontLibrary.printPages" = "{n} page" | "{n} pages";
+        /// `{paper}` the paper's name, `{pages}` the page count ("3 pages").
+        print_readout: template "fontLibrary.printReadout" = "{paper}, {pages}";
+        print_laying_out: "fontLibrary.printLayingOut" = "Laying out the pages…";
+        print_no_printers: "fontLibrary.printNoPrinters" = "No printers were found. Save as PDF still works.";
+        print_save_title: "fontLibrary.printSaveTitle" = "Save as PDF";
+        print_pdf_filter: "fontLibrary.printPdfFilter" = "PDF";
+        print_button: "fontLibrary.printButton" = "Print…";
+        print_glyphs_button: "fontLibrary.printGlyphsButton" = "Print Glyphs…";
+        /// `{pages}` the page count ("3 pages"), `{printer}` the printer's name.
+        print_sent: template "fontLibrary.printSent" = "Sent {pages} to {printer}.";
+        /// `{pages}` the page count ("3 pages"), `{file}` the PDF file's path.
+        print_saved: template "fontLibrary.printSaved" = "Saved {pages} as {file}.";
+        /// `{error}` the printing system's message.
+        print_failed: template "fontLibrary.printFailed" = "Couldn't print: {error}";
+        /// `{error}` the system's message.
+        print_save_failed: template "fontLibrary.printSaveFailed" = "Couldn't save the PDF: {error}";
+        /// `{style}` the style's name.
+        print_font_failed: template "fontLibrary.printFontFailed" = "The font of {style} couldn't be read.";
+        /// A sheet's footer: `{n}` the page's number, `{count}` how many pages there are.
+        print_page: template "fontLibrary.printPage" = "Page {n} of {count}";
+        /// A waterfall line's size: `{size}` in points.
+        print_points: template "fontLibrary.printPoints" = "{size} pt";
+        print_designer: template "fontLibrary.printDesigner" = "Designer: {name}";
+        print_foundry: template "fontLibrary.printFoundry" = "Foundry: {name}";
+        print_version: template "fontLibrary.printVersion" = "Version {version}";
+        print_paragraph: "fontLibrary.printParagraph" = "Paragraph";
+        print_characters: "fontLibrary.printCharacters" = "Characters";
     }
 }
 

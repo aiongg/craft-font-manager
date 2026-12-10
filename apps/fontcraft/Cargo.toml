@@ -34,6 +34,10 @@ craft = { workspace = true, features = [
     "keymap",
     # The menu bar: the system's on macOS, drawn in the window elsewhere.
     "menu",
+    # Specimen and glyph sheets: written as PDF with their fonts embedded, then printed through
+    # the system's spooler or saved.
+    "pdf-write-simple-text",
+    "print",
     "settings",
     # The Tester tab's text, typed in the face: craft-text's editor.
     "text",
@@ -72,7 +76,7 @@ winreg = "0.55"
 
 [dev-dependencies]
 # The headless window of the flow test, and WOFF2 files made for it.
-craft = { workspace = true, features = ["screen-testing", "font-subset"] }
+craft = { workspace = true, features = ["screen-testing", "font-subset", "pdf-read"] }
 epaint_default_fonts = "0.37"
 
 [build-dependencies]

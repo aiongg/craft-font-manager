@@ -1,0 +1,539 @@
+//! Printing: File › Print Specimen…, the Info tab's Print… and the Glyphs tab's Print Glyphs…
+//! open the Print dialog over a family's specimen or a style's glyphs. The dialog previews the
+//! pages; Print sends them to the printer chosen, and Save as PDF asks where to save them. Each
+//! sheet is laid out and written as PDF off the UI thread.
+
+pub mod sheets;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use craft::egui::{Context, FontFamily, pos2, vec2};
+use craft::host::{Host, PickId, PickRequest, Picked};
+use craft::i18n::Format;
+use craft::print::ui::{
+    Destination, Duplex, HostedPrint, PrintAnswer, PrintFinish, PrintLayout, PrintSection, PrintSheet, Printer, SheetPage, State,
+};
+use craft::theme::variant::Tone;
+use craft::ui::contract::{Politeness, Show as _, announce};
+use craft::ui::dialog::{DialogHost, DialogResult};
+use craft::ui::notices::{Notice, NoticeLayout};
+use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, PagerStep, PanePager, Param, ParamKind};
+use craft::ui::runtime::env::Label;
+use craft_font_library::{FaceId, FamilyKey};
+
+use super::{Action, Library, samples};
+use crate::words::LibraryWords;
+use sheets::{Content, FaceData, Failure, Paper, Sheet, Written};
+
+/// The purpose the save picker remembers its last folder under.
+const SAVE_PURPOSE: &str = "print-pdf";
+/// The dialog's keys of the styles and the paper choices.
+const STYLES: &str = "styles";
+const PAPER: &str = "paper";
+const EVERY: &str = "every";
+const THIS: &str = "this";
+
+/// What a sheet shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The family's specimen.
+    Specimen,
+    /// Every character of one style.
+    Glyphs,
+}
+
+/// A print asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Open the Print dialog over the `kind` sheet of `family`, in the style `face` (the family's
+    /// sample face without one).
+    Open { kind: Kind, family: FamilyKey, face: Option<FaceId> },
+    /// Write the sheet of `request` with `choices` as PDF to `into`.
+    Save { request: Request, choices: Choices, into: PathBuf },
+}
+
+/// One style of a sheet: its name, file and index in the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Style {
+    pub name: String,
+    pub path: PathBuf,
+    pub index: u32,
+}
+
+/// Everything a sheet is made from, read from the library on the UI thread.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub kind: Kind,
+    pub family: String,
+    /// The family's styles; a glyph sheet's one style.
+    pub styles: Vec<Style>,
+    /// The style shown first, in `styles`.
+    pub shown: usize,
+    pub sample: String,
+    pub paragraph: String,
+}
+
+impl Request {
+    /// The sheet's name, for its file and its job in the print queue.
+    fn name(&self) -> String {
+        match self.styles.get(self.shown) {
+            Some(style) if !style.name.eq_ignore_ascii_case("regular") => format!("{} {}", self.family, style.name),
+            _ => self.family.clone(),
+        }
+    }
+}
+
+/// The dialog's choices that change the pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub paper: Paper,
+    pub every_style: bool,
+}
+
+/// Lists the printers; tests replace the system's spooler.
+pub type Discover = Arc<dyn Fn() -> Vec<Printer> + Send + Sync>;
+
+/// What a print or a save did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub pages: usize,
+    pub done: Result<Done, Fail>,
+}
+
+/// Why a print or a save failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fail {
+    /// The sheet couldn't be made: what went wrong.
+    Sheet(String),
+    /// The printing system's message.
+    Print(String),
+    /// The system's message.
+    Save(String),
+}
+
+/// Where the pages went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Done {
+    Printed(String),
+    Saved(PathBuf),
+}
+
+/// The open dialog's sheet, the preview's pages, and the job under way.
+#[derive(Default)]
+pub(crate) struct Printing {
+    /// The sheet the open dialog prints.
+    open: Option<Request>,
+    /// The page the preview shows, from 0.
+    page: usize,
+    /// The preview's choices, and its page count once laid out.
+    preview: Option<(Choices, Option<Result<usize, Failure>>)>,
+    previewing: Option<Receiver<Result<usize, Failure>>>,
+    /// The printer list being read.
+    discovering: bool,
+    /// The save picker's question, and what it saves.
+    pick: Option<(PickId, Request, Choices)>,
+    running: Option<Receiver<Outcome>>,
+    /// The last print's or save's outcome, until the user dismisses it.
+    pub(crate) outcome: Option<Outcome>,
+    discover: Option<Discover>,
+}
+
+impl Printing {
+    /// Lists printers with `discover` in place of the system's spooler.
+    #[cfg(test)]
+    pub(crate) fn set_discover(&mut self, discover: Discover) {
+        self.discover = Some(discover);
+    }
+
+    /// The sheet the open dialog prints.
+    #[cfg(test)]
+    pub(crate) fn open_request(&self) -> Option<Request> {
+        self.open.clone()
+    }
+
+    /// Whether a print or a save runs.
+    pub(crate) fn busy(&self) -> bool {
+        self.running.is_some() || self.pick.is_some()
+    }
+}
+
+/// The sheet of `kind` for `family` in the style `face`, from the library.
+fn request(library: &Library, kind: Kind, key: &FamilyKey, face: Option<FaceId>) -> Option<Request> {
+    let snapshot = &library.snapshot;
+    let family = snapshot.family(key)?;
+    let default = snapshot.sample_face(family)?;
+    let faces = snapshot.faces_of(family);
+    let shown_id = face.filter(|id| faces.iter().any(|f| f.id == *id)).unwrap_or(default.id);
+    let mut styles = Vec::new();
+    let mut shown = 0;
+    for face in faces {
+        let Some((file, scanned)) = snapshot.preferred(face) else { continue };
+        if face.id == shown_id {
+            shown = styles.len();
+        } else if kind == Kind::Glyphs {
+            continue;
+        }
+        styles.push(Style { name: face.style.to_string(), path: file.key.path.clone(), index: scanned.index });
+    }
+    if styles.is_empty() {
+        return None;
+    }
+    let view = &library.view;
+    let sample = samples::for_family(&view.sample, family.scripts, &family.own_sample, samples::Pick::of(view)).to_owned();
+    // The pangrams make a paragraph of a Latin sample; another sample is repeated.
+    let paragraph =
+        if view.sample.is_empty() && sample == samples::PANGRAM { samples::SENTENCES[..6].join(" ") } else { [sample.as_str(); 4].join(" ") };
+    Some(Request { kind, family: family.name.to_string(), styles, shown, sample, paragraph })
+}
+
+/// The interface's face, which the sheets' headings and notes are drawn in.
+fn label_face(ctx: &Context) -> Option<FaceData> {
+    ctx.fonts(|fonts| {
+        let definitions = fonts.definitions();
+        let name = definitions.families.get(&FontFamily::Proportional)?.first()?;
+        let data = definitions.font_data.get(name)?;
+        let bytes: &[u8] = (*data.font).as_ref();
+        Some(FaceData { style: String::new(), data: Arc::from(bytes), index: data.index })
+    })
+}
+
+/// Reads the fonts of `request` and writes its sheet with `choices`.
+fn make(request: &Request, choices: Choices, label: Option<FaceData>, words: LibraryWords, language: &str) -> Result<Written, Failure> {
+    let read = |style: &Style| match craft_font_library::font_bytes(&style.path) {
+        Ok(bytes) => Ok(FaceData { style: style.name.clone(), data: bytes.into(), index: style.index }),
+        Err(_) => Err(Failure::Font(style.name.clone())),
+    };
+    let content = match request.kind {
+        Kind::Glyphs => Content::Glyphs(read(request.styles.get(request.shown).ok_or(Failure::Font(String::new()))?)?),
+        Kind::Specimen if choices.every_style && request.styles.len() > 1 => Content::Specimen {
+            faces: request.styles.iter().map(read).collect::<Result<_, _>>()?,
+            shown: request.shown,
+            every_style: true,
+            sample: request.sample.clone(),
+            paragraph: request.paragraph.clone(),
+        },
+        Kind::Specimen => Content::Specimen {
+            faces: vec![read(request.styles.get(request.shown).ok_or(Failure::Font(String::new()))?)?],
+            shown: 0,
+            every_style: false,
+            sample: request.sample.clone(),
+            paragraph: request.paragraph.clone(),
+        },
+    };
+    let sheet = Sheet { family: request.family.clone(), content, paper: choices.paper, label, words, format: Format::from_tag(language) };
+    sheets::write(&sheet)
+}
+
+/// What `failure` says.
+fn failure_text(failure: &Failure, words: &LibraryWords) -> String {
+    match failure {
+        Failure::Font(style) => words.print_font_failed.fill(&[("style", style)]),
+        Failure::Pdf(message) => message.clone(),
+    }
+}
+
+/// Carries out `ask` for [`Library::act`].
+pub(super) fn carry_out(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, ask: Ask) {
+    match ask {
+        Ask::Open { kind, family, face } => open(library, host, dialogs, words, kind, &family, face),
+        Ask::Save { request, choices, into } => start(library, host, words, request, choices, Target::File(into), JobSettings::default()),
+    }
+}
+
+fn open(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, kind: Kind, family: &FamilyKey, face: Option<FaceId>) {
+    if dialogs.get::<HostedPrint>().is_some() {
+        return;
+    }
+    let Some(request) = request(library, kind, family, face) else { return };
+    let saved = library.settings.lock().get().print.clone();
+    let paper = Paper::from_key(&saved.paper).unwrap_or_else(|| Paper::for_language(host.language_code()));
+    let mut fields = DialogFields::new();
+    fields.set(PAPER, FieldValue::Text(paper.key().to_owned()));
+    let mut params = Vec::new();
+    if kind == Kind::Specimen && request.styles.len() > 1 {
+        let every = if saved.every_style { EVERY } else { THIS };
+        fields.set(STYLES, FieldValue::Text(every.to_owned()));
+        let choices = vec![(THIS.to_owned(), words.print_this_style.clone()), (EVERY.to_owned(), words.print_every_style.clone())];
+        params.push(Param::new(STYLES, words.print_styles.clone(), ParamKind::radio(choices, Some(every.to_owned()))));
+    }
+    let papers = vec![(Paper::A4.key().to_owned(), words.print_a4.clone()), (Paper::Letter.key().to_owned(), words.print_letter.clone())];
+    params.push(Param::new(PAPER, words.print_paper.clone(), ParamKind::choice(papers, Some(paper.key().to_owned()))));
+    let title = match kind {
+        Kind::Specimen => words.print_specimen_title.clone(),
+        Kind::Glyphs => words.print_glyphs_title.clone(),
+    };
+    let dialog = HostedPrint::new(State::default(), fields, vec![PrintSection::new(words.print_section.clone(), params)])
+        .layout(PrintLayout::Document)
+        .title(title);
+    dialogs.open(dialog);
+    let printing = &mut library.printing;
+    printing.open = Some(request);
+    printing.page = 0;
+    printing.preview = None;
+    printing.previewing = None;
+}
+
+/// The choices in the dialog's `fields`.
+fn choices_of(fields: &DialogFields) -> Choices {
+    Choices { paper: fields.text(PAPER).and_then(Paper::from_key).unwrap_or_default(), every_style: fields.text(STYLES) == Some(EVERY) }
+}
+
+/// Serves the open dialog and reads the answers of the save picker and the job; each frame, from
+/// [`Library::act`].
+pub(super) fn pump(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords) {
+    match dialogs.take::<HostedPrint>() {
+        Some(DialogResult::Ok(answer)) => finish(library, host, words, answer),
+        Some(_) => library.printing.open = None,
+        None => serve(library, host, dialogs, words),
+    }
+    if let Some((id, _, _)) = &library.printing.pick
+        && let Some(picked) = host.files().take_answer(*id)
+        && let Some((_, request, choices)) = library.printing.pick.take()
+    {
+        match picked {
+            Picked::Paths(mut paths) if !paths.is_empty() => {
+                let mut into = paths.remove(0);
+                if into.extension().is_none() {
+                    into.set_extension("pdf");
+                }
+                library.ask(Action::Print(Ask::Save { request, choices, into }));
+            }
+            Picked::Cancelled => {}
+            other => log::warn!("save picker: {other:?}"),
+        }
+    }
+    let ended = match &library.printing.running {
+        Some(running) => match running.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(TryRecvError::Disconnected) => Some(Outcome { pages: 0, done: Err(Fail::Print(String::new())) }),
+            Err(TryRecvError::Empty) => None,
+        },
+        None => None,
+    };
+    if let Some(outcome) = ended {
+        library.printing.running = None;
+        let (text, _) = outcome_text(&outcome, words);
+        announce(&library.repaint, text, Politeness::Polite);
+        library.printing.outcome = Some(outcome);
+    }
+}
+
+/// Lists the printers when the dialog asks, lays out the pages for its choices and shows them.
+fn serve(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords) {
+    let Some(dialog) = dialogs.get_mut::<HostedPrint>() else { return };
+    let Some(request) = library.printing.open.clone() else { return };
+    let printing = &mut library.printing;
+    if dialog.take_refresh() && !printing.discovering {
+        let discover =
+            printing.discover.clone().unwrap_or_else(|| Arc::new(|| craft::print::printer_queues().into_iter().map(Printer::from).collect()));
+        let (tx, rx) = channel();
+        let wake = library.repaint.clone();
+        host.jobs().spawn(
+            "printers",
+            Box::new(move || {
+                let _ = tx.send(discover());
+                wake.request_repaint();
+            }),
+        );
+        dialog.listen(rx);
+        printing.discovering = true;
+    }
+    let state = dialog.state();
+    if printing.discovering && !state.discovering() {
+        printing.discovering = false;
+    }
+    // With no printer to print on, the dialog saves as PDF.
+    let none_found = !printing.discovering && state.printers.is_empty();
+    if none_found && matches!(&state.settings.destination, Destination::Printer(name) if name.is_empty()) {
+        dialog.state_mut().settings.destination = Destination::File;
+    }
+
+    let choices = choices_of(dialog.fields());
+    if printing.preview.as_ref().is_none_or(|(laid_out, _)| *laid_out != choices) {
+        printing.preview = Some((choices, None));
+        printing.page = 0;
+        let (tx, rx) = channel();
+        let (label, words, language, wake) = (label_face(&library.repaint), words.clone(), host.language_code().to_owned(), library.repaint.clone());
+        let request = request.clone();
+        host.jobs().spawn(
+            "print-preview",
+            Box::new(move || {
+                let _ = tx.send(make(&request, choices, label, words, &language).map(|written| written.pages));
+                wake.request_repaint();
+            }),
+        );
+        printing.previewing = Some(rx);
+    }
+    if let Some(rx) = &printing.previewing {
+        match rx.try_recv() {
+            Ok(laid_out) => {
+                if let Some((_, pages)) = &mut printing.preview {
+                    *pages = Some(laid_out);
+                }
+                printing.previewing = None;
+            }
+            Err(TryRecvError::Disconnected) => printing.previewing = None,
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+    let count = match &printing.preview {
+        Some((_, Some(Ok(pages)))) => *pages,
+        _ => 0,
+    };
+    match dialog.take_preview_step() {
+        Some(PagerStep::Back) => printing.page = printing.page.saturating_sub(1),
+        Some(PagerStep::Next) => printing.page = (printing.page + 1).min(count.saturating_sub(1)),
+        _ => {}
+    }
+
+    let (width, height) = choices.paper.size();
+    let paper = vec2(width, height);
+    let paper_name = match choices.paper {
+        Paper::A4 => &words.print_a4,
+        Paper::Letter => &words.print_letter,
+    };
+    let readout = |pages: usize| {
+        let counted = words.print_pages.text(pages as u64, &pages.to_string());
+        Label::from(words.print_readout.fill(&[("paper", paper_name.as_str()), ("pages", &counted)]))
+    };
+    let mut sheet = match &printing.preview {
+        Some((_, Some(Ok(pages)))) => {
+            let corners = [pos2(0.0, 0.0), pos2(width, 0.0), pos2(width, height), pos2(0.0, height)];
+            PrintSheet::pages(paper, vec![SheetPage::new(corners, (printing.page + 1).to_string())], readout(*pages))
+        }
+        Some((_, Some(Err(failure)))) => PrintSheet::message(paper, Label::from(failure_text(failure, words)), paper_name.clone()),
+        _ => PrintSheet::message(paper, words.print_laying_out.clone(), paper_name.clone()),
+    };
+    if none_found {
+        sheet = sheet.notes(vec![words.print_no_printers.clone()]);
+    }
+    dialog.set_sheet(sheet);
+    dialog.set_preview_pager((count > 1).then(|| PanePager {
+        shown: printing.page + 1,
+        count,
+        back: printing.page > 0,
+        next: printing.page + 1 < count,
+        ..PanePager::default()
+    }));
+    // A failed layout can't be printed.
+    dialog.set_settings_valid(!matches!(&printing.preview, Some((_, Some(Err(_))))));
+}
+
+/// Where a job's pages go.
+enum Target {
+    Printer(String),
+    File(PathBuf),
+}
+
+/// The print queue's settings of a job.
+#[derive(Default)]
+struct JobSettings {
+    copies: u32,
+    collate: bool,
+    duplex: Option<craft::print::Duplex>,
+    grayscale: bool,
+}
+
+/// Prints the dialog's sheet, or asks where to save it.
+fn finish(library: &mut Library, host: &Host, words: &LibraryWords, answer: PrintAnswer) {
+    let Some(request) = library.printing.open.take() else { return };
+    if answer.finish != PrintFinish::Print {
+        return;
+    }
+    let choices = choices_of(&answer.fields);
+    library.settings.lock().update(|all| {
+        all.print.paper = choices.paper.key().to_owned();
+        if request.kind == Kind::Specimen && request.styles.len() > 1 {
+            all.print.every_style = choices.every_style;
+        }
+    });
+    let settings = answer.settings;
+    match settings.destination {
+        Destination::Printer(name) => {
+            let duplex = settings.duplex.map(|duplex| match duplex {
+                Duplex::LongEdge => craft::print::Duplex::LongEdge,
+                Duplex::ShortEdge => craft::print::Duplex::ShortEdge,
+                _ => craft::print::Duplex::Off,
+            });
+            let job = JobSettings { copies: settings.copies, collate: settings.collate, duplex, grayscale: settings.grayscale };
+            start(library, host, words, request, choices, Target::Printer(name), job);
+        }
+        _ => {
+            if library.printing.pick.is_none() {
+                let pick = PickRequest::save(SAVE_PURPOSE)
+                    .title(words.print_save_title.as_str())
+                    .filter(words.print_pdf_filter.as_str(), &["pdf"])
+                    .file_name(format!("{}.pdf", safe_name(&request.name())));
+                library.printing.pick = Some((host.files().pick(pick), request, choices));
+            }
+        }
+    }
+}
+
+/// `name` without the characters file systems refuse.
+fn safe_name(name: &str) -> String {
+    let safe: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    if safe.trim().is_empty() { crate::NAME.to_owned() } else { safe.trim().to_owned() }
+}
+
+/// Writes the sheet of `request` and sends it to `target` in the background.
+fn start(library: &mut Library, host: &Host, words: &LibraryWords, request: Request, choices: Choices, target: Target, job: JobSettings) {
+    if library.printing.running.is_some() {
+        return;
+    }
+    let (tx, rx) = channel();
+    let (label, words, language, wake) = (label_face(&library.repaint), words.clone(), host.language_code().to_owned(), library.repaint.clone());
+    host.jobs().spawn(
+        "print",
+        Box::new(move || {
+            let outcome = match make(&request, choices, label, words.clone(), &language) {
+                Err(failure) => Outcome { pages: 0, done: Err(Fail::Sheet(failure_text(&failure, &words))) },
+                Ok(written) => {
+                    let done = match target {
+                        Target::File(into) => std::fs::write(&into, &written.pdf).map(|()| Done::Saved(into)).map_err(|e| Fail::Save(e.to_string())),
+                        Target::Printer(name) => {
+                            let queue = craft::print::Job {
+                                printer: (!name.is_empty()).then(|| name.clone()),
+                                copies: job.copies.max(1),
+                                collate: job.collate,
+                                duplex: job.duplex,
+                                grayscale: job.grayscale,
+                                title: request.name(),
+                                ..craft::print::Job::default()
+                            };
+                            craft::print::submit(&written.pdf, &queue).map(|_| Done::Printed(name)).map_err(|e| Fail::Print(e.to_string()))
+                        }
+                    };
+                    Outcome { pages: written.pages, done }
+                }
+            };
+            let _ = tx.send(outcome);
+            wake.request_repaint();
+        }),
+    );
+    library.printing.running = Some(rx);
+    library.printing.outcome = None;
+}
+
+/// What `outcome` says, and its tone.
+fn outcome_text(outcome: &Outcome, words: &LibraryWords) -> (String, Tone) {
+    let pages = words.print_pages.text(outcome.pages as u64, &outcome.pages.to_string());
+    match &outcome.done {
+        Ok(Done::Printed(printer)) => (words.print_sent.fill(&[("pages", &pages), ("printer", printer)]), Tone::Good),
+        Ok(Done::Saved(file)) => (words.print_saved.fill(&[("pages", &pages), ("file", &file.display().to_string())]), Tone::Good),
+        Err(Fail::Print(error)) => (words.print_failed.fill(&[("error", error)]), Tone::Bad),
+        Err(Fail::Save(error)) => (words.print_save_failed.fill(&[("error", error)]), Tone::Bad),
+        Err(Fail::Sheet(error)) => (error.clone(), Tone::Bad),
+    }
+}
+
+/// The last print's or save's outcome as a notice over the families, until the user dismisses it.
+pub(super) fn notices(ui: &mut craft::egui::Ui, library: &mut Library, words: &LibraryWords) {
+    let Some(outcome) = &library.printing.outcome else { return };
+    let (text, tone) = outcome_text(outcome, words);
+    if Notice::new(tone, text).layout(NoticeLayout::Bar).dismiss().show(ui).dismissed {
+        library.printing.outcome = None;
+    }
+}
