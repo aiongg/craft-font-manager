@@ -13,6 +13,7 @@ mod menus;
 mod prefs;
 mod settings;
 mod shortcuts;
+mod startup;
 mod words;
 
 use std::process::ExitCode;

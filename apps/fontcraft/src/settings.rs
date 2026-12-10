@@ -1,6 +1,6 @@
 //! The Settings window: Appearance over the suite's look, Library over the library's folders and
-//! what it reads, Activation over the app's own settings, and Online over the suite's font store,
-//! which every Craft app shares.
+//! what it reads, Activation over the app's own settings, Online over the suite's font store,
+//! which every Craft app shares, and Start-up.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,9 +32,10 @@ use craft_font_library::MarkId;
 use crate::library::{Action, Library};
 use crate::look::SuiteLook;
 use crate::prefs::Prefs;
+use crate::startup::StartupPage;
 use crate::words::LibraryWords;
 
-/// The size the window opens at until the user resizes it: three short pages need less than the
+/// The size the window opens at until the user resizes it: its short pages need less than the
 /// pattern's default.
 const SIZE: (f32, f32) = (820.0, 600.0);
 
@@ -64,6 +65,7 @@ pub struct SettingsWindow {
     pub open: bool,
     state: PreferencesState,
     online: Online,
+    startup: StartupPage,
 }
 
 /// What the Online page keeps between passes.
@@ -218,6 +220,7 @@ struct Pages<'a> {
     deactivate: bool,
     library: LibraryPage,
     asks: Vec<LibraryAsk>,
+    startup: &'a mut StartupPage,
 }
 
 impl PreferencesModel for Pages<'_> {
@@ -256,10 +259,14 @@ impl PreferencesModel for Pages<'_> {
             PageSpec::new("library", words.library.as_str(), library).resettable(false),
             PageSpec::new("activation", words.act_page.as_str(), activation).resettable(false),
             PageSpec::new("online", words.online.as_str(), online).group(GroupSpec::new(None, advanced)).resettable(false),
+            self.startup.page(words),
         ]
     }
 
     fn set(&mut self, key: &str, value: PrefValue) {
+        if self.startup.set(key, &value) {
+            return;
+        }
         let PrefValue::Bool(on) = value else { return };
         let result = match key {
             "activation.quit" => {
@@ -291,6 +298,9 @@ impl PreferencesModel for Pages<'_> {
     }
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
+        if self.startup.custom_row(ui, key, self.words) {
+            return false;
+        }
         match key {
             "appearance.page" => {
                 let view = self.look.view();
@@ -457,13 +467,14 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
     if window.online.read.is_none() {
         window.online.read(store.installer());
     }
+    window.startup.read();
     let words = Env::of(ui).words::<LibraryWords>().clone();
     let quit = settings.lock().get().activation.deactivate_on_quit;
     let refused = library.activation.state().refused.is_some();
     let page = LibraryPage::of(library, settings);
     let window = &mut library.activation_ui.settings;
     let mut pages =
-        Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store, deactivate: false, library: page, asks: Vec::new() };
+        Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store, deactivate: false, library: page, asks: Vec::new(), startup: &mut window.startup };
     let shown = PreferencesWindow::new(Bind::bound(&mut window.state))
         .title(words.act_settings_title.clone())
         .mode(PreferencesMode::Live)
@@ -484,5 +495,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
         window.open = false;
         // The next opening reads the store again: another app may change it meanwhile.
         window.online = Online::default();
+        window.startup = StartupPage::default();
     }
 }
