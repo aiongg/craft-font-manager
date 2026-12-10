@@ -14,7 +14,7 @@ use craft::egui::{Key, Modifiers, vec2};
 use craft::font_manager::store::{Installer, NoStore, SuiteStore};
 use craft::font_manager::{Catalog, FontEnv};
 use craft::font_store::Network;
-use craft::host::{AppInfo, Host};
+use craft::host::{AppInfo, Files, Host, Picked, ScriptedFiles};
 use craft::settings::{Location, SettingsStore, SharedSettings};
 use craft::ui::contract::{CommandSet as _, Role};
 use craft::ui::runtime::commands::{CommandState, FireSource};
@@ -160,13 +160,30 @@ fn open_library_in(
     settings: SharedSettings<Prefs>,
     store: Arc<dyn Installer>,
 ) -> (Fixture, Shared) {
+    open_library_on(fonts, ledger, fake, installed, settings, store, None)
+}
+
+/// [`open_library_in`] with the host's file pickers answered by `files`.
+fn open_library_on(
+    fonts: &TempFolder,
+    ledger: &TempFolder,
+    fake: &Arc<Fake>,
+    installed: Vec<PathBuf>,
+    settings: SharedSettings<Prefs>,
+    store: Arc<dyn Installer>,
+    files: Option<Arc<dyn Files>>,
+) -> (Fixture, Shared) {
     std::fs::write(fonts.0.join("Hack-Regular.ttf"), HACK_REGULAR).expect("a font is written");
     std::fs::write(fonts.0.join("Ubuntu-Light.ttf"), UBUNTU_LIGHT).expect("a font is written");
     // A test may have put more fonts in the folder; each is a family of its own.
     let fonts_in = std::fs::read_dir(&fonts.0).map_or(2, Iterator::count);
     let mut marks = MarksStore::in_memory();
     marks.add_folder(&fonts.0).expect("the folder is added");
-    let host = Arc::new(Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" }).build());
+    let mut builder = Host::builder(AppInfo { id: "flow-test", name: "Flow test", version: "0" });
+    if let Some(files) = files {
+        builder = builder.files(files);
+    }
+    let host = Arc::new(builder.build());
     let shared: Shared = Rc::new(RefCell::new(None));
     let mut fx = Fixture::new(window(Rc::clone(&shared), Arc::clone(&host), settings.clone(), store));
     fx.in_room(Room::Window).host(Arc::clone(&host));
@@ -3138,6 +3155,34 @@ fn print_specimen_previews_the_pages_and_save_as_pdf_writes_them_to_a_file() {
     assert_eq!(outcome.done, Ok(Done::Saved(file.clone())), "{outcome:?}");
     assert!(std::fs::read(&file).expect("the PDF is written").starts_with(b"%PDF"), "the file is a PDF");
     assert!(fx.texts().iter().any(|painted| painted.text.starts_with("Saved 1 page")), "a note says what was saved: {:?}", seen(&fx));
+}
+
+#[test]
+fn save_glyphs_as_pdf_writes_the_sheet_to_the_file_the_save_picker_answers() {
+    use super::print::Done;
+
+    let (fonts, ledger, into) = (temp_folder("save-glyphs"), temp_folder("save-glyphs-ledger"), temp_folder("save-glyphs-into"));
+    let file = into.0.join("Hack glyphs.pdf");
+    let files: Arc<dyn Files> = Arc::new(ScriptedFiles::answering([Picked::Saved { path: file.clone(), file_type: Some(0) }]));
+    let (mut fx, shared) = open_library_on(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), settings(), Arc::new(NoStore), Some(files));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.settle();
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::SaveGlyphsPdf, FireSource::Menu);
+    let started = Instant::now();
+    let outcome = loop {
+        fx.settle();
+        if let Some(outcome) = shared.borrow().as_ref().and_then(|library| library.printing.outcome.clone()) {
+            break outcome;
+        }
+        assert!(started.elapsed() < READ_WAIT, "the save ends");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(outcome.done, Ok(Done::Saved(file.clone())), "{outcome:?}");
+    assert!(std::fs::read(&file).expect("the PDF is written").starts_with(b"%PDF"), "the file is a PDF");
 }
 
 #[test]
