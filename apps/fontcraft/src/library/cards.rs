@@ -719,7 +719,7 @@ fn activation_mark(activity: &FamilyActivity, words: &LibraryWords, format: &For
         (BadgeKind::Glyph(IconId::new("circle")), words.badge_inactive.clone())
     };
     if !activity.needs_attention() {
-        let tone = if matches!(kind, BadgeKind::Glyph(_)) && on > 0 { Tone::Good } else { Tone::Neutral };
+        let tone = if on > 0 { Tone::Good } else { Tone::Neutral };
         return Mark { kind, tone, quiet: false, tip };
     }
     let kind = if matches!(kind, BadgeKind::Text(_)) { kind } else { BadgeKind::Glyph(IconId::new("warning")) };
