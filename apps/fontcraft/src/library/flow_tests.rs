@@ -1981,7 +1981,9 @@ fn the_variable_tab_has_one_style_choice_and_reset_to_defaults_brings_back_the_p
         std::thread::sleep(Duration::from_millis(20));
     }
     let tabs = fx.by_label("Styles").expect("the details pane's tabs").rect;
-    let choices: Vec<_> = fx.by_role(Role::COMBO_BOX).into_iter().filter(|select| select.rect.top() > tabs.bottom()).collect();
+    let bar = fx.by_label("Samples").expect("the sample bar").rect;
+    let choices: Vec<_> =
+        fx.by_role(Role::COMBO_BOX).into_iter().filter(|select| select.rect.top() > tabs.bottom() && select.rect.bottom() < bar.top()).collect();
     assert_eq!(choices.len(), 1, "the tab has one select: {:?}", seen(&fx));
     assert_eq!(fx.tree().name_of(choices[0].node), Some("Style"), "named Style, as in the other tabs");
     let face = || shared.borrow().as_ref().expect("open").details.preview.face;
