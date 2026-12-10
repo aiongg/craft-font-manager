@@ -325,10 +325,10 @@ craft::ui::words! {
         clear_selection: "fontLibrary.clearSelection" = "Clear";
         // The sidebar.
         add: "fontLibrary.add" = "Add";
-        hint_collections: "fontLibrary.hintCollections" = "Drag fonts here or use Add › New Collection";
-        hint_smart_filters: "fontLibrary.hintSmartFilters" = "Saved searches by language, category, activation…";
-        hint_tags: "fontLibrary.hintTags" = "Drag fonts onto a tag to mark them";
-        hint_folders: "fontLibrary.hintFolders" = "Drop a folder of fonts here or use Add › Add Folder";
+        hint_collections: "fontLibrary.hintCollections" = "Add › New Collection";
+        hint_smart_filters: "fontLibrary.hintSmartFilters" = "Saved searches go here";
+        hint_tags: "fontLibrary.hintTags" = "Drag fonts onto a tag";
+        hint_folders: "fontLibrary.hintFolders" = "Add › Add Folder";
         // The details pane.
         details_tabs: "fontLibrary.detailsTabs" = "Details tabs";
         details_styles_tab: "fontLibrary.detailsStylesTab" = "Styles";
@@ -543,7 +543,7 @@ craft::ui::words! {
         copy_name: "fontLibrary.copyName" = "Copy Name";
         // Task A2, the filter column's sections: Clear beside its title, then Source, Status,
         // Category, Language and Properties.
-        clear_all_filters: "fontLibrary.clearAllFilters" = "Clear";
+        clear_all_filters: "fontLibrary.clearAllFilters" = "Clear Filters";
         source_filter: "fontLibrary.sourceFilter" = "Source";
         source_store: "fontLibrary.sourceStore" = "Google Fonts";
         status_filter: "fontLibrary.statusFilter" = "Status";
@@ -557,7 +557,7 @@ craft::ui::words! {
         property_italics: "fontLibrary.propertyItalics" = "Has italics";
         // Task A3, the chips of the filters set, above the families.
         filter_chips: "fontLibrary.filterChips" = "Filters set";
-        clear_all: "fontLibrary.clearAll" = "Clear All";
+        clear_all: "fontLibrary.clearAll" = "Clear Filters";
         // Task A6, fonts that can't show the sample text: the line over the families, a row's
         // caption and the filter column's checkbox under Language.
         unfit_families: count "fontLibrary.unfitFamilies" = "{n} font can't show this text" | "{n} fonts can't show this text";
@@ -809,6 +809,12 @@ craft::ui::words! {
         fu_east_asian: "fontLibrary.fuEastAsian" = "East Asian text that calls for these forms. Tick it and compare Without and With to see what it changes.";
         /// The Variable tab's style choice while the axes match none of the family's styles.
         variable_custom: "fontLibrary.variableCustom" = "Custom";
+        // Task side (E4 fixes): the status filter's note on installed fonts, the remove-folder
+        // prompt's title and the preview server's help while the default server is in effect.
+        status_rest: "fontLibrary.statusRest" = "The rest are installed on this computer.";
+        remove_folder_title: "fontLibrary.removeFolderTitle" = "Remove Folder";
+        /// `{address}` the default server's address.
+        online_server_help_default: template "fontLibrary.onlineServerHelpDefault" = "Leave it empty to use the suite's server, {address}. Previews come from this server, and installs try it first.";
     }
 }
 

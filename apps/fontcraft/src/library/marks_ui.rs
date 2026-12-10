@@ -93,6 +93,8 @@ pub enum Request {
 pub struct State {
     /// The row whose name the sidebar starts editing.
     rename: Option<Row>,
+    /// The collection or tag just made, while its name is being typed: Escape takes it back.
+    fresh: Option<Mark>,
 }
 
 /// The edit a drop of `dragged` onto the sidebar row of `target` makes; `None` for a row that is
@@ -158,6 +160,7 @@ pub(super) fn run(library: &mut Library, dialogs: &mut DialogHost, words: &Libra
                 changed(library, added);
                 library.sidebar.reveal(if collection { Head::Collections } else { Head::Tags });
                 library.marks_ui.rename = Some(Row::View(mark.view()));
+                library.marks_ui.fresh = Some(mark);
             }
         }
         Request::Rename(mark, name) => {
@@ -220,6 +223,11 @@ fn ask_delete(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords,
 /// Deletes the collection or tag the Delete prompt asked about, when `answer` is its answer.
 pub(super) fn confirmed(library: &mut Library, answer: &mut PromptAnswer) {
     let Some(DeleteMark(mark)) = answer.take_tag::<DeleteMark>() else { return };
+    delete(library, mark);
+}
+
+/// Deletes `mark`, and leaves its view for All Fonts when it was shown.
+fn delete(library: &mut Library, mark: Mark) {
     let result = match mark {
         Mark::Collection(id) => library.marks.delete_collection(id),
         Mark::Tag(id) => library.marks.delete_tag(id),
@@ -227,6 +235,20 @@ pub(super) fn confirmed(library: &mut Library, answer: &mut PromptAnswer) {
     };
     if changed(library, result).is_some() && library.place == Place::Library(mark.view()) {
         library.place = Place::Library(View::All);
+    }
+}
+
+/// The name typed for a new collection or tag was committed: it stays.
+pub(super) fn named(library: &mut Library) {
+    library.marks_ui.fresh = None;
+}
+
+/// The name of a new collection or tag was given up: Escape takes the new mark back, and losing
+/// focus keeps it under its first name.
+pub(super) fn rename_cancelled(library: &mut Library, escape: bool) {
+    let Some(mark) = library.marks_ui.fresh.take() else { return };
+    if escape {
+        delete(library, mark);
     }
 }
 
