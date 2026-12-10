@@ -338,14 +338,13 @@ pub(super) fn pump(library: &mut Library, host: &Host, dialogs: &mut DialogHost,
         && let Some((_, request, choices)) = library.printing.pick.take()
     {
         match picked {
-            Picked::Paths(mut paths) if !paths.is_empty() => {
-                let mut into = paths.remove(0);
-                if into.extension().is_none() {
-                    into.set_extension("pdf");
-                }
-                library.ask(Action::Print(Ask::Save { request, choices, into }));
-            }
+            Picked::Saved { path: into, .. } => library.ask(Action::Print(Ask::Save { request, choices, into })),
             Picked::Cancelled => {}
+            Picked::Unavailable(error) | Picked::Failed(error) => {
+                let outcome = Outcome { pages: 0, done: Err(Fail::Save(error)) };
+                announce(&library.repaint, outcome_text(&outcome, words).0, Politeness::Polite);
+                library.printing.outcome = Some(outcome);
+            }
             other => log::warn!("save picker: {other:?}"),
         }
     }
