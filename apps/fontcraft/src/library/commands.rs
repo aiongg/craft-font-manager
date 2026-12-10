@@ -86,12 +86,8 @@ pub enum LibraryCommand {
     ToggleFilters,
     /// Show the details pane of the selected family again after it was closed, or of the family
     /// a context menu was opened on.
-    #[command(label = "Show Quick Look", icon = "info", default = "Cmd+I")]
+    #[command(label = "Show Details", icon = "info", default = "Cmd+I")]
     ShowDetails,
-    /// Open the selected family, or the family a context menu was opened on, in the pane that
-    /// shows its details.
-    #[command(label = "Open Font", icon = "info")]
-    OpenFont,
     /// Fold the filter column and the families away so the details pane fills the window beside
     /// the sidebar, or fold them back.
     #[command(label = "Widen Details", icon = "app_window", default = "Cmd+Enter")]
@@ -320,7 +316,6 @@ impl Commands {
             states.set(LibraryCommand::ToggleSidebar, CommandState::new().checked(key.sidebar_shown));
             states.set(LibraryCommand::ToggleFilters, CommandState::new().enabled(key.in_library && !key.widened).checked(key.filter_column));
             states.set(LibraryCommand::ShowDetails, CommandState::new().enabled(key.lead));
-            states.set(LibraryCommand::OpenFont, CommandState::new().enabled(key.lead));
             let widen = key.widened || (key.in_library && key.details_shown && !key.compare.comparing);
             states.set(LibraryCommand::WidenDetails, CommandState::new().enabled(widen).checked(key.widened));
             states.set(LibraryCommand::PreviousFamily, CommandState::new().enabled(key.widened && key.steps.0));
@@ -426,7 +421,7 @@ impl Library {
             LibraryCommand::ToggleSidebar => self.toggle_sidebar(),
             LibraryCommand::ToggleFilters => self.toggle_filters(),
             LibraryCommand::CloseRegionOver => self.close_region_over(ctx),
-            LibraryCommand::ShowDetails | LibraryCommand::OpenFont => {
+            LibraryCommand::ShowDetails => {
                 self.show_details(source == FireSource::Menu);
                 // With no room for the pane beside the families, it shows widened.
                 if !self.details_fit() {

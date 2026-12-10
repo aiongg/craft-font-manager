@@ -429,10 +429,21 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
 /// what `target` holds enables them: they are off while activation is refused, and for a target
 /// of installed fonts alone.
 pub(super) fn activation_items(ui: &mut Ui, library: &mut Library, words: &LibraryWords, target: Target) {
+    activation_items_offering(ui, library, words, target, (true, true));
+}
+
+/// [`activation_items`] with the Activate row only when `offer.0` and the Deactivate row only
+/// when `offer.1`.
+pub(super) fn activation_items_offering(ui: &mut Ui, library: &mut Library, words: &LibraryWords, target: Target, offer: (bool, bool)) {
     let why = library.activation.refused(words).or_else(|| library.installed_only(&target).then(|| words.installed_always.clone()));
-    for (command, label, icon) in
-        [(LibraryCommand::Activate, &words.style_activate, "success"), (LibraryCommand::Deactivate, &words.style_deactivate, "circle")]
-    {
+    let rows = [
+        (offer.0, LibraryCommand::Activate, &words.style_activate, "success"),
+        (offer.1, LibraryCommand::Deactivate, &words.style_deactivate, "circle"),
+    ];
+    for (shown, command, label, icon) in rows {
+        if !shown {
+            continue;
+        }
         let item = MenuItem::new(label.clone()).icon(IconSpec::from(IconId::new(icon)));
         let item = match &why {
             Some(why) => item.enabled(false).tooltip(TooltipSpec::new(why.clone()).disabled_text(why.clone())),

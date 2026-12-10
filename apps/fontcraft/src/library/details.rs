@@ -340,7 +340,7 @@ fn family_facts(ui: &mut Ui, library: &Library, snapshot: &Snapshot, family: &Fa
         (&words.fact_format, formats(snapshot, faces)),
         (&words.fact_designer, scanned.and_then(|face| face.designer.clone())),
         (&words.fact_foundry, scanned.and_then(|face| face.manufacturer.clone())),
-        (&words.fact_version, scanned.and_then(|face| face.version.clone())),
+        (&words.fact_version, scanned.and_then(|face| face.version.as_deref().map(version_number))),
         (&words.fact_category, Some(words.category_name(family.category).as_str().to_owned())),
         (&words.fact_main_script, main_script(family.primary_script, words)),
         (&words.fact_scripts, scripts(family.scripts, words)),
@@ -360,6 +360,18 @@ fn fact_grid(ui: &mut Ui, facts: &[(&Label, Option<String>)]) {
             SelectableText::new((*caption).clone(), value).show(ui);
         }
     });
+}
+
+/// A font's version string without the "Version " most fonts start it with: "1.203".
+fn version_number(version: &str) -> String {
+    let version = version.trim();
+    let word = "version";
+    match version.get(..word.len()) {
+        Some(start) if start.eq_ignore_ascii_case(word) && version[word.len()..].starts_with(char::is_whitespace) => {
+            version[word.len()..].trim_start().to_owned()
+        }
+        _ => version.to_owned(),
+    }
 }
 
 /// The file formats of the faces' preferred copies, from their file names: "TTF", "OTF, TTC".
@@ -460,7 +472,7 @@ fn activation_line(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, fami
             focus = false;
             change = switch.show(ui).value().copied();
         }
-        let more = IconButton::new(IconId::new("more")).label(words.family_menu.clone());
+        let more = IconButton::new(IconId::new("more")).label(words.family_more.fill(name));
         let more = if focus { more.request_focus(FocusRequest::Take) } else { more };
         menu_opener = Some(more.show(ui));
         let (icon, label) =
@@ -490,6 +502,12 @@ fn activation_words(activity: &FamilyActivity, words: &LibraryWords, format: &cr
     }
     if activity.pending > 0 {
         return words.badge_pending.as_str().to_owned();
+    }
+    // A style the system or a check refused says so; one whose file can't be reached waits for it.
+    let refused = activity.conflict + activity.damaged + activity.failed;
+    if refused > 0 {
+        let n = u64::from(refused);
+        return words.details_not_activated.text(n, &format.integer(n)).to_string();
     }
     if activity.needs_attention() {
         let n = u64::from(activity.troubled());
@@ -574,7 +592,7 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
         };
         let facts = [
             (&words.fact_postscript, scanned.postscript_name.clone()),
-            (&words.fact_version, scanned.version.clone()),
+            (&words.fact_version, scanned.version.as_deref().map(version_number)),
             (&words.fact_format, format_of(snapshot, face)),
             (&words.fact_file, Some(file.key.path.display().to_string())),
             (&words.fact_size, Some(units.file_size(file.key.stamp.len))),

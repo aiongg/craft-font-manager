@@ -13,14 +13,14 @@ use craft::ui::buttons::Button;
 use craft::ui::contract::{
     Bind, CollectionEvent, Entry, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger, announce,
 };
-use craft::ui::display::{Picture, PictureSize, Shade, Spinner, Text};
+use craft::ui::display::{Elide, Picture, PictureSize, Shade, Spinner, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::list::{ThumbAspect, ThumbSize};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::pickers::Select;
 use craft::ui::runtime::env::Env;
 use craft::ui::text::TextField;
-use craft::ui::tile_grid::{CaptionPlace, GridZoom, ThumbnailSlider, Tile, TileGrid};
+use craft::ui::tile_grid::{CaptionPlace, GridZoom, PictureEdge, ThumbnailSlider, Tile, TileGrid};
 use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
 use crate::library::faces::sample_face;
@@ -157,6 +157,13 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     }
 
     let cells = glyphs.cells_of(&source, face.id);
+    // The card always shows the selected cell: with none, the first cell that draws something is
+    // selected, so the grid marks and announces the glyph the card shows.
+    if glyphs.selection.lead.is_none_or(|at| at >= cells.len())
+        && let Some(at) = cells.iter().position(|cell| !matches!(cell, GlyphCell::Char(c) if c.is_whitespace()))
+    {
+        glyphs.selection = Selection::single(at);
+    }
     let mut zoom = f64::from(glyphs.settings.zoom);
     if !(zoom.is_finite() && ZOOM.range().contains(&zoom)) {
         zoom = ZOOM.default_value();
@@ -171,14 +178,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let gap = ui.spacing().item_spacing;
     let mut out = GridOut::default();
     let mut copied: Option<String> = None;
-    let card_cell = |glyphs: &crate::library::glyphs::Glyphs| {
-        glyphs
-            .selection
-            .lead
-            .and_then(|at| cells.get(at))
-            .or_else(|| cells.iter().find(|cell| !matches!(cell, GlyphCell::Char(c) if c.is_whitespace())))
-            .copied()
-    };
+    let card_cell = |glyphs: &crate::library::glyphs::Glyphs| glyphs.selection.lead.and_then(|at| cells.get(at)).copied();
     if wide {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(vec2(room.x - CARD_WIDTH - gap.x, room.y), |ui| {
@@ -259,8 +259,9 @@ fn count_and_zoom(ui: &mut Ui, words: &LibraryWords, cells: &[GlyphCell], zoom: 
         text.push_str(&words.glyphs_count_unencoded.text(unencoded, &format.integer(unencoded)));
     }
     let size = env.words::<GlyphsWords>().zoom.clone();
+    // The count gives way to the size slider: it is cut at the pane's width, whole in its tooltip.
     Row::new().fill_width().show(ui, |ui, _| {
-        Text::new(text.clone()).shade(Shade::Muted).show(ui);
+        Text::new(text.clone()).shade(Shade::Muted).elide(Elide::End).show(ui);
         ThumbnailSlider::new(size.clone(), Bind::bound(zoom), ZOOM).show(ui);
     });
 }
@@ -280,6 +281,7 @@ fn grid(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cells: &[GlyphCell], s
         .zoom(GridZoom::Fixed(zoom))
         .caption(CaptionPlace::None)
         .select(SelectMode::Single)
+        .picture_edge(PictureEdge::Fill)
         .selection(Bind::bound(selection))
         .show_items(ui, &Cells(cells), &mut |key, _| {
             let cell = cells[*key];

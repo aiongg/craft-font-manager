@@ -19,7 +19,7 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft_font_activation::conflicts::{Answer, Clash, Conflict, InstalledFace, Origin};
-use craft_font_activation::{ActivationState, Answers, DamagedFile, Decision, FaceState, Refused, Resolution, Waiting};
+use craft_font_activation::{ActivationState, Answers, DamagedFile, Decision, FaceState, OsError, Refused, Resolution, Waiting};
 use craft_font_library::FaceId;
 
 use super::Library;
@@ -67,7 +67,7 @@ struct Summary {
     blocked: usize,
     /// Fonts the system refused, and the reasons it gave.
     failed: usize,
-    reasons: BTreeSet<String>,
+    reasons: Vec<OsError>,
 }
 
 impl Summary {
@@ -86,7 +86,9 @@ impl Summary {
                 FaceState::Blocked(_) => summary.blocked += 1,
                 FaceState::Failed(why) => {
                     summary.failed += 1;
-                    summary.reasons.insert(why.to_string());
+                    if !summary.reasons.contains(why) {
+                        summary.reasons.push(why.clone());
+                    }
                 }
                 _ => {}
             }
@@ -207,11 +209,23 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     }
     if summary.failed > 0 {
         let n = summary.failed as u64;
+        // One sentence for each reason, however many fonts it refused.
+        let reasons: BTreeSet<String> = summary.reasons.iter().map(|why| refusal_text(why, words)).collect();
         Notice::new(Tone::Bad, words.act_failed.text(n, &env.format().integer(n)))
             .layout(NoticeLayout::Bar)
-            .lines(summary.reasons.iter().cloned().collect::<Vec<_>>())
+            .lines(reasons.into_iter().collect::<Vec<_>>())
             .action(NoticeAction::command(LibraryCommand::RetryActivation))
             .show(ui);
+    }
+}
+
+/// Why the system refused a font, as one plain sentence; the system's own words only where it
+/// gave nothing more specific.
+pub(super) fn refusal_text(why: &OsError, words: &LibraryWords) -> String {
+    match why {
+        OsError::Conflict(_) => words.refusal_conflict.as_str().to_owned(),
+        OsError::Damaged(_) => words.refusal_damaged.as_str().to_owned(),
+        OsError::Unsupported(reason) | OsError::Failed(reason) => words.refusal_other.fill(&[("reason", reason.trim())]).to_string(),
     }
 }
 
