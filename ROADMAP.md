@@ -31,7 +31,7 @@ Stage: **Done** works today and stays in the first release; **In progress** is b
 | Remove an installed online font | Done |
 | Click the activation dot to download and activate an online font | First release |
 | Per-source on/off switches for online sources | First release |
-| More open-licence sources (STIX) | 1.x |
+| More font sources whose licences are compatible with the app's (OFL, Apache 2.0, UFL), such as STIX | 1.x |
 | Sort online fonts by popularity | 1.x |
 | Network folders, with an offline marker | 1.x |
 | Import: copy dropped fonts into a library folder | Done |
