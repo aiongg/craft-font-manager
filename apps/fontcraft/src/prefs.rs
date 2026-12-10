@@ -47,6 +47,9 @@ pub struct Prefs {
     // Task f-glyphs.
     /// The Glyphs tab.
     pub glyphs: GlyphsPrefs,
+    // Task f-libset.
+    /// What the library reads from its folders and the system, and its standard folder.
+    pub library: LibraryPrefs,
 }
 
 /// The details pane's Glyphs tab: `[glyphs]`.
@@ -55,9 +58,6 @@ pub struct Prefs {
 pub struct GlyphsPrefs {
     /// The search field and the card of the focused glyph are folded away, so the grid has the room.
     pub tools_folded: bool,
-    // Task f-libset.
-    /// What the library reads from its folders and the system, and its standard folder.
-    pub library: LibraryPrefs,
 }
 
 /// The library folders: `[folders]`.
