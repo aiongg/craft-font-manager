@@ -116,6 +116,8 @@ impl From<WriteError> for Failure {
 
 /// The margin round each page, in points.
 const MARGIN: f32 = 48.0;
+/// The width of a rule across the page, in points.
+const RULE_WIDTH: f32 = 0.5;
 /// The waterfall's sizes, smallest first; the page takes as many as fit.
 const WATERFALL: [f32; 12] = [8.0, 9.0, 10.0, 12.0, 14.0, 18.0, 24.0, 30.0, 36.0, 48.0, 60.0, 72.0];
 /// Room for the size beside each waterfall line.
@@ -339,7 +341,7 @@ fn draw(surface: &mut Surface<'_>, faces: &[Face], item: &Item) {
             path.line_to(*x1, *y);
             if let Some(path) = path.finish() {
                 surface.set_fill(None);
-                surface.set_stroke(Some(Stroke { paint: gray(*level).into(), width: 0.5, ..Stroke::default() }));
+                surface.set_stroke(Some(Stroke { paint: gray(*level).into(), width: RULE_WIDTH, ..Stroke::default() }));
                 surface.draw_path(&path);
                 surface.set_stroke(None);
             }
