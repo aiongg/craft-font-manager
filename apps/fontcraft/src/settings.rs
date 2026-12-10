@@ -473,8 +473,19 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
     let refused = library.activation.state().refused.is_some();
     let page = LibraryPage::of(library, settings);
     let window = &mut library.activation_ui.settings;
-    let mut pages =
-        Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store, deactivate: false, library: page, asks: Vec::new(), startup: &mut window.startup };
+    let mut pages = Pages {
+        look,
+        words: &words,
+        settings,
+        quit,
+        refused,
+        online: &mut window.online,
+        store,
+        deactivate: false,
+        library: page,
+        asks: Vec::new(),
+        startup: &mut window.startup,
+    };
     let shown = PreferencesWindow::new(Bind::bound(&mut window.state))
         .title(words.act_settings_title.clone())
         .mode(PreferencesMode::Live)
