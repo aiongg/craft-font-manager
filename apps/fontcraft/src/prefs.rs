@@ -62,13 +62,21 @@ pub struct Prefs {
 }
 
 /// The Print dialog: `[print]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrintPrefs {
     /// The paper last printed on, `a4` or `letter`; empty takes the usual paper of the language.
     pub paper: String,
     /// The specimen shows every style of the family.
     pub every_style: bool,
+    /// The size the glyph sheet prints its glyphs at, in points.
+    pub glyph_size: f32,
+}
+
+impl Default for PrintPrefs {
+    fn default() -> Self {
+        PrintPrefs { paper: String::new(), every_style: false, glyph_size: crate::library::print::sheets::DEFAULT_GLYPH_SIZE }
+    }
 }
 
 /// The copies of a font in more than one place: `[copies]`.
