@@ -1,25 +1,37 @@
 //! The bars of the library: the view bar over the families (the filter column's switch, the
 //! layout and compare mode), with a chip for each filter set and Clear All under it while a
-//! filter is set, and the selection bar under those while two or more families are selected; the
-//! sample bar across the bottom of the window (the sample text, its presets, the sample size, and
-//! the samples' alignment and colours); and the status bar under it. The bars over the families
-//! and the sample bar are compact, their controls at the small size, so the families get the room.
+//! filter is set, and the selection bar under those while two or more families are selected; and
+//! the bottom bar across the bottom of the window, one line of the status (the counts) and the
+//! sample bar (the sample text, its presets, the sample size, and the samples' alignment and
+//! colours), which the user can make taller or hide. The bars over the families are compact, their
+//! controls at the small size, so the families get the room.
 
+use craft::behavior::Axis;
+use craft::behavior::dock::SplitSize;
 use craft::behavior::{Flow, IconId};
-use craft::egui::Ui;
+use craft::egui::{Context, Id, Rect, Ui, pos2, vec2};
 use craft::i18n::{Direction, Format};
+use craft::settings::SharedSettings;
 use craft::theme::Variant;
 use craft::theme::variant::{Emphasis, Tone};
 use craft::ui::bars::{Bar, BarKind, StatusMessage, StatusProgress};
 use craft::ui::buttons::{Button, IconButton, Link, ToggleButton};
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing, Trigger, clicked};
+use craft::ui::contract::{
+    Bind, Entry, Gap, PaneEdge, Politeness, Props as _, ShellPane, Show as _, ShowContainer as _, SizeLimits, Sizing, Trigger, announce, clicked,
+};
 use craft::ui::display::{Badge, Divider};
-use craft::ui::layout_components::Row;
+use craft::ui::docking::SplitArea;
+use craft::ui::docking::SplitFramesCx as _;
+use craft::ui::docking::tree::FrameRules;
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::pickers::{Select, SelectLook};
+use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
+use craft::ui::shell::ShellRegion;
+use craft::ui::style::SurfaceKind;
 use craft::ui::text::{ChipWords, NumberField, TextField};
 use craft::ui::value_drag::Slider;
 use craft_font_library::Grouping;
@@ -29,7 +41,7 @@ use super::marks_ui::{self, Request};
 use super::samples::RightToLeft;
 use super::view::{SIZES, faces_of, families_id};
 use super::{Action, Library, Place, samples};
-use crate::prefs::{Layout, LibraryView, SampleAlign};
+use crate::prefs::{Layout, LibraryView, Prefs, SampleAlign};
 use crate::words::LibraryWords;
 
 /// Shows the view bar over the families, the filter chips and the selection bar under it.
@@ -89,33 +101,188 @@ fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
 }
 
-/// The sample bar across the bottom of the window: the sample text every family shows, the
-/// Samples menu of preset texts, the sample size and its reset, then the samples' alignment and
-/// colours. On a bar too short for them the size's slider leaves first, whole; the rest keeps one
-/// line.
-pub fn sample_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+/// The parts of the window's body: the panes, and the bottom bar under them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Part {
+    Panes,
+    Bar,
+}
+
+impl Library {
+    /// Whether the user wants the bottom bar: the menu's Show Sample Bar.
+    pub fn sample_bar_shown(&self) -> bool {
+        self.settings.lock().get().sample_bar.shown
+    }
+}
+
+/// The window's body: `panes` over the bottom bar, which runs across the whole width of the
+/// window on the places that show samples, unless the user hid it. Its top edge is a divider the
+/// user drags, or moves with the arrow keys, to make the bar taller; the height is saved in
+/// `settings`, and a double click on the divider sets one line back. `library` finds the library
+/// in `state`.
+pub fn over_bottom_bar<S>(
+    ui: &mut Ui,
+    settings: &SharedSettings<Prefs>,
+    state: &mut S,
+    library: fn(&mut S) -> &mut Library,
+    mut panes: impl FnMut(&mut Ui, &mut S),
+) {
+    let env = Env::of(ui);
+    let words = env.words::<LibraryWords>().clone();
+    let line = env.tokens.size.bar.options;
+    let rect = ui.available_rect_before_wrap();
+    let prefs = settings.lock().get().sample_bar.clone();
+    if !prefs.shown || !library(state).shows_samples() {
+        Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| panes(ui, state));
+        return;
+    }
+    // The panes keep at least half the body.
+    let most = (rect.height() / 2.0).max(line);
+    let limits = move |part: &Part| match part {
+        Part::Bar => SizeLimits::new(vec2(0.0, line), vec2(SizeLimits::BOUND, most)),
+        Part::Panes => SizeLimits::at_least(vec2(0.0, 0.0)),
+    };
+    let stripless = |_: &Part| true;
+    let rules = FrameRules::new(&limits).stripless(&stripless);
+    let height = prefs.height.unwrap_or(line).clamp(line, most);
+    let revision = (u128::from(line.to_bits()) << 32) | u128::from(most.to_bits());
+    let area = SplitArea::pair(words.panes.clone(), Axis::Y, (Part::Panes, Part::Bar), SplitSize::FixedSecond(height), rules, revision)
+        .divider_label(words.resize_sample_bar.clone())
+        .show(ui, |ui, cx| {
+            for (part, rect) in cx.group_frames::<Part>() {
+                match part {
+                    Part::Panes => {
+                        Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| panes(ui, state));
+                    }
+                    Part::Bar => {
+                        let pane = ShellPane::new("bottom").edge(PaneEdge::Bottom).extent(rect.height()).at(rect);
+                        ShellRegion::pane(pane)
+                            .surface(SurfaceKind::Chrome)
+                            .label(words.bottom_bar.clone())
+                            .show(ui, |ui, _| bottom_bar(ui, rect, line, library(state), &words));
+                    }
+                }
+            }
+        });
+    let mut saved = None;
+    for event in area.output.pair_size() {
+        if let Some(SplitSize::FixedSecond(dragged)) = event.value() {
+            // Dragged back to one line, the bar is one line again.
+            saved = Some((*dragged > taller_than(line, &env)).then_some(dragged.min(most)));
+        }
+    }
+    if area.output.reset.is_some() {
+        saved = Some(None);
+    }
+    if let Some(height) = saved {
+        settings.lock().update(|prefs| prefs.sample_bar.height = height);
+    }
+}
+
+/// The height past which the bottom bar is taller than its line of `line`: half a control more.
+/// The split lays its frames out on a coarse grid, so the frame of one line can be a little taller
+/// than `line`.
+fn taller_than(line: f32, env: &Env) -> f32 {
+    line + env.tokens.size.control.md / 2.0
+}
+
+/// The bottom bar in `rect`, whose last `line` of height is its bottom line: the status of the
+/// library's places, the sample text every family shows, the Samples menu of preset texts, the
+/// sample size and its reset, the samples' alignment and colours, and the button that hides the
+/// bar. On a line too short for them the size's slider leaves first, whole. In a bar taller than
+/// one line the sample text is a field of several lines that takes the extra height; the rest
+/// stays on the bottom line.
+fn bottom_bar(ui: &mut Ui, rect: Rect, line: f32, library: &mut Library, words: &LibraryWords) {
+    let status = matches!(library.place, Place::Library(_)).then(|| status(library, words, Env::of(ui).format()));
+    if let Some(status) = &status {
+        status.announce(ui.ctx());
+    }
+    let env = Env::of(ui);
+    let control = env.tokens.size.control.md;
+    let tall = rect.height() > taller_than(line, &env);
+    let bottom = Rect::from_min_max(pos2(rect.left(), rect.bottom() - line), rect.max);
+    let mut hide = false;
+    // A field of several lines keeps the bottom line's margins above and below it.
+    let margin = ((line - control) / 2.0).max(0.0);
     let mut picked = None;
     let view = &mut library.view;
-    Bar::new(words.sample_bar.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        TextField::new(words.sample.clone(), Bind::bound(&mut view.sample))
-            .placeholder(words.type_to_preview.clone())
-            .sizing(Sizing::FillWidth)
-            .show(ui);
+    Bar::new(words.sample_bar.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show_at(ui, bottom, |ui, _| {
+        if let Some(status) = &status {
+            // On a short line the status leaves after the slider, so the field keeps its room.
+            Row::new().fit_rank(1).show(ui, |ui, _| status.show(ui));
+        }
+        let placeholder = words.type_to_preview.clone();
+        if tall {
+            Row::new().fill_width().show(ui, |ui, _| {
+                let slot = ui.max_rect();
+                let column = Rect::from_min_max(pos2(slot.left(), rect.top() + margin), pos2(slot.right(), bottom.bottom() - margin));
+                ui.set_clip_rect(column.union(ui.clip_rect()));
+                TextField::new(words.sample.clone(), Bind::bound(&mut view.sample))
+                    .placeholder(placeholder.clone())
+                    .wraps()
+                    .sizing(Sizing::Fill)
+                    .show_at(ui, column);
+            });
+        } else {
+            TextField::new(words.sample.clone(), Bind::bound(&mut view.sample)).placeholder(placeholder).sizing(Sizing::FillWidth).show(ui);
+        }
         picked = samples_menu(ui, words);
         size_controls(ui, words, view);
         sample_controls(ui, words, view);
+        hide = IconButton::new(IconId::new("chevron_down")).label(words.hide_sample_bar.clone()).show(ui).clicked();
     });
+    if hide {
+        fire(ui.ctx(), LibraryCommand::ToggleSampleBar, FireSource::Pointer);
+    }
     if let Some(text) = picked {
         library.view.sample = text;
     }
 }
 
-/// The status bar along the bottom of the window: how many families show, hide and are selected,
-/// or how far the library has read its folders. Only the library's own places have counts.
-pub fn status_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+/// What the status part of the bottom bar says: how many families show, hide and are selected,
+/// how far an export has come, or how far the library has read its folders.
+struct Status {
+    text: String,
+    /// The share done while the library reads its folders or an export runs; `Some(None)` while
+    /// it can't tell.
+    progress: Option<Option<f32>>,
+}
+
+impl Status {
+    /// Shows the status at the start of the bottom line: the text ends in an ellipsis when the
+    /// line is short, and shows whole on hover.
+    fn show(&self, ui: &mut Ui) {
+        match self.progress {
+            Some(fraction) => {
+                StatusProgress::new(self.text.clone(), fraction).show(ui);
+            }
+            None => {
+                StatusMessage::new(self.text.clone()).show(ui);
+            }
+        }
+    }
+
+    /// Announces the counts when they change, as a status bar's live region does; the reading
+    /// progress is not announced at each step.
+    fn announce(&self, ctx: &Context) {
+        if self.progress.is_some() {
+            return;
+        }
+        let id = Id::unique("library-status-announced");
+        let last = ctx.data_mut(|data| {
+            let last = data.get_temp::<String>(id);
+            data.insert_temp(id, self.text.clone());
+            last
+        });
+        if last.is_some_and(|last| last != self.text) {
+            announce(ctx, self.text.clone(), Politeness::Polite);
+        }
+    }
+}
+
+/// The status of the library's place: its counts, or how far the library has read its folders.
+fn status(library: &mut Library, words: &LibraryWords, format: &Format) -> Status {
     let progress = library.status().progress;
-    let env = Env::of(ui);
-    let format = env.format();
     let exporting = super::export::progress(library, words, format);
     let busy = progress.is_some() || exporting.is_some();
     let (text, fraction) = match (exporting, progress) {
@@ -127,13 +294,7 @@ pub fn status_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         }
         (None, None) => (counts(library, words, format), None),
     };
-    Bar::new(words.status_bar.clone(), BarKind::Status).show(ui, |ui, _| {
-        if busy {
-            StatusProgress::new(text.clone(), fraction).show(ui);
-        } else {
-            StatusMessage::new(text.clone()).show(ui);
-        }
-    });
+    Status { text, progress: busy.then_some(fraction) }
 }
 
 /// How many families show of the place's, how many the view hides and how many are selected:

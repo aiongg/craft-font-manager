@@ -580,8 +580,6 @@ craft::ui::words! {
         glyphs_copy_code_point: "fontLibrary.glyphsCopyCodePoint" = "Copy Code Point";
         glyphs_copy_entity: "fontLibrary.glyphsCopyEntity" = "Copy HTML Entity";
         glyphs_copy_name: "fontLibrary.glyphsCopyName" = "Copy Glyph Name";
-        // Task status: the status bar along the bottom of the window.
-        status_bar: "fontLibrary.statusBar" = "Status bar";
         // Task C1, the Features tab: the sample's choices and feature names.
         features_sample: "fontLibrary.featuresSample" = "Sample";
         features_your_text: "fontLibrary.featuresYourText" = "Your text";
@@ -1053,6 +1051,10 @@ craft::ui::words! {
         trash_undo_failed: count "fontLibrary.trashUndoFailed" = "{n} file was not put back:" | "{n} files were not put back:";
         trash_gone: "fontLibrary.trashGone" = "it is no longer in the Trash";
         trash_gone_windows: "fontLibrary.trashGoneWindows" = "it is no longer in the Recycle Bin";
+        // Task f-samplebar2: the bar at the bottom of the window, with the status and the sample bar.
+        bottom_bar: "fontLibrary.bottomBar" = "Bottom bar";
+        resize_sample_bar: "fontLibrary.resizeSampleBar" = "Resize sample bar";
+        hide_sample_bar: "fontLibrary.hideSampleBar" = "Hide Sample Bar";
     }
 }
 
