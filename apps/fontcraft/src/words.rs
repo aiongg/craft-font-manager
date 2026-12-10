@@ -404,7 +404,6 @@ craft::ui::words! {
         waterfall_line: template "fontLibrary.waterfallLine" = "{size} pt: {text}";
         // The Variable tab.
         variable_axes: "fontLibrary.variableAxes" = "Axes";
-        variable_style: "fontLibrary.variableStyle" = "Variable style";
         variable_loading: "fontLibrary.variableLoading" = "Reading the axes";
         variable_unavailable: "fontLibrary.variableUnavailable" = "The axes of this style could not be read.";
         // Colour fonts.
@@ -722,6 +721,94 @@ craft::ui::words! {
         online_server_refused: template "fontLibrary.onlineServerRefused" = "The address wasn't saved: {error}";
         /// `{error}` why the store refused the change.
         online_failed: template "fontLibrary.onlineFailed" = "The setting couldn't be changed: {error}";
+        // Task tabs (E4): the names of the remaining registered features, what the less common
+        // ones do, the name of a feature the standard doesn't register, and the Variable tab's
+        // style choice.
+        f_aalt: "fontLibrary.fAalt" = "All alternates";
+        f_afrc: "fontLibrary.fAfrc" = "Stacked fractions";
+        f_apkn: "fontLibrary.fApkn" = "Kerning for proportional East Asian widths";
+        f_chws: "fontLibrary.fChws" = "Punctuation spacing in context";
+        f_cpct: "fontLibrary.fCpct" = "Centred East Asian punctuation";
+        f_cpsp: "fontLibrary.fCpsp" = "Capital spacing";
+        f_dtls: "fontLibrary.fDtls" = "Dotless forms";
+        f_expt: "fontLibrary.fExpt" = "Expert forms";
+        f_falt: "fontLibrary.fFalt" = "Line-end alternates";
+        f_flac: "fontLibrary.fFlac" = "Flattened accents";
+        f_fwid: "fontLibrary.fFwid" = "Full-width forms";
+        f_halt: "fontLibrary.fHalt" = "Half-width punctuation";
+        f_hkna: "fontLibrary.fHkna" = "Kana for horizontal text";
+        f_hngl: "fontLibrary.fHngl" = "Hanja to Hangul";
+        f_hojo: "fontLibrary.fHojo" = "Hojo kanji forms";
+        f_hwid: "fontLibrary.fHwid" = "Half-width forms";
+        f_ital: "fontLibrary.fItal" = "Italic forms";
+        f_jalt: "fontLibrary.fJalt" = "Justification alternates";
+        f_jp78: "fontLibrary.fJp78" = "JIS 1978 forms";
+        f_jp83: "fontLibrary.fJp83" = "JIS 1983 forms";
+        f_jp90: "fontLibrary.fJp90" = "JIS 1990 forms";
+        f_jp04: "fontLibrary.fJp04" = "JIS 2004 forms";
+        f_lfbd: "fontLibrary.fLfbd" = "Optical left edge";
+        f_rtbd: "fontLibrary.fRtbd" = "Optical right edge";
+        f_opbd: "fontLibrary.fOpbd" = "Optical edges";
+        f_mgrk: "fontLibrary.fMgrk" = "Mathematical Greek";
+        f_nlck: "fontLibrary.fNlck" = "NLC kanji forms";
+        f_ornm: "fontLibrary.fOrnm" = "Ornaments";
+        f_palt: "fontLibrary.fPalt" = "Proportional East Asian spacing";
+        f_pkna: "fontLibrary.fPkna" = "Proportional kana";
+        f_pwid: "fontLibrary.fPwid" = "Proportional widths";
+        f_qwid: "fontLibrary.fQwid" = "Quarter-width forms";
+        f_rand: "fontLibrary.fRand" = "Random alternates";
+        f_ruby: "fontLibrary.fRuby" = "Ruby forms";
+        f_size: "fontLibrary.fSize" = "Optical size range";
+        f_smpl: "fontLibrary.fSmpl" = "Simplified forms";
+        f_ssty: "fontLibrary.fSsty" = "Maths script sizes";
+        f_tnam: "fontLibrary.fTnam" = "Traditional name forms";
+        f_trad: "fontLibrary.fTrad" = "Traditional forms";
+        f_twid: "fontLibrary.fTwid" = "Third-width forms";
+        f_unic: "fontLibrary.fUnic" = "Unicase";
+        f_valt: "fontLibrary.fValt" = "Alternate vertical spacing";
+        f_vapk: "fontLibrary.fVapk" = "Vertical kerning for proportional forms";
+        f_vchw: "fontLibrary.fVchw" = "Vertical punctuation spacing in context";
+        f_vert: "fontLibrary.fVert" = "Vertical forms";
+        f_vhal: "fontLibrary.fVhal" = "Half-height vertical punctuation";
+        f_vkna: "fontLibrary.fVkna" = "Kana for vertical text";
+        f_vkrn: "fontLibrary.fVkrn" = "Vertical kerning";
+        f_vpal: "fontLibrary.fVpal" = "Proportional vertical spacing";
+        f_vrt2: "fontLibrary.fVrt2" = "Vertical forms and rotation";
+        f_vrtr: "fontLibrary.fVrtr" = "Vertical forms for rotation";
+        /// A feature the OpenType standard doesn't register; its tag shows beside the name.
+        feature_unnamed: "fontLibrary.featureUnnamed" = "Unnamed feature";
+        fa_aalt: "fontLibrary.faAalt" = "Gathers every alternate shape the font has for a character, so a layout app can offer them one by one.";
+        fu_aalt: "fontLibrary.fuAalt" = "Picking one alternate by hand in a layout app. Ticked here, it shows the first alternate of each character.";
+        fa_afrc: "fontLibrary.faAfrc" = "Turns figures around a slash, such as 3/4, into a fraction with the figures stacked over a level bar.";
+        fu_afrc: "fontLibrary.fuAfrc" = "Recipes and measurements set large, where a stacked fraction reads better than a slanted one.";
+        fa_cpsp: "fontLibrary.faCpsp" = "Adds a little space around capital letters, so words in capitals don't look cramped.";
+        fu_cpsp: "fontLibrary.fuCpsp" = "Headings, labels and acronyms set all in capitals.";
+        fa_dtls: "fontLibrary.faDtls" = "Swaps i and j for forms without their dot, so an accent can sit in its place.";
+        fu_dtls: "fontLibrary.fuDtls" = "Mathematical notation, and text that puts accents over i and j.";
+        fa_falt: "fontLibrary.faFalt" = "Swaps in a different form for the last letter of a line.";
+        fu_falt: "fontLibrary.fuFalt" = "Justified display text, and scripts with their own shapes for the end of a line.";
+        fa_flac: "fontLibrary.faFlac" = "Swaps in flatter accents for capital letters, so accented capitals fit under the line above.";
+        fu_flac: "fontLibrary.fuFlac" = "Tightly spaced headlines in capitals with accented letters.";
+        fa_ital: "fontLibrary.faItal" = "Swaps characters for italic forms kept in the same font.";
+        fu_ital: "fontLibrary.fuItal" = "Fonts, often for East Asian text, that carry italic Latin letters inside the upright font.";
+        fa_jalt: "fontLibrary.faJalt" = "Swaps in wider or narrower forms of some letters, so a justified line fills its width more evenly.";
+        fu_jalt: "fontLibrary.fuJalt" = "Justified text, above all in scripts such as Arabic whose letters can stretch.";
+        fa_opbd: "fontLibrary.faOpbd" = "Moves characters at the edge of a line a little past the margin, so the edge looks straight to the eye.";
+        fu_opbd: "fontLibrary.fuOpbd" = "Display text and pull quotes, where quotation marks and hyphens at the margin make the edge look ragged.";
+        fa_mgrk: "fontLibrary.faMgrk" = "Swaps Greek letters for the forms used in mathematics.";
+        fu_mgrk: "fontLibrary.fuMgrk" = "Formulas and scientific text.";
+        fa_ornm: "fontLibrary.faOrnm" = "Swaps characters for decorative ornaments the font carries.";
+        fu_ornm: "fontLibrary.fuOrnm" = "Borders, dividers and decoration in display and invitation work.";
+        fa_rand: "fontLibrary.faRand" = "Picks one of several forms of a letter at random, so repeated letters don't look identical.";
+        fu_rand: "fontLibrary.fuRand" = "Script and handwriting fonts, to make text look written by hand.";
+        fa_ssty: "fontLibrary.faSsty" = "Swaps in forms of maths symbols drawn for small raised and lowered positions.";
+        fu_ssty: "fontLibrary.fuSsty" = "Exponents and indices in mathematical formulas.";
+        fa_unic: "fontLibrary.faUnic" = "Draws capitals and lowercase at one height, mixing the two into a single case.";
+        fu_unic: "fontLibrary.fuUnic" = "Logos, headlines and display lines with a playful, even look.";
+        fa_east_asian: "fontLibrary.faEastAsian" = "Swaps in forms used in Chinese, Japanese or Korean typesetting, such as other widths, other spacing or shapes for vertical text.";
+        fu_east_asian: "fontLibrary.fuEastAsian" = "East Asian text that calls for these forms. Tick it and compare Without and With to see what it changes.";
+        /// The Variable tab's style choice while the axes match none of the family's styles.
+        variable_custom: "fontLibrary.variableCustom" = "Custom";
     }
 }
 

@@ -1,6 +1,6 @@
 //! What each OpenType feature does and what it is for, in plain words, for the Features tab's
-//! about card. Stylistic sets and character variants share a description; a tag with none of its
-//! own gets a generic one.
+//! about card. Stylistic sets, character variants and the East Asian forms each share a
+//! description; a tag with none of its own gets a generic one.
 
 use craft::ui::runtime::env::Label;
 
@@ -46,6 +46,25 @@ pub fn about(words: &LibraryWords, tag: Tag) -> (Label, Label) {
         b"hist" => (&words.fa_hist, &words.fu_hist),
         b"nalt" => (&words.fa_nalt, &words.fu_nalt),
         b"kern" => (&words.fa_kern, &words.fu_kern),
+        b"aalt" => (&words.fa_aalt, &words.fu_aalt),
+        b"afrc" => (&words.fa_afrc, &words.fu_afrc),
+        b"cpsp" => (&words.fa_cpsp, &words.fu_cpsp),
+        b"dtls" => (&words.fa_dtls, &words.fu_dtls),
+        b"falt" => (&words.fa_falt, &words.fu_falt),
+        b"flac" => (&words.fa_flac, &words.fu_flac),
+        b"ital" => (&words.fa_ital, &words.fu_ital),
+        b"jalt" => (&words.fa_jalt, &words.fu_jalt),
+        b"lfbd" | b"rtbd" | b"opbd" => (&words.fa_opbd, &words.fu_opbd),
+        b"mgrk" => (&words.fa_mgrk, &words.fu_mgrk),
+        b"ornm" => (&words.fa_ornm, &words.fu_ornm),
+        b"rand" => (&words.fa_rand, &words.fu_rand),
+        b"ssty" => (&words.fa_ssty, &words.fu_ssty),
+        b"unic" => (&words.fa_unic, &words.fu_unic),
+        // The widths, spacing, vertical forms and character standards of Chinese, Japanese and
+        // Korean typesetting share a description.
+        b"apkn" | b"chws" | b"cpct" | b"expt" | b"fwid" | b"halt" | b"hkna" | b"hngl" | b"hojo" | b"hwid" | b"jp78" | b"jp83" | b"jp90" | b"jp04"
+        | b"nlck" | b"palt" | b"pkna" | b"pwid" | b"qwid" | b"ruby" | b"smpl" | b"tnam" | b"trad" | b"twid" | b"valt" | b"vapk" | b"vchw"
+        | b"vert" | b"vhal" | b"vkna" | b"vkrn" | b"vpal" | b"vrt2" | b"vrtr" => (&words.fa_east_asian, &words.fu_east_asian),
         _ => (&words.fa_unknown, &words.fu_unknown),
     };
     (does.clone(), for_what.clone())

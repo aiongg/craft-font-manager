@@ -7,8 +7,8 @@ use std::ops::RangeInclusive;
 
 use craft::behavior::{ColumnWidth, Value};
 use craft::egui::{Pos2, Rect, Sense, Ui, pos2, vec2};
+use craft::i18n::Direction;
 use craft::theme::Variant;
-use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Gap, Pad, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
@@ -16,7 +16,7 @@ use craft::ui::display::{Picture, PictureSize, Shade, Text};
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::ThumbAspect;
 use craft::ui::primitives::ContentPainterCx;
-use craft::ui::runtime::env::{Env, Label, UnitKind};
+use craft::ui::runtime::env::{Env, Label, UnitKind, in_room, with_env};
 use craft::ui::style::{DataColor, SurfaceKind, TypeRole};
 use craft::ui::text::NumberField;
 use craft::ui::value_drag::Slider;
@@ -53,11 +53,12 @@ pub fn two_columns(ui: &Ui) -> bool {
 }
 
 /// The one layout of a tab, top to bottom at every width: `top` across the tab (told whether the
-/// tab has two columns), `main` in a raised
-/// card, and `bottom` across the tab. With room for two columns, `side` sits beside `main` and the
-/// two fill the room between `top` and `bottom`, each scrolling on its own; `main` is given
-/// [`Sizing::Fill`]. Without, `side` follows `main` and the whole tab scrolls; `main` is given
-/// [`Sizing::FillWidth`]. Every part works on `state`.
+/// tab has two columns), `main` in a raised card, and `bottom` last. With room for two columns,
+/// `side` sits beside `main` with `bottom` at the foot of the side column, and `main` runs from
+/// `top` to the foot of the tab, so a list in it uses all the height there is; `main` and `side`
+/// each scroll on their own, and `main` is given [`Sizing::Fill`]. Without, `side` follows `main`,
+/// `bottom` follows `side` and the whole tab scrolls; `main` is given [`Sizing::FillWidth`]. Every
+/// part works on `state`.
 pub fn tab<S>(
     ui: &mut Ui,
     state: &mut S,
@@ -78,15 +79,16 @@ pub fn tab<S>(
     let gap = Env::of(ui).tokens.space.gap.item;
     top(ui, state, true);
     ui.add_space(gap);
-    // The bottom's height as it was last drawn, so the columns leave it room.
+    // The bottom's height as it was last drawn, so the side column leaves it room.
     let bottom_id = ui.scope_id().with("tab-bottom-height");
     let bottom_height: f32 = ui.data(|data| data.get_temp(bottom_id)).unwrap_or(0.0);
     let width = ui.available_width();
-    let height = (ui.available_height() - bottom_height - gap).max(0.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, ui.available_height().max(0.0)), Sense::hover());
     let main_width = (width * MAIN_SHARE).clamp(*MAIN_WIDTH.start(), *MAIN_WIDTH.end());
     let main_rect = Rect::from_min_size(rect.min, vec2(main_width, rect.height()));
-    let side_rect = Rect::from_min_max(pos2(main_rect.right() + gap, rect.top()), rect.max);
+    let column = Rect::from_min_max(pos2(main_rect.right() + gap, rect.top()), rect.max);
+    let bottom_rect = Rect::from_min_max(pos2(column.left(), (column.bottom() - bottom_height).max(column.top())), column.max);
+    let side_rect = Rect::from_min_max(column.min, pos2(column.right(), (bottom_rect.top() - gap).max(column.top())));
     Stack::new()
         .sizing(Sizing::Fill)
         .surface(SurfaceKind::Raised)
@@ -94,10 +96,11 @@ pub fn tab<S>(
         .gap(Gap::Item)
         .show_at(ui, main_rect, |ui, _| main(ui, state, Sizing::Fill));
     Stack::new().sizing(Sizing::Fill).gap(Gap::Item).scroll(Scroll::vertical()).show_at(ui, side_rect, |ui, _| side(ui, state));
-    ui.add_space(gap);
-    let before = ui.cursor().top();
-    bottom(ui, state);
-    let drawn = ui.cursor().top() - before;
+    let drawn = in_room(ui, bottom_rect, |ui| {
+        let before = ui.cursor().top();
+        bottom(ui, state);
+        ui.cursor().top() - before
+    });
     if (drawn - bottom_height).abs() > 0.5 {
         ui.data_mut(|data| data.insert_temp(bottom_id, drawn));
         ui.ctx().request_repaint();
@@ -117,10 +120,12 @@ pub struct Choice<'a, T> {
     pub size: &'a mut f32,
 }
 
-/// The sample card: its controls, and the text at the chosen size with `look`: wrapped and as tall
-/// as its lines in a `wide` tab, one line cut at the far edge in a narrow one. The controls are
-/// the text the sample shows and the size, from `choice`, and `extra`, such as a style picker. The
-/// size is a slider and its number field in a wide tab, the number field alone in a narrow one.
+/// The sample card: its controls, and the text with `look`. In a `wide` tab the controls are the
+/// text the sample shows and the size, from `choice`, and `extra`, such as a style picker; the
+/// size is a slider and its number field, and the text is at the chosen size, wrapped and as tall
+/// as its lines. A narrow tab shows a compact strip, so the list under it shows several rows: the
+/// text choice and `extra` on one line, and the text on one line at the paired samples' size, cut
+/// at the far edge.
 pub fn sample_card<T: Value>(
     ui: &mut Ui,
     words: &LibraryWords,
@@ -135,16 +140,13 @@ pub fn sample_card<T: Value>(
         let mut points = f64::from(*size).clamp(*SIZES.start(), *SIZES.end());
         Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
             Segmented::new(words.features_sample.clone(), Bind::bound(&mut *source), sources).show(ui);
+            extra(ui);
             if wide {
-                extra(ui);
                 // A slider and its number, side by side as in the Test tab.
                 Slider::new(Bind::bound(&mut points), SIZES).label(words.size.clone()).show(ui);
-            }
-            let mut typed = Some(points);
-            NumberField::new(words.size.clone(), Bind::bound(&mut typed)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
-            points = typed.unwrap_or(points);
-            if !wide {
-                extra(ui);
+                let mut typed = Some(points);
+                NumberField::new(words.size.clone(), Bind::bound(&mut typed)).range(SIZES).unit_kind(UnitKind::Points).show(ui);
+                points = typed.unwrap_or(points);
             }
         });
         *size = points as f32;
@@ -154,7 +156,7 @@ pub fn sample_card<T: Value>(
         if wide {
             sample(ui, drawn, look, *size);
         } else {
-            line(ui, drawn, look, *size);
+            line(ui, drawn, look, small(*size));
         }
     });
 }
@@ -206,18 +208,28 @@ fn picture(ui: &mut Ui, drawn: &Drawn<'_>, aspect: f32, points: f32, paint: impl
     .show(ui);
 }
 
-/// Two samples of the text side by side at `points`, each under its caption: the first muted, the
-/// second in the accent, for a before and after.
-pub fn pair(ui: &mut Ui, drawn: &Drawn<'_>, points: f32, [(before, first), (after, second)]: [(String, Look<'_>); 2]) {
+/// How a sample of a pair is set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lines {
+    /// Wrapped to the half's width, as tall as its lines.
+    Wrapped,
+    /// One line, cut at the half's far edge.
+    One,
+}
+
+/// Two samples of the text side by side at `points`, set as `lines`, each under its caption, for
+/// a before and after. The captions share one ink; their words say which is which.
+pub fn pair(ui: &mut Ui, drawn: &Drawn<'_>, points: f32, lines: Lines, halves: [(String, Look<'_>); 2]) {
     Grid::new(&HALVES).gap(Gap::Item).show(ui, |ui, _| {
-        Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
-            Text::new(before.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-            sample(ui, drawn, first, points);
-        });
-        Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
-            Text::new(after.clone()).role(TypeRole::Caption).tone(Tone::Accent).show(ui);
-            sample(ui, drawn, second, points);
-        });
+        for (caption, look) in &halves {
+            Stack::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
+                Text::new(caption.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                match lines {
+                    Lines::Wrapped => sample(ui, drawn, *look, points),
+                    Lines::One => line(ui, drawn, *look, points),
+                }
+            });
+        }
     });
 }
 
@@ -248,12 +260,13 @@ pub struct CssPress {
 }
 
 /// The CSS bar named `label`: the declaration, Reset to defaults when `reset` is given (enabled
-/// while it is true) and Copy CSS.
+/// while it is true) and Copy CSS. The declaration is code, so it reads left to right in every
+/// language.
 pub fn css_bar(ui: &mut Ui, words: &LibraryWords, label: Label, declaration: &str, reset: Option<bool>) -> CssPress {
     let mut press = CssPress::default();
     Stack::new().fill_width().surface(SurfaceKind::Sunken).pad(Pad::Regular).label(label).show(ui, |ui, _| {
         Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
-            Text::new(declaration.to_owned()).role(TypeRole::Mono).show(ui);
+            with_env(ui, |set| set.direction = Some(Direction::Ltr), |ui| Text::new(declaration.to_owned()).role(TypeRole::Mono).show(ui));
             if let Some(differs) = reset {
                 press.reset = Button::new(words.features_reset_defaults.clone()).variant(Variant::SECONDARY).enabled(differs).show(ui).clicked();
             }

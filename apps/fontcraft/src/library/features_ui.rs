@@ -52,11 +52,12 @@ pub struct Entry {
 const PAIRS: [(Tag, Tag); 2] = [(*b"lnum", *b"onum"), (*b"pnum", *b"tnum")];
 /// Features the shaper applies without being asked; they show as on until turned off.
 const DEFAULT_ON: [Tag; 4] = [*b"liga", *b"clig", *b"calt", *b"kern"];
-/// Features a script's shaping requires: not choices, so they are not listed.
-const REQUIRED: [&[u8; 4]; 33] = [
+/// Features a script's shaping or the text's direction requires: not choices, so they are not
+/// listed.
+const REQUIRED: &[&[u8; 4]] = &[
     b"ccmp", b"locl", b"mark", b"mkmk", b"rlig", b"rclt", b"curs", b"dist", b"abvf", b"abvs", b"akhn", b"blwf", b"blws", b"cfar", b"cjct", b"half",
     b"haln", b"init", b"isol", b"fina", b"fin2", b"fin3", b"med2", b"medi", b"nukt", b"pref", b"pres", b"pstf", b"psts", b"rkrf", b"rphf", b"vatu",
-    b"abvm",
+    b"abvm", b"blwm", b"mset", b"stch", b"rvrn", b"ltra", b"ltrm", b"rtla", b"rtlm", b"ljmo", b"vjmo", b"tjmo",
 ];
 
 fn group_of(tag: Tag) -> Group {
@@ -203,12 +204,63 @@ fn registered(words: &LibraryWords, tag: Tag) -> Option<&Label> {
         b"hist" => &words.f_hist,
         b"nalt" => &words.f_nalt,
         b"kern" => &words.f_kern,
+        b"aalt" => &words.f_aalt,
+        b"afrc" => &words.f_afrc,
+        b"apkn" => &words.f_apkn,
+        b"chws" => &words.f_chws,
+        b"cpct" => &words.f_cpct,
+        b"cpsp" => &words.f_cpsp,
+        b"dtls" => &words.f_dtls,
+        b"expt" => &words.f_expt,
+        b"falt" => &words.f_falt,
+        b"flac" => &words.f_flac,
+        b"fwid" => &words.f_fwid,
+        b"halt" => &words.f_halt,
+        b"hkna" => &words.f_hkna,
+        b"hngl" => &words.f_hngl,
+        b"hojo" => &words.f_hojo,
+        b"hwid" => &words.f_hwid,
+        b"ital" => &words.f_ital,
+        b"jalt" => &words.f_jalt,
+        b"jp78" => &words.f_jp78,
+        b"jp83" => &words.f_jp83,
+        b"jp90" => &words.f_jp90,
+        b"jp04" => &words.f_jp04,
+        b"lfbd" => &words.f_lfbd,
+        b"rtbd" => &words.f_rtbd,
+        b"opbd" => &words.f_opbd,
+        b"mgrk" => &words.f_mgrk,
+        b"nlck" => &words.f_nlck,
+        b"ornm" => &words.f_ornm,
+        b"palt" => &words.f_palt,
+        b"pkna" => &words.f_pkna,
+        b"pwid" => &words.f_pwid,
+        b"qwid" => &words.f_qwid,
+        b"rand" => &words.f_rand,
+        b"ruby" => &words.f_ruby,
+        b"size" => &words.f_size,
+        b"smpl" => &words.f_smpl,
+        b"ssty" => &words.f_ssty,
+        b"tnam" => &words.f_tnam,
+        b"trad" => &words.f_trad,
+        b"twid" => &words.f_twid,
+        b"unic" => &words.f_unic,
+        b"valt" => &words.f_valt,
+        b"vapk" => &words.f_vapk,
+        b"vchw" => &words.f_vchw,
+        b"vert" => &words.f_vert,
+        b"vhal" => &words.f_vhal,
+        b"vkna" => &words.f_vkna,
+        b"vkrn" => &words.f_vkrn,
+        b"vpal" => &words.f_vpal,
+        b"vrt2" => &words.f_vrt2,
+        b"vrtr" => &words.f_vrtr,
         _ => return None,
     })
 }
 
 /// The name of `entry`: the font's own for a stylistic set or character variant that has one, else
-/// ours, else its tag.
+/// ours, else a plain name for a feature the standard doesn't register.
 pub fn name_of(words: &LibraryWords, entry: &Entry) -> Label {
     if let Some(name) = entry.name.as_ref().filter(|name| !name.is_empty()) {
         return Label::from(name.clone());
@@ -219,7 +271,7 @@ pub fn name_of(words: &LibraryWords, entry: &Entry) -> Label {
     if let Some(number) = variant_number(entry.tag) {
         return Label::from(words.feature_variant.fill(&[("number", &number.to_string())]).to_string());
     }
-    registered(words, entry.tag).cloned().unwrap_or_else(|| Label::from(tag_text(entry.tag)))
+    registered(words, entry.tag).unwrap_or(&words.feature_unnamed).clone()
 }
 
 /// The title of `group`.
@@ -473,6 +525,20 @@ mod tests {
         set(&mut features, *b"liga", false);
         assert_eq!(lacking(&features, &facts_with(&[b"onum"])), vec![*b"smcp"]);
         assert!(lacking(&features, &facts_with(&[b"smcp", b"onum"])).is_empty());
+    }
+
+    #[test]
+    fn a_feature_is_named_in_words_never_by_its_bare_tag() {
+        let words = LibraryWords::default();
+        let named = |tag: &[u8; 4]| {
+            let entry = Entry { tag: *tag, group: group_of(*tag), name: None, sample: None };
+            name_of(&words, &entry).as_str().to_owned()
+        };
+        for tag in [b"cpsp", b"aalt", b"xyzw"] {
+            let name = named(tag);
+            assert!(!name.is_empty() && !name.contains(&tag_text(*tag)), "{} reads as {name:?}", tag_text(*tag));
+        }
+        assert_ne!(named(b"cpsp"), named(b"xyzw"), "a registered feature has a name of its own");
     }
 
     #[test]
