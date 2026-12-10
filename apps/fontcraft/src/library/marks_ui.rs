@@ -478,6 +478,7 @@ pub(super) fn family_menu_over(
         if MenuItem::new(words.copy_css.clone()).icon(IconSpec::from(IconId::new("copy"))).show(ui).ran {
             library.menu_target = Some(Target::Families(keys.clone()));
             library.run(ui.ctx(), LibraryCommand::CopyCss, FireSource::Menu);
+        }
         Divider::horizontal().show(ui);
         let trash = MenuItem::command(LibraryCommand::MoveToTrash);
         let trash = if keys.iter().any(|key| snapshot.family(key).is_some_and(|family| family.in_library())) {
