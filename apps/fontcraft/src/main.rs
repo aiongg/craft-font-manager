@@ -25,6 +25,12 @@ use craft::window::restore::Store;
 
 /// The Wayland app id and the name eframe keeps the app under.
 const APP_ID: &str = "ai.storyteller.fontcraft";
+/// The window and Dock icon (assets/app-icon/README.md): macOS gets the tile on Apple's grid.
+#[cfg(target_os = "macos")]
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/fontcraft-macos-512.png");
+#[cfg(not(target_os = "macos"))]
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.fontcraft.png");
+
 /// The product name, in the window title.
 const NAME: &str = "FontCraft";
 
@@ -39,7 +45,7 @@ fn main() -> ExitCode {
         return deactivate_all();
     }
     let placement = Arc::new(Mutex::new(Store::open(prefs::SETTINGS_ID)));
-    let spec = AppSpec::new(APP_ID, NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement);
+    let spec = AppSpec::new(APP_ID, NAME, Defaults::new([1180.0, 760.0], [720.0, 480.0])).placement(placement).icon(APP_ICON_PNG);
     match run(spec, app::FontCraft::new) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
