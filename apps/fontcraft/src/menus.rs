@@ -120,6 +120,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
     let mac = cfg!(target_os = "macos");
     let mut file = vec![
         library(LibraryCommand::AddFolder),
+        library(LibraryCommand::ImportFonts),
         library(LibraryCommand::Rescan),
         Node::Separator,
         library(LibraryCommand::NewCollection),

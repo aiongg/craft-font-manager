@@ -32,7 +32,7 @@ pub use query::{
     ACTIVATION, Counts, FacetCounts, LookCounts, LookRange, Problem, Property, QueryEngine, RECENT_DAYS, Request, Results, SidebarItem, Sort, Source,
     Standing, View, Warning,
 };
-pub use scan::{FileEntry, Found, analyze_file, read_file, scan, walk};
+pub use scan::{FONT_EXTENSIONS, FileEntry, Found, analyze_file, has_font_extension, read_file, scan, walk};
 pub use service::{LibraryService, Options, Progress, Status, Wake};
 pub use snapshot::{ClassHints, CopyChoices, Family, Installed, Replaced, Snapshot};
 pub use traits::{Category, Class, Look, Measure, Traits, analyze, family_category, family_look, family_primary_script, family_tags, tag_names};

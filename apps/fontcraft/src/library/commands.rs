@@ -219,6 +219,9 @@ pub enum LibraryCommand {
     /// Show the families with a font in more than one file of the library, in Needs Attention.
     #[command(label = "Resolve Duplicates…", icon = "warning")]
     ResolveDuplicates,
+    /// Ask for font files and copy them into the standard folder.
+    #[command(label = "Import Fonts…", icon = "import")]
+    ImportFonts,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -608,6 +611,7 @@ impl Library {
                 }
             }
             LibraryCommand::ResolveDuplicates => self.place = Place::Library(View::NeedsAttention),
+            LibraryCommand::ImportFonts => self.ask(Action::PickImport),
         }
     }
 }

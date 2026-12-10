@@ -42,11 +42,12 @@ use crate::words::LibraryWords;
 /// Fills the body with the library's notices and the place the sidebar picked.
 pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
-    DropVeil::new(words.drop_folders.clone()).show_with_files(ui, |ui, dropped| {
+    // Positional, so a collection or tag in the sidebar takes the files dropped on it.
+    DropVeil::new(words.drop_folders.clone()).positional().show_with_files(ui, |ui, dropped| {
         if let Some(dropped) = dropped {
             let paths: Vec<_> = dropped.files.iter().filter_map(|file| file.path.clone()).collect();
             if !paths.is_empty() {
-                library.ask(Action::AddFolders(paths));
+                library.ask(Action::Import { paths, mark: None });
             }
         }
         notices(ui, library, &words);
@@ -84,6 +85,7 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     }
     super::activation_ui::notices(ui, library, words);
     super::export::notices(ui, library, words);
+    super::import::notice(ui, library);
     if library.marks().read_only().is_some() {
         let out = Notice::new(Tone::Warn, words.read_only_text.clone())
             .layout(NoticeLayout::Bar)
