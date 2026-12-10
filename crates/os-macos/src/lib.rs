@@ -2,11 +2,12 @@
 
 //! The CoreText calls the font activation needs on macOS: registering and unregistering font
 //! files for the user's login session, which makes them available to every app of the user
-//! until logout. This is the only crate of the workspace that may use `unsafe`; each unsafe call
+//! until logout. Also the file manager's move to the Trash, which says where the file went. This
+//! is the only crate of the workspace that may use `unsafe`; each unsafe call
 //! is a small function of its own. The crate is empty on other systems.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
 use objc2_core_foundation::{CFError, CFRetained, CFString, CFURL};
@@ -14,6 +15,7 @@ use objc2_core_text::{
     CTFontManagerError, CTFontManagerGetScopeForURL, CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTFontManagerUnregisterFontsForURL,
     kCTFontManagerErrorDomain,
 };
+use objc2_foundation::{NSFileManager, NSURL};
 
 /// Why CoreText refused a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +76,18 @@ pub fn unregister_session(path: &Path) -> Result<(), Error> {
 /// Whether the font file at `path` is registered for the login session.
 pub fn session_registered(path: &Path) -> bool {
     url(path).is_ok_and(|u| scope(&u) == CTFontManagerScope::Session)
+}
+
+/// Moves the file at `path` to the Trash with the file manager: where it is in the Trash.
+pub fn trash_file(path: &Path) -> Result<PathBuf, Error> {
+    let url = NSURL::from_file_path(path).ok_or_else(|| Error::Failed(format!("{} can't be made a file URL", path.display())))?;
+    let mut resulting = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
+        .map_err(|e| Error::Failed(e.localizedDescription().to_string()))?;
+    resulting
+        .and_then(|url| url.to_file_path())
+        .ok_or_else(|| Error::Failed(format!("the file manager didn't say where {} went in the Trash", path.display())))
 }
 
 fn url(path: &Path) -> Result<CFRetained<CFURL>, Error> {

@@ -142,6 +142,7 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Separator,
         item(EditCommands::Undo.into()),
         item(EditCommands::Redo.into()),
+        library(LibraryCommand::UndoTrash),
         Node::Separator,
     ];
     edit.extend([EditCommands::Cut, EditCommands::Copy, EditCommands::Paste, EditCommands::SelectAll].map(|command| item(command.into())));

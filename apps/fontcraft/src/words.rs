@@ -1011,6 +1011,7 @@ craft::ui::words! {
         import_ignored: count "fontLibrary.importIgnored" = "{n} file isn't a font and was left out." | "{n} files aren't fonts and were left out.";
         /// `{file}` the file's name, `{error}` the system's message.
         import_failed: template "fontLibrary.importFailed" = "{file} couldn't be copied: {error}";
+<<<<<<< HEAD
         // Task f-group: Settings › Library's grouping of styles, and the status bar's count of
         // styles while each style is its own entry.
         library_group_families: "fontLibrary.libraryGroupFamilies" = "Group styles into families";
@@ -1045,6 +1046,16 @@ craft::ui::words! {
         caches_done_windows: template "fontLibrary.cachesDoneWindows" = "Moved the font caches of {apps} to the Recycle Bin.";
         caches_nothing: "fontLibrary.cachesNothing" = "No font caches were moved.";
         caches_rebuilt: "fontLibrary.cachesRebuilt" = "Each app builds its font list again the next time it starts.";
+=======
+        // Task f-putback: Undo of a move to the trash.
+        trash_undo: "fontLibrary.trashUndo" = "Undo";
+        trash_undo_some: count "fontLibrary.trashUndoSome" = "Undo can put back {n} of them." | "Undo can put back {n} of them.";
+        trash_put_back: count "fontLibrary.trashPutBack" = "Put back {n} file." | "Put back {n} files.";
+        trash_undo_title: "fontLibrary.trashUndoTitle" = "Undo Move to Trash";
+        trash_undo_failed: count "fontLibrary.trashUndoFailed" = "{n} file was not put back:" | "{n} files were not put back:";
+        trash_gone: "fontLibrary.trashGone" = "it is no longer in the Trash";
+        trash_gone_windows: "fontLibrary.trashGoneWindows" = "it is no longer in the Recycle Bin";
+>>>>>>> be57fe4 (Undo Move to Trash: record where each moved file went in the trash and put the files of the last move back into their folders, from the done notice's Undo or Edit > Undo Move to Trash; the record outlasts the session)
     }
 }
 
