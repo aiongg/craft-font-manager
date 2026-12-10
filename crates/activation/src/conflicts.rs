@@ -427,7 +427,7 @@ pub fn choice(face: FaceId, other: &InstalledFace) -> Option<Choice> {
 
 /// `head.fontRevision` of face `index` of the file, as its 16.16 bits.
 fn revision(path: &Path, index: u32) -> Option<i32> {
-    let data = std::fs::read(path).ok()?;
+    let data = craft_font_library::font_bytes(path).ok()?;
     let font = skrifa::FontRef::from_index(&data, index).ok()?;
     font.head().ok().map(|h| h.font_revision().to_bits())
 }

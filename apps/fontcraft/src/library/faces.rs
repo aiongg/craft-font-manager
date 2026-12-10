@@ -43,7 +43,7 @@ pub struct FaceLoader {
 }
 
 impl FaceLoader {
-    /// The bytes of the file at `path`, shared with the faces that hold them.
+    /// The bytes of the file at `path` (a web font's plain font), shared with the faces that hold them.
     pub fn bytes(&self, path: &Path) -> Option<Arc<[u8]>> {
         read_shared(&self.files, path)
     }
@@ -69,12 +69,12 @@ impl FaceLoader {
     }
 }
 
-/// The bytes of the file at `path`: the ones a face still holds, or read now.
+/// The bytes of the file at `path`: the ones a face still holds, or read now, a web font unpacked.
 fn read_shared(files: &Mutex<HashMap<PathBuf, Weak<[u8]>>>, path: &Path) -> Option<Arc<[u8]>> {
     if let Some(bytes) = files.lock().unwrap_or_else(PoisonError::into_inner).get(path).and_then(Weak::upgrade) {
         return Some(bytes);
     }
-    let bytes: Arc<[u8]> = match std::fs::read(path) {
+    let bytes: Arc<[u8]> = match craft_font_library::font_bytes(path) {
         Ok(bytes) => bytes.into(),
         Err(e) => {
             log::debug!("library face {}: {e}", path.display());

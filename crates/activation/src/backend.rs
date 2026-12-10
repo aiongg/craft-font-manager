@@ -2,7 +2,7 @@
 //! leaves behind for the ledger to record.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,17 @@ pub enum Artifact {
         #[serde(with = "path_text")]
         url: PathBuf,
     },
+}
+
+impl Artifact {
+    /// The font file the registration names.
+    pub fn file(&self) -> &Path {
+        match self {
+            Artifact::Link { target, .. } => target,
+            Artifact::Registry { path, .. } => path,
+            Artifact::Session { url } => url,
+        }
+    }
 }
 
 /// Why the system did not do what was asked.

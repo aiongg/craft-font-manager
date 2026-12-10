@@ -44,7 +44,8 @@ const CLASS_TAGS: u32 = TAG_SERIF | TAG_SLAB | TAG_SANS | TAG_SCRIPT | TAG_MONO 
 
 /// The file formats a family's copies come in, by the names a smart-filter rule uses. A file
 /// without one of these extensions is a Mac suitcase.
-const FORMATS: [(&str, u8); 5] = [("ttf", 1), ("otf", 1 << 1), ("ttc", 1 << 2), ("otc", 1 << 3), ("suitcase", 1 << 4)];
+const FORMATS: [(&str, u8); 7] =
+    [("ttf", 1), ("otf", 1 << 1), ("ttc", 1 << 2), ("otc", 1 << 3), ("suitcase", 1 << 4), ("woff", 1 << 5), ("woff2", 1 << 6)];
 
 /// Whether a family's activation is one an Activation rule names.
 pub type ActivationTest = fn(&FamilyActivity) -> bool;

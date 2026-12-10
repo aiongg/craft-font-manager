@@ -23,6 +23,7 @@ use serde_json::Map;
 use crate::backend::{Artifact, FileJob, OsError, OsFonts};
 use crate::ledger::{FileState, Intent, Ledger, LedgerFile, LedgerStore, Unusable};
 use crate::lock::ActivationLock;
+use crate::unpacked;
 
 /// Why activation can't be changed from this process.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,10 +260,18 @@ impl Journal {
                 applied.registered.push((path, outcome));
                 continue;
             }
-            match os.artifact(&new.job) {
+            // A web font is registered as the plain font it holds; the ledger names the web font.
+            let job = match unpacked::os_job(self.store.dir(), &new.job) {
+                Ok(job) => job,
+                Err(e) => {
+                    applied.registered.push((path, Err(e)));
+                    continue;
+                }
+            };
+            match os.artifact(&job) {
                 Ok(artifact) => {
                     self.ledger.files.push(LedgerFile {
-                        path,
+                        path: path.clone(),
                         sha256: new.job.sha256.clone(),
                         stamp: new.stamp,
                         faces: new.faces,
@@ -271,9 +280,12 @@ impl Journal {
                         artifact,
                         extra: Map::new(),
                     });
-                    adding.push(new.job);
+                    adding.push((path, job));
                 }
-                Err(e) => applied.registered.push((path, Err(e))),
+                Err(e) => {
+                    unpacked::discard(self.store.dir(), &job.path, &self.ledger);
+                    applied.registered.push((path, Err(e)));
+                }
             }
         }
         self.ledger.intents.retain(|i| !batch.unwant.contains(&i.face));
@@ -285,6 +297,9 @@ impl Journal {
         }
         if let Err(e) = self.save() {
             self.ledger = before;
+            for (_, job) in &adding {
+                unpacked::discard(self.store.dir(), &job.path, &self.ledger);
+            }
             return Err(e);
         }
         if removing.is_empty() && adding.is_empty() {
@@ -294,15 +309,18 @@ impl Journal {
         // Step 2: the system calls.
         let artifacts: Vec<Artifact> = removing.iter().map(|(_, a)| a.clone()).collect();
         let unregistered = if artifacts.is_empty() { Vec::new() } else { os.unregister(&artifacts) };
-        let registered = if adding.is_empty() { Vec::new() } else { os.register(&adding) };
+        let jobs: Vec<FileJob> = adding.iter().map(|(_, job)| job.clone()).collect();
+        let registered = if jobs.is_empty() { Vec::new() } else { os.register(&jobs) };
 
         // Step 3: the outcome.
-        for (i, (path, _)) in removing.into_iter().enumerate() {
+        let mut gone = Vec::new();
+        for (i, (path, artifact)) in removing.into_iter().enumerate() {
             let outcome = unregistered.get(i).cloned().unwrap_or_else(|| Err(OsError::Failed("no answer from the system".into())));
             let at = self.ledger.files.iter().position(|f| f.path == path && f.state == FileState::Removing);
             match (&outcome, at) {
                 (Ok(()), Some(at)) => {
                     self.ledger.files.remove(at);
+                    gone.push(artifact.file().to_path_buf());
                 }
                 (Err(_), Some(at)) => {
                     if let Some(entry) = self.ledger.files.get_mut(at) {
@@ -313,23 +331,27 @@ impl Journal {
             }
             applied.unregistered.push((path, outcome));
         }
-        for (i, job) in adding.into_iter().enumerate() {
+        for (i, (path, job)) in adding.into_iter().enumerate() {
             let outcome = registered.get(i).cloned().unwrap_or_else(|| Err(OsError::Failed("no answer from the system".into())));
-            let at = self.ledger.files.iter().position(|f| f.path == job.path && f.state == FileState::Adding);
+            let at = self.ledger.files.iter().position(|f| f.path == path && f.state == FileState::Adding);
             match (outcome, at) {
                 (Ok(artifact), Some(at)) => {
                     if let Some(entry) = self.ledger.files.get_mut(at) {
                         entry.state = FileState::Active;
                         entry.artifact = artifact;
                     }
-                    applied.registered.push((job.path, Ok(())));
+                    applied.registered.push((path, Ok(())));
                 }
                 (Err(e), Some(at)) => {
                     self.ledger.files.remove(at);
-                    applied.registered.push((job.path, Err(e)));
+                    gone.push(job.path);
+                    applied.registered.push((path, Err(e)));
                 }
-                (outcome, None) => applied.registered.push((job.path, outcome.map(|_| ()))),
+                (outcome, None) => applied.registered.push((path, outcome.map(|_| ()))),
             }
+        }
+        for file in &gone {
+            unpacked::discard(self.store.dir(), file, &self.ledger);
         }
         let saved = self.save();
         os.refresh();
@@ -341,6 +363,12 @@ impl Journal {
     /// unregistered again and dropped. Run it at start, before anything else changes activation.
     pub fn settle(&mut self, os: &dyn OsFonts) -> Result<Settled, JournalError> {
         self.writable()?;
+        let settled = self.settle_files(os);
+        unpacked::prune(self.store.dir(), &self.ledger);
+        settled
+    }
+
+    fn settle_files(&mut self, os: &dyn OsFonts) -> Result<Settled, JournalError> {
         let mut settled = Settled::default();
         let removing: Vec<&Artifact> = self.ledger.files.iter().filter(|f| f.state == FileState::Removing).map(|f| &f.artifact).collect();
         let active: Vec<&Artifact> = self.ledger.files.iter().filter(|f| f.state == FileState::Active).map(|f| &f.artifact).collect();

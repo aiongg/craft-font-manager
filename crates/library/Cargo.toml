@@ -19,6 +19,8 @@ notify = { workspace = true }
 postcard = { workspace = true }
 serde = { workspace = true }
 skrifa = { workspace = true }
+# WOFF and WOFF2 files, unpacked to the plain fonts they hold.
+wuff = "0.2.10"
 xxhash-rust = { workspace = true }
 
 [dev-dependencies]

@@ -73,7 +73,7 @@ const FIELDS: [Field; 21] = [
 const CLASS_TAGS: [u32; 8] = [TAG_SERIF, TAG_SLAB, TAG_SANS, TAG_SCRIPT, TAG_MONO, TAG_HANDWRITTEN, TAG_BLACKLETTER, TAG_DECORATIVE];
 
 /// The file formats a Format rule names.
-const FORMATS: [&str; 5] = ["ttf", "otf", "ttc", "otc", "suitcase"];
+const FORMATS: [&str; 7] = ["ttf", "otf", "ttc", "otc", "woff", "woff2", "suitcase"];
 
 /// The value of a yes-or-no rule.
 const YES: &str = "yes";

@@ -612,3 +612,60 @@ fn a_second_window_follows_the_first_and_takes_over_once_it_quits() {
     let ledger = setup.ledger();
     assert!(ledger.intents.is_empty() && ledger.files.is_empty(), "{ledger:?}");
 }
+
+/// `font` as an uncompressed WOFF file: each table stored as it is, which the format allows.
+fn woff(font: &[u8]) -> Vec<u8> {
+    let be32 = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap());
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let (mut directory, mut data) = (Vec::new(), Vec::new());
+    for i in 0..tables {
+        let record = 12 + 16 * i;
+        let (start, len) = (be32(record + 8) as usize, be32(record + 12) as usize);
+        directory.extend_from_slice(&font[record..record + 4]);
+        directory.extend_from_slice(&((44 + 20 * tables + data.len()) as u32).to_be_bytes());
+        directory.extend_from_slice(&(len as u32).to_be_bytes());
+        directory.extend_from_slice(&(len as u32).to_be_bytes());
+        directory.extend_from_slice(&font[record + 4..record + 8]);
+        data.extend_from_slice(&font[start..start + len]);
+        data.resize(data.len().next_multiple_of(4), 0);
+    }
+    let mut out = b"wOFF".to_vec();
+    out.extend_from_slice(&font[0..4]);
+    out.extend_from_slice(&((44 + directory.len() + data.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&(tables as u16).to_be_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&(font.len() as u32).to_be_bytes());
+    out.extend_from_slice(&[0, 1, 0, 0]);
+    out.extend_from_slice(&[0; 20]);
+    out.extend(directory);
+    out.extend(data);
+    out
+}
+
+/// The system can't register a web font: its face is activated by registering the plain font it
+/// holds, unpacked into the activation folder, while the ledger names the web font.
+#[test]
+fn a_web_font_is_activated_as_its_unpacked_plain_font_which_deactivating_removes() {
+    let setup = Setup::new("svc-woff");
+    let entry = setup.font("Hack-Regular.woff", &woff(HACK_REGULAR));
+    assert_eq!(entry.faces.len(), 1, "the scan reads the web font's face");
+    let (face, path) = (entry.faces[0].id, entry.key.path.clone());
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![entry], &os);
+
+    run(&service, Request::Activate(vec![face]));
+    assert_eq!(service.state().face(face), &FaceState::Active);
+    let registered: Vec<Artifact> = os.registered().into_iter().collect();
+    assert_eq!(registered.len(), 1, "{registered:?}");
+    let plain = registered[0].file().to_path_buf();
+    assert!(plain.starts_with(setup.dir()), "the plain font is in the activation folder: {}", plain.display());
+    assert_eq!(plain.extension().and_then(|e| e.to_str()), Some("ttf"));
+    assert_eq!(std::fs::read(&plain).unwrap().get(..4), Some(&[0, 1, 0, 0][..]), "the registered file is a plain font");
+    let ledger = setup.ledger();
+    assert_eq!(ledger.files.iter().map(|f| &f.path).collect::<Vec<_>>(), vec![&path], "the ledger names the web font");
+    assert_eq!(Some(&ledger.files[0].sha256), sha256_file(&path).as_ref());
+
+    run(&service, Request::Deactivate(vec![face]));
+    assert!(os.registered().is_empty());
+    assert!(!plain.exists(), "the plain font goes with its registration");
+}
