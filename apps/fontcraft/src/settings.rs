@@ -162,6 +162,7 @@ struct LibraryPage {
     show_hidden: bool,
     show_system: bool,
     show_non_text: bool,
+    group_families: bool,
     /// The user data is read-only, so folders can't be added or removed.
     read_only: bool,
 }
@@ -176,6 +177,7 @@ impl LibraryPage {
             show_hidden: saved.show_hidden,
             show_system: saved.show_system,
             show_non_text: library.view.show_non_text,
+            group_families: saved.group_families,
             read_only: library.marks().read_only().is_some(),
         }
     }
@@ -190,6 +192,7 @@ enum LibraryAsk {
     ShowHidden(bool),
     ShowSystem(bool),
     ShowNonText(bool),
+    GroupFamilies(bool),
 }
 
 impl LibraryAsk {
@@ -202,6 +205,7 @@ impl LibraryAsk {
             LibraryAsk::ShowHidden(on) => library.set_show_hidden(on),
             LibraryAsk::ShowSystem(on) => library.set_show_system(on),
             LibraryAsk::ShowNonText(on) => library.view.show_non_text = on,
+            LibraryAsk::GroupFamilies(on) => library.set_group_families(on),
         }
     }
 }
@@ -241,6 +245,9 @@ impl PreferencesModel for Pages<'_> {
                 .keywords("system installed"),
             RowSpec::new("library.non_text", words.library_show_non_text.as_str(), RowKind::Bool(self.library.show_non_text))
                 .help(words.library_show_non_text_help.as_str()),
+            RowSpec::new("library.group", words.library_group_families.as_str(), RowKind::Bool(self.library.group_families))
+                .help(words.library_group_families_help.as_str())
+                .keywords("styles families"),
         ];
         let activation = vec![
             RowSpec::new("activation.about", words.act_page.as_str(), RowKind::CustomRows),
@@ -287,6 +294,11 @@ impl PreferencesModel for Pages<'_> {
             "library.non_text" => {
                 self.library.show_non_text = on;
                 self.asks.push(LibraryAsk::ShowNonText(on));
+                return;
+            }
+            "library.group" => {
+                self.library.group_families = on;
+                self.asks.push(LibraryAsk::GroupFamilies(on));
                 return;
             }
             "online.downloads" => self.store.allow_downloads(on),

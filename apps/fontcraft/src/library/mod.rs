@@ -47,8 +47,8 @@ use craft::host::{Host, PickId, PickRequest, Picked};
 use craft::i18n::{Folder, Format};
 use craft::settings::{SaveStatus, SharedSettings};
 use craft_font_library::{
-    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, LibraryService, MarkId, MarksError, MarksStore, Options, Origin, QueryEngine, Request,
-    Snapshot, Source, Status, View,
+    ClassHints, Counts, FaceId, FacetCounts, FamilyKey, Grouping, LibraryService, MarkId, MarksError, MarksStore, Options, Origin, QueryEngine,
+    Request, Snapshot, Source, Status, View,
 };
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
@@ -279,7 +279,8 @@ impl Library {
         let wake = ctx.clone();
         let read = settings.lock().get().library.clone();
         let copies = Arc::new(settings.lock().get().copies.choices());
-        let options = Options { cache, show_hidden: read.show_hidden, copies, ..Options::default() };
+        let grouping = grouping_of(read.group_families);
+        let options = Options { cache, show_hidden: read.show_hidden, copies, grouping, ..Options::default() };
         let service = LibraryService::start(roots, options, Arc::new(move || wake.request_repaint()));
         let snapshot = service.snapshot();
         let installed = setup.installed_fonts();
@@ -477,10 +478,14 @@ impl Library {
             self.repaint.request_repaint_after(wait);
         }
         let library = self.service.library_snapshot();
+        let before = Arc::clone(&self.snapshot);
         self.snapshot = self.service.snapshot();
         #[cfg(debug_assertions)]
         {
             self.snapshot = self.synthetic.widen(&self.snapshot);
+        }
+        if before.grouping != self.snapshot.grouping {
+            self.regroup(&before);
         }
         self.status = self.service.status();
         if self.activation.sync(&library, &self.status, &self.snapshot) {
@@ -703,6 +708,31 @@ impl Library {
         self.service.set_show_hidden(show);
     }
 
+    /// Whether the styles of a family are one entry in the list, or each style its own: saved,
+    /// then the library is published again with its faces grouped so.
+    pub(crate) fn set_group_families(&mut self, group: bool) {
+        let mut settings = self.settings.lock();
+        if settings.get().library.group_families != group {
+            settings.update(|prefs| prefs.library.group_families = group);
+        }
+        self.service.set_grouping(grouping_of(group));
+    }
+
+    /// Moves the selection and the comparison onto the entries of a snapshot grouped otherwise
+    /// than `before`: each key to the entry that holds the face it showed.
+    fn regroup(&mut self, before: &Snapshot) {
+        let after = Arc::clone(&self.snapshot);
+        let map = |key: &FamilyKey| regrouped(before, &after, key, None).map_or_else(|| key.clone(), |(key, _)| key);
+        let mut items: Vec<FamilyKey> = Vec::new();
+        for key in self.selection.items.iter().map(map) {
+            if !items.contains(&key) {
+                items.push(key);
+            }
+        }
+        self.selection = Selection::new(items, self.selection.lead.as_ref().map(map), self.selection.anchor.as_ref().map(map));
+        self.regroup_comparison(before);
+    }
+
     /// Whether the fonts installed on the system show beside the library's own: saved, then the
     /// installed files are listed to the service again.
     pub(crate) fn set_show_system(&mut self, show: bool) {
@@ -877,4 +907,19 @@ fn describe(e: &MarksError) -> Why {
         MarksError::BackupUnusable => Why::BackupUnusable,
         other => Why::Other(other.to_string()),
     }
+}
+
+/// The snapshot's grouping for the `[library]` setting `group_families`.
+fn grouping_of(group_families: bool) -> Grouping {
+    if group_families { Grouping::Families } else { Grouping::Styles }
+}
+
+/// The entry of `after` that holds the face the entry `key` of `before` shows (its style named
+/// `style`, else its sample face), with that face's style; `None` when `before` has no such entry
+/// or `after` lacks the face.
+fn regrouped(before: &Snapshot, after: &Snapshot, key: &FamilyKey, style: Option<&str>) -> Option<(FamilyKey, Arc<str>)> {
+    let family = before.family(key)?;
+    let face = style.and_then(|style| before.faces_of(family).iter().find(|face| &*face.style == style)).or_else(|| before.sample_face(family))?;
+    let moved = after.face(face.id)?;
+    Some((after.family_of(moved)?.key.clone(), Arc::clone(&moved.style)))
 }

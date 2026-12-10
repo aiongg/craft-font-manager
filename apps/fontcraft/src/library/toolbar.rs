@@ -22,6 +22,7 @@ use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
 use craft::ui::text::{ChipWords, NumberField, TextField};
 use craft::ui::value_drag::Slider;
+use craft_font_library::Grouping;
 
 use super::commands::LibraryCommand;
 use super::marks_ui::{self, Request};
@@ -143,12 +144,14 @@ fn counts(library: &mut Library, words: &LibraryWords, format: &Format) -> Strin
         Place::Library(view) => library.query.counts(&library.snapshot, &library.marks).of(view).map(u64::from),
         Place::Catalogue { .. } | Place::Compare => None,
     };
+    let styles = library.snapshot.grouping == Grouping::Styles && !matches!(library.place, Place::Catalogue { .. });
+    let entries = if styles { &words.shown_styles } else { &words.shown_families };
     let mut text = match total {
         Some(total) if total > shown => {
-            let families = words.shown_families.text(total, &format.integer(total));
+            let families = entries.text(total, &format.integer(total));
             words.shown_of.fill(&[("shown", &format.integer(shown)), ("families", &families)]).to_string()
         }
-        _ => words.shown_families.text(shown, &format.integer(shown)).to_string(),
+        _ => entries.text(shown, &format.integer(shown)).to_string(),
     };
     let hidden = library.hidden as u64;
     if hidden > 0 {

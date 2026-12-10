@@ -2913,3 +2913,62 @@ fn importing_a_font_already_in_the_standard_folder_asks_and_skip_leaves_the_fold
     assert!(on_screen(&fx, "1 font skipped."), "the note says the font was skipped: {:?}", seen(&fx));
     assert_eq!(before(&fonts.0), was, "the standard folder is unchanged");
 }
+
+// Task f-group.
+#[test]
+fn turning_off_grouping_lists_each_style_of_a_family_by_name_and_turning_it_on_brings_the_family_back() {
+    let (fonts, ledger) = (temp_folder("grouping"), temp_folder("grouping-ledger"));
+    std::fs::write(fonts.0.join("SliderTest-Variable.ttf"), include_bytes!("testdata/SliderTest-Variable.ttf")).expect("a font is written");
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    let styles: Vec<String> = {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        let key = family(library, "Slider Test");
+        let family = library.snapshot.family(&key).expect("the family is in the snapshot");
+        library.snapshot.faces_of(family).iter().map(|face| format!("Slider Test {}", face.style)).collect()
+    };
+    assert!(styles.len() >= 3, "the family has three styles or more: {styles:?}");
+    let slider = |shared: &Shared| -> Vec<String> {
+        let mut listed = names(shared.borrow_mut().as_mut().expect("open"));
+        listed.retain(|name| name.starts_with("Slider Test"));
+        listed.sort();
+        listed
+    };
+    let wait_for = |fx: &mut Fixture, want: &[String]| {
+        let started = Instant::now();
+        while slider(&shared) != want && started.elapsed() < READ_WAIT {
+            std::thread::sleep(Duration::from_millis(50));
+            fx.settle();
+        }
+    };
+    assert_eq!(slider(&shared), ["Slider Test"], "the styles are one family at first");
+    let selected = |shared: &Shared| -> Vec<String> {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        library.selection.items.iter().filter_map(|key| library.snapshot.family(key)).map(|family| family.name.to_string()).collect()
+    };
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Slider Test"));
+    }
+
+    open_settings_page(&mut fx, &shared, "Library");
+    let check = fx.by_label("Group styles into families").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
+    fx.click(&check).settle();
+    assert!(!prefs.lock().get().library.group_families, "the choice is in the settings");
+    let mut each = styles.clone();
+    each.sort();
+    wait_for(&mut fx, &each);
+    assert_eq!(slider(&shared), each, "each style is an entry, named by family and style");
+    let one = selected(&shared);
+    assert!(one.len() == 1 && each.contains(&one[0]), "the selection moves to one of the family's styles: {one:?}");
+
+    let check = fx.by_label("Group styles into families").expect("the setting is still shown");
+    fx.click(&check).settle();
+    assert!(prefs.lock().get().library.group_families, "the choice is in the settings");
+    wait_for(&mut fx, &["Slider Test".to_owned()]);
+    assert_eq!(slider(&shared), ["Slider Test"], "the styles are one family again");
+    assert_eq!(selected(&shared), ["Slider Test"], "the selection moves back to the family");
+}

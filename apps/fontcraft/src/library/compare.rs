@@ -32,7 +32,7 @@ use craft::ui::runtime::pointer;
 use craft::ui::style::{DataColor, StyleColor, StyleCx, TypeRole, UiTokens};
 use craft::ui::tile_grid::{CaptionPlace, ColumnRule, GridZoom, Tile, TileGrid, TilePartEvent};
 use craft_font_library::traits::SCRIPT_LATIN;
-use craft_font_library::{FaceFacts, FaceFlags, FaceId, FaceRecord, Family, FamilyKey, Heights, Snapshot};
+use craft_font_library::{FaceFacts, FaceFlags, FaceId, FaceRecord, Family, FamilyKey, Grouping, Heights, Snapshot};
 
 use super::activation::Target;
 use super::commands::LibraryCommand;
@@ -375,6 +375,39 @@ impl Library {
         if self.place == Place::Compare {
             self.place = self.compare.before.clone().unwrap_or(Place::Library(View::All));
         }
+    }
+
+    /// Moves the comparison onto the entries of a snapshot grouped otherwise than `before`: each
+    /// member to the entry that holds the face it shows.
+    pub(super) fn regroup_comparison(&mut self, before: &Snapshot) {
+        let after = Arc::clone(&self.snapshot);
+        let state = &mut self.compare;
+        let mut moves: Vec<(FamilyKey, FamilyKey)> = Vec::new();
+        let mut members: Vec<Member> = Vec::new();
+        for mut member in std::mem::take(&mut state.members) {
+            if let Some((family, style)) = super::regrouped(before, &after, &member.family, member.style.as_deref()) {
+                moves.push((member.family.clone(), family.clone()));
+                member.family = family;
+                member.style = (after.grouping == Grouping::Families).then_some(style);
+            }
+            if !members.iter().any(|m| m.family == member.family) {
+                members.push(member);
+            }
+        }
+        state.members = members;
+        let map = |key: &FamilyKey| moves.iter().find(|(old, _)| old == key).map_or_else(|| key.clone(), |(_, new)| new.clone());
+        let mut items: Vec<FamilyKey> = Vec::new();
+        for key in state.selection.items.iter().map(map) {
+            if !items.contains(&key) {
+                items.push(key);
+            }
+        }
+        state.selection.items = items;
+        state.selection.lead = state.selection.lead.as_ref().map(map);
+        state.selection.anchor = state.selection.anchor.as_ref().map(map);
+        state.clicked = None;
+        state.prune();
+        self.save_comparison();
     }
 
     fn save_comparison(&self) {

@@ -1011,6 +1011,11 @@ craft::ui::words! {
         import_ignored: count "fontLibrary.importIgnored" = "{n} file isn't a font and was left out." | "{n} files aren't fonts and were left out.";
         /// `{file}` the file's name, `{error}` the system's message.
         import_failed: template "fontLibrary.importFailed" = "{file} couldn't be copied: {error}";
+        // Task f-group: Settings › Library's grouping of styles, and the status bar's count of
+        // styles while each style is its own entry.
+        library_group_families: "fontLibrary.libraryGroupFamilies" = "Group styles into families";
+        library_group_families_help: "fontLibrary.libraryGroupFamiliesHelp" = "Off lists each style on its own, named by family and style.";
+        shown_styles: count "fontLibrary.shownStyles" = "{n} style" | "{n} styles";
     }
 }
 
