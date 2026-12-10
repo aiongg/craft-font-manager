@@ -18,6 +18,7 @@ mod filters;
 mod flow_tests;
 pub mod folders;
 mod glyphs;
+mod import;
 pub mod layout;
 pub mod marks_ui;
 pub mod preview;
@@ -60,6 +61,8 @@ use folders::FolderNode;
 
 /// The purpose the folder picker remembers its last folder under.
 const PICK_PURPOSE: &str = "library-folder";
+/// The file picker's purpose for font files to import, under which it remembers its folder.
+const IMPORT_PURPOSE: &str = "library-import";
 /// How often the window looks whether the installed fonts' first scan has ended, at first and
 /// after `INSTALLED_QUICK`, when the scan is a long one.
 const INSTALLED_WAIT: (Duration, Duration) = (Duration::from_millis(250), Duration::from_secs(1));
@@ -85,8 +88,6 @@ pub enum Action {
     PickFolder,
     /// Ask for the standard folder with the folder picker.
     PickStandardFolder,
-    /// Add these folders.
-    AddFolders(Vec<PathBuf>),
     /// Ask whether to remove the library folder, then remove it.
     AskRemove(MarkId),
     /// Put the user data's backup back.
@@ -111,6 +112,11 @@ pub enum Action {
     Export(export::Ask),
     /// Ask whether to move the files of these families to the system's Trash, then move them.
     AskTrash(Vec<FamilyKey>),
+    /// Take in what was dropped on the window or picked: folders are added to the library, font
+    /// files copied into the standard folder and, with `mark`, added to that collection or tag.
+    Import { paths: Vec<PathBuf>, mark: Option<marks_ui::Mark> },
+    /// Ask for font files to import with the file picker.
+    PickImport,
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -148,6 +154,8 @@ enum PickFor {
     Library,
     /// The standard folder, added to the library unless it is in it.
     Standard,
+    /// Font files to import.
+    Import,
 }
 
 /// What a drag of library families carries: the faces of the dragged families, in order.
@@ -239,6 +247,8 @@ pub struct Library {
     trash: trash::State,
     /// The faces moving to another of their copies.
     copies: copies::State,
+    /// The import under way and the note of the last one.
+    pub(crate) import: import::State,
 }
 
 impl Library {
@@ -332,6 +342,7 @@ impl Library {
             exports: export::Exports::default(),
             trash: trash::State::new(Arc::new(trash::SystemTrash)),
             copies: copies::State::default(),
+            import: import::State::default(),
         }
     }
 
@@ -534,15 +545,22 @@ impl Library {
             self.pick = None;
             match picked {
                 Picked::Paths(paths) if purpose == PickFor::Library => self.add_folders(paths),
+                Picked::Paths(paths) if purpose == PickFor::Import => self.ask(Action::Import { paths, mark: None }),
                 Picked::Paths(paths) => {
                     if let Some(path) = paths.into_iter().next() {
                         self.choose_standard_folder(path);
                     }
+                    import::folder_chosen(self);
                 }
-                Picked::Cancelled => {}
+                Picked::Cancelled => {
+                    if purpose == PickFor::Standard {
+                        import::folder_chosen(self);
+                    }
+                }
                 other => log::warn!("folder picker: {other:?}"),
             }
         }
+        import::pump(self, host, dialogs, words, cancel, format);
         let _ = dialogs.take::<HostedAbout>();
         crate::shortcuts::take(dialogs);
         if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>() {
@@ -571,7 +589,6 @@ impl Library {
                         self.pick = Some((host.files().pick(request), purpose));
                     }
                 }
-                Action::AddFolders(paths) => self.add_folders(paths),
                 Action::AskRemove(id) => sidebar::ask_remove(self, dialogs, words, cancel, format, id),
                 Action::RestoreBackup => self.recover(MarksStore::restore_backup),
                 Action::StartOver => self.recover(MarksStore::start_over),
@@ -589,8 +606,19 @@ impl Library {
                 Action::Shortcuts => crate::shortcuts::open(&self.repaint, dialogs, words),
                 Action::Export(ask) => export::carry_out(self, host, words, ask),
                 Action::AskTrash(keys) => trash::ask(self, dialogs, words, cancel, format, &keys),
+                Action::Import { paths, mark } => import::begin(self, words, format, paths, mark),
+                Action::PickImport => {
+                    if self.pick.is_none() {
+                        let request = PickRequest::open_many(IMPORT_PURPOSE)
+                            .title(words.import_pick_title.as_str())
+                            .filter(words.import_filter.as_str(), craft_font_library::FONT_EXTENSIONS);
+                        self.pick = Some((host.files().pick(request), PickFor::Import));
+                    }
+                }
             }
         }
+        // Again, so a batch asked for in this pass starts in it.
+        import::pump(self, host, dialogs, words, cancel, format);
     }
 
     /// Adds the folders among `paths` to the library, at the end of its order.

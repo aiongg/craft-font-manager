@@ -5,14 +5,14 @@ use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use craft::font_catalog::{Catalog, FaceInfo, FontData, Limits, Source, is_font_file, read_faces};
+use craft::font_catalog::{Catalog, FaceInfo, FontData, Limits, Source, read_faces};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, Check};
 use crate::face::ScannedFace;
 use crate::id::{FileKey, ReadAt, Sfnt, Stamp};
 use crate::traits;
-use crate::webfont::{WebFont, font_bytes, is_web_font_file};
+use crate::webfont::{WebFont, font_bytes};
 
 /// How deep a walk goes below a library folder.
 const MAX_DEPTH: usize = 12;
@@ -31,6 +31,14 @@ pub struct FileEntry {
     /// What [`crate::check`] found in the file; `None` until it is analyzed, and for a suitcase
     /// or a file with no readable font.
     pub check: Option<Check>,
+}
+
+/// The extensions of the font files the library reads, web fonts among them, besides suitcases.
+pub const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2"];
+
+/// Whether `path` names a font file the library reads by its extension ([`FONT_EXTENSIONS`]).
+pub fn has_font_extension(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| FONT_EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// What a walk of the library's folders found.
@@ -240,7 +248,7 @@ impl Walk<'_> {
             let Ok(meta) = std::fs::metadata(&path) else { continue };
             if meta.is_dir() {
                 items.push((path, true));
-            } else if meta.is_file() && (is_font_file(&path) || is_web_font_file(&path) || suitcase(&path)) {
+            } else if meta.is_file() && (has_font_extension(&path) || suitcase(&path)) {
                 let real = real.or_else(|| std::fs::canonicalize(&path).ok()).unwrap_or_else(|| path.clone());
                 if self.seen.insert(real.into()) {
                     items.push((path, false));

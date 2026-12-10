@@ -2825,3 +2825,91 @@ fn a_font_in_two_folders_lists_both_copies_in_info_and_use_hide_and_show_pick_th
     assert!(!on_screen(&fx, "Hidden copies"), "nothing is hidden: {:?}", seen(&fx));
     assert_eq!(copies(&shared), 2, "the library lists both copies again");
 }
+
+/// Settles the window until `done` holds of the library, or the read wait is over.
+fn settle_library_until(fx: &mut Fixture, shared: &Shared, done: impl Fn(&Library) -> bool) {
+    let started = Instant::now();
+    while !shared.borrow().as_ref().is_some_and(&done) && started.elapsed() < READ_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
+        fx.settle();
+    }
+    fx.settle();
+}
+
+#[test]
+fn a_font_file_dropped_on_a_collection_is_copied_into_the_standard_folder_and_joins_the_collection() {
+    let (fonts, ledger, incoming) = (temp_folder("import"), temp_folder("import-ledger"), temp_folder("import-from"));
+    let prefs = settings();
+    prefs.lock().update(|prefs| prefs.library.standard_folder = Some(fonts.0.clone()));
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    let dropped = incoming.0.join("egui-icons.ttf");
+    std::fs::write(&dropped, EGUI_ICONS).expect("a font is written");
+    let collection = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let id = library.marks.create_collection("Emoji", 0).expect("the collection is made");
+        library.ask(Action::Import { paths: vec![dropped.clone()], mark: Some(Mark::Collection(id)) });
+        id
+    };
+    let copy = fonts.0.join("egui-icons.ttf");
+    // The family of the copy's first face, once the library has read it.
+    let imported = |library: &Library| {
+        let file = library.snapshot.files.iter().find(|file| file.key.path == copy)?;
+        let face = library.snapshot.face(file.faces.first()?.id)?;
+        library.snapshot.family_of(face).filter(|family| family.in_library()).map(|family| family.key.clone())
+    };
+    let listed = |library: &Library| imported(library).is_some();
+    settle_library_until(&mut fx, &shared, listed);
+
+    assert_eq!(std::fs::read(&copy).ok().as_deref(), Some(EGUI_ICONS), "the file is copied under its own name");
+    assert!(dropped.is_file(), "the dropped file stays where it was");
+    let held = shared.borrow();
+    let library = held.as_ref().expect("open");
+    let family = imported(library).expect("the family is in the library");
+    let faces = view::faces_of(&library.snapshot, &[family]);
+    let members = &library.marks.data().collections.iter().find(|c| c.id == collection).expect("the collection").members;
+    assert!(!faces.is_empty() && faces.iter().all(|face| members.contains(face)), "the collection holds the imported family");
+    drop(held);
+    assert!(fx.texts().iter().any(|painted| painted.text.starts_with("Imported 1 font into")), "the note says so: {:?}", seen(&fx));
+}
+
+#[test]
+fn importing_a_font_already_in_the_standard_folder_asks_and_skip_leaves_the_folder_as_it_was() {
+    let (fonts, ledger, incoming) = (temp_folder("import-again"), temp_folder("import-again-ledger"), temp_folder("import-again-from"));
+    let prefs = settings();
+    prefs.lock().update(|prefs| prefs.library.standard_folder = Some(fonts.0.clone()));
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    let before = |folder: &std::path::Path| {
+        let mut files: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(folder)
+            .expect("listed")
+            .filter_map(Result::ok)
+            .map(|e| (e.path(), std::fs::read(e.path()).unwrap_or_default()))
+            .collect();
+        files.sort();
+        files
+    };
+    let was = before(&fonts.0);
+    let dropped = incoming.0.join("Hack-Regular.ttf");
+    std::fs::write(&dropped, HACK_REGULAR).expect("a font is written");
+    shared.borrow_mut().as_mut().expect("open").ask(Action::Import { paths: vec![dropped], mark: None });
+    let started = Instant::now();
+    while !on_screen(&fx, "Fonts Already in the Library") && started.elapsed() < READ_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
+        fx.settle();
+    }
+    assert!(on_screen(&fx, "Fonts Already in the Library"), "the dialog asks: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Replace the file in the standard folder"), "Replace is offered for a font in the standard folder");
+
+    let skip = fx.by_label("Skip them").unwrap_or_else(|| panic!("Skip is offered: {:?}", seen(&fx)));
+    fx.click(&skip).settle();
+    let import = fx.by_label("Import").unwrap_or_else(|| panic!("the dialog's Import button: {:?}", seen(&fx)));
+    fx.click(&import).settle();
+    let started = Instant::now();
+    while !on_screen(&fx, "1 font skipped.") && started.elapsed() < READ_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
+        fx.settle();
+    }
+    assert!(!on_screen(&fx, "Fonts Already in the Library"), "the dialog is closed");
+    assert!(on_screen(&fx, "1 font skipped."), "the note says the font was skipped: {:?}", seen(&fx));
+    assert_eq!(before(&fonts.0), was, "the standard folder is unchanged");
+}

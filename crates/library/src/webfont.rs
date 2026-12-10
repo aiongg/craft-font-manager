@@ -48,12 +48,6 @@ impl WebFont {
     }
 }
 
-/// Whether `path` has a web font's extension (`.woff`, `.woff2`, in any case), as a scan picks
-/// files in a folder.
-pub fn is_web_font_file(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("woff") || e.eq_ignore_ascii_case("woff2"))
-}
-
 /// The plain font a web font holds; any other data as it is. A damaged web font, or one that
 /// would unpack to more than [`MAX_UNPACKED`] bytes, is an [`io::ErrorKind::InvalidData`] error.
 pub fn unpack(data: Vec<u8>) -> io::Result<Vec<u8>> {

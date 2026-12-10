@@ -11,7 +11,8 @@ use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
-    Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, Trigger, request_rename,
+    Bind, CollectionEvent, DropKind, DropPlace, Gap, OsFiles, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec,
+    Trigger, request_rename,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
@@ -288,6 +289,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 _ => false,
             })
             .takes_drop(marks_ui::drop_kind(writable))
+            // Files from the file manager dropped on a collection or tag are imported into it.
+            .takes_drop(DropKind::new::<OsFiles>(DropPlace::Onto, move |_, at| {
+                writable && at.key().is_some_and(|row| marks_ui::mark_of(row).is_some())
+            }))
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &shown_rows, &mut |key, item| {
                 let Some(entry) = shown_rows.0.get(item.at) else { return ListRow::new(Label::Empty) };
@@ -358,7 +363,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                     }
                 }
                 CollectionEvent::Dropped { at, payload, .. } => {
-                    if let Some(action) = marks_ui::dropped(at, payload) {
+                    if let Some(files) = payload.get::<OsFiles>() {
+                        let paths = files.files.iter().filter_map(|file| file.path.clone()).collect();
+                        let mark = at.key().and_then(marks_ui::mark_of);
+                        library.ask(Action::Import { paths, mark });
+                    } else if let Some(action) = marks_ui::dropped(at, payload) {
                         library.ask(action);
                     }
                 }

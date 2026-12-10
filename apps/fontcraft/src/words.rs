@@ -984,6 +984,33 @@ craft::ui::words! {
         /// `{folder}` the folder the hidden copy is in.
         hidden_copy_in: template "fontLibrary.hiddenCopyIn" = "Hidden copy in {folder}";
         copies_badge: count "fontLibrary.copiesBadge" = "{n} copy" | "{n} copies";
+        // Task f-import: font files dropped on the window or picked with Import Fonts…, copied
+        // into the standard folder.
+        import_pick_title: "fontLibrary.importPickTitle" = "Import Fonts";
+        import_filter: "fontLibrary.importFilter" = "Fonts";
+        import_folder_title: "fontLibrary.importFolderTitle" = "Choose a Standard Font Folder";
+        import_folder_question: "fontLibrary.importFolderQuestion" = "Where should imported fonts go?";
+        import_folder_note: "fontLibrary.importFolderNote" = "Imported fonts are copied into the standard font folder. Choose one now and it becomes the standard folder; you can change it in Settings › Library.";
+        import_choose_folder: "fontLibrary.importChooseFolder" = "Choose Folder…";
+        import_clash_title: "fontLibrary.importClashTitle" = "Fonts Already in the Library";
+        import_clash_text: count "fontLibrary.importClashText" = "{n} font you are importing is already in the library." | "{n} fonts you are importing are already in the library.";
+        /// `{file}` the imported file's name, `{existing}` the path of the font already in the library.
+        import_clash_line: template "fontLibrary.importClashLine" = "{file}: in the library at {existing}";
+        import_clash_choice: "fontLibrary.importClashChoice" = "What to do with them";
+        import_keep_both: "fontLibrary.importKeepBoth" = "Keep both: copy the new one with a number after its name";
+        import_use_existing: "fontLibrary.importUseExisting" = "Use the font already in the library";
+        import_replace: "fontLibrary.importReplace" = "Replace the file in the standard folder";
+        import_skip: "fontLibrary.importSkip" = "Skip them";
+        import_go: "fontLibrary.importGo" = "Import";
+        /// `{folder}` the standard folder's name.
+        import_done: count "fontLibrary.importDone" = "Imported {n} font into {folder}." | "Imported {n} fonts into {folder}.";
+        import_none: "fontLibrary.importNone" = "No fonts were imported.";
+        import_skipped: count "fontLibrary.importSkipped" = "{n} font skipped." | "{n} fonts skipped.";
+        import_existing: count "fontLibrary.importExisting" = "{n} font was already in the library." | "{n} fonts were already in the library.";
+        import_unreadable: count "fontLibrary.importUnreadable" = "{n} file couldn't be read as a font." | "{n} files couldn't be read as fonts.";
+        import_ignored: count "fontLibrary.importIgnored" = "{n} file isn't a font and was left out." | "{n} files aren't fonts and were left out.";
+        /// `{file}` the file's name, `{error}` the system's message.
+        import_failed: template "fontLibrary.importFailed" = "{file} couldn't be copied: {error}";
     }
 }
 
