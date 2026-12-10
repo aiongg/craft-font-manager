@@ -1054,7 +1054,6 @@ craft::ui::words! {
         // Task f-samplebar2: the bar at the bottom of the window, with the status and the sample bar.
         bottom_bar: "fontLibrary.bottomBar" = "Bottom bar";
         resize_sample_bar: "fontLibrary.resizeSampleBar" = "Resize sample bar";
-        hide_sample_bar: "fontLibrary.hideSampleBar" = "Hide Sample Bar";
         // Task f-print: the Print dialog over a family's specimen or a style's glyphs, the sheets'
         // own words, and what a print or a save did.
         print_specimen_title: "fontLibrary.printSpecimenTitle" = "Print Specimen";

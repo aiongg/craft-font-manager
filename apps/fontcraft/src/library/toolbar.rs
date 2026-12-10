@@ -3,7 +3,7 @@
 //! filter is set, and the selection bar under those while two or more families are selected; and
 //! the bottom bar across the bottom of the window, one line of the status (the counts) and the
 //! sample bar (the sample text, its presets, the sample size, and the samples' alignment and
-//! colours), which the user can make taller or hide. The bars over the families are compact, their
+//! colours), which the user can make taller. The bars over the families are compact, their
 //! controls at the small size, so the families get the room.
 
 use craft::behavior::Axis;
@@ -27,7 +27,6 @@ use craft::ui::docking::tree::FrameRules;
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::pickers::{Select, SelectLook};
-use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label, UnitKind};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
 use craft::ui::shell::ShellRegion;
@@ -108,15 +107,8 @@ enum Part {
     Bar,
 }
 
-impl Library {
-    /// Whether the user wants the bottom bar: the menu's Show Sample Bar.
-    pub fn sample_bar_shown(&self) -> bool {
-        self.settings.lock().get().sample_bar.shown
-    }
-}
-
 /// The window's body: `panes` over the bottom bar, which runs across the whole width of the
-/// window on the places that show samples, unless the user hid it. Its top edge is a divider the
+/// window on the places that show samples. Its top edge is a divider the
 /// user drags, or moves with the arrow keys, to make the bar taller; the height is saved in
 /// `settings`, and a double click on the divider sets one line back. `library` finds the library
 /// in `state`.
@@ -134,7 +126,7 @@ pub fn over_bottom_bar<S>(
     let line = env.tokens.size.bar.options.max(env.tokens.size.pane.least);
     let rect = ui.available_rect_before_wrap();
     let prefs = settings.lock().get().sample_bar.clone();
-    if !prefs.shown || !library(state).shows_samples() {
+    if !library(state).shows_samples() {
         Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| panes(ui, state));
         return;
     }
@@ -189,8 +181,7 @@ fn taller_than(line: f32, env: &Env) -> f32 {
 
 /// The bottom bar in `rect`, whose last `line` of height is its bottom line: the status of the
 /// library's places, the sample text every family shows, the Samples menu of preset texts, the
-/// sample size and its reset, the samples' alignment and colours, and the button that hides the
-/// bar. On a line too short for them the size's slider leaves first, whole. In a bar taller than
+/// sample size and its reset, and the samples' alignment and colours. On a line too short for them the size's slider leaves first, whole. In a bar taller than
 /// one line the sample text is a field of several lines that takes the extra height; the rest
 /// stays on the bottom line.
 fn bottom_bar(ui: &mut Ui, rect: Rect, line: f32, library: &mut Library, words: &LibraryWords) {
@@ -202,7 +193,6 @@ fn bottom_bar(ui: &mut Ui, rect: Rect, line: f32, library: &mut Library, words: 
     let control = env.tokens.size.control.md;
     let tall = rect.height() > taller_than(line, &env);
     let bottom = Rect::from_min_max(pos2(rect.left(), rect.bottom() - line), rect.max);
-    let mut hide = false;
     // A field of several lines keeps the bottom line's margins above and below it.
     let margin = ((line - control) / 2.0).max(0.0);
     let mut picked = None;
@@ -230,11 +220,7 @@ fn bottom_bar(ui: &mut Ui, rect: Rect, line: f32, library: &mut Library, words: 
         picked = samples_menu(ui, words);
         size_controls(ui, words, view);
         sample_controls(ui, words, view);
-        hide = IconButton::new(IconId::new("chevron_down")).label(words.hide_sample_bar.clone()).show(ui).clicked();
     });
-    if hide {
-        fire(ui.ctx(), LibraryCommand::ToggleSampleBar, FireSource::Pointer);
-    }
     if let Some(text) = picked {
         library.view.sample = text;
     }

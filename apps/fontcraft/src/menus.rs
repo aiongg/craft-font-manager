@@ -158,7 +158,6 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Separator,
         kind(LibraryCommand::ToggleSidebar, false),
         kind(LibraryCommand::ToggleFilters, false),
-        kind(LibraryCommand::ToggleSampleBar, false),
         library(LibraryCommand::ShowDetails),
         kind(LibraryCommand::WidenDetails, false),
         kind(LibraryCommand::Compare, false),
