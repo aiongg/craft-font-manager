@@ -44,6 +44,17 @@ pub struct Prefs {
     // Task empty.
     /// The first-run notice over the families.
     pub first_run: FirstRunPrefs,
+    // Task f-glyphs.
+    /// The Glyphs tab.
+    pub glyphs: GlyphsPrefs,
+}
+
+/// The details pane's Glyphs tab: `[glyphs]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlyphsPrefs {
+    /// The search field and the card of the focused glyph are folded away, so the grid has the room.
+    pub tools_folded: bool,
 }
 
 /// The library folders: `[folders]`.

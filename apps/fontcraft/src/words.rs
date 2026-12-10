@@ -465,7 +465,7 @@ craft::ui::words! {
         compare_cleared: "fontLibrary.compareCleared" = "Comparison cleared";
         // The Glyphs tab.
         glyphs_search: "fontLibrary.glyphsSearch" = "Find a glyph";
-        glyphs_search_hint: "fontLibrary.glyphsSearchHint" = "Character, U+0026 or glyph name";
+        glyphs_search_hint: "fontLibrary.glyphsSearchHint" = "Character, U+0026 or name";
         glyphs_unencoded: "fontLibrary.glyphsUnencoded" = "Extra glyphs";
         /// `{query}` the search field's text.
         glyphs_matches: template "fontLibrary.glyphsMatches" = "Matches for “{query}”";
@@ -832,6 +832,9 @@ craft::ui::words! {
         refusal_damaged: "fontLibrary.refusalDamaged" = "The system says the font file is damaged.";
         /// `{reason}` the system's own words, untranslated.
         refusal_other: template "fontLibrary.refusalOther" = "The system couldn't use the font file: {reason}";
+        // Task f-glyphs: the toggle that folds away the Glyphs tab's search and card.
+        glyphs_hide_tools: "fontLibrary.glyphsHideTools" = "Hide glyph tools";
+        glyphs_show_tools: "fontLibrary.glyphsShowTools" = "Show glyph tools";
     }
 }
 
