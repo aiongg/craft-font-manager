@@ -756,6 +756,7 @@ impl Library {
             categories: filters.categories(),
             script: filters.language.clone(),
             properties: filters.properties.clone(),
+            looks: filters.looks.clone(),
             show_non_text: shown.show_non_text,
             text: shown.sample.clone(),
             every_char: filters.every_char,

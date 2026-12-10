@@ -24,6 +24,7 @@ use craft_font_library::traits::{
 };
 use craft_font_library::{ACTIVATION, Category, MarkId, Problem, View, Warning};
 
+use super::filters::{measure_name, step_name};
 use super::view::tag_word;
 use super::{Library, Place, describe};
 use crate::words::LibraryWords;
@@ -44,7 +45,7 @@ pub enum Ask {
 }
 
 /// The fields a rule can look at, in the order the editor offers them.
-const FIELDS: [Field; 17] = [
+const FIELDS: [Field; 21] = [
     Field::Name,
     Field::Designer,
     Field::Foundry,
@@ -62,6 +63,10 @@ const FIELDS: [Field; 17] = [
     Field::Styles,
     Field::Added,
     Field::Activation,
+    Field::Weight,
+    Field::Width,
+    Field::XHeight,
+    Field::Contrast,
 ];
 
 /// The automatic tags that name a design class, as the query engine reads a Class rule.
@@ -100,7 +105,11 @@ fn editor_of(field: &Field) -> Editor {
         | Field::Format
         | Field::Activation
         | Field::Category
-        | Field::PrimaryScript => Editor::Choice,
+        | Field::PrimaryScript
+        | Field::Weight
+        | Field::Width
+        | Field::XHeight
+        | Field::Contrast => Editor::Choice,
         Field::Variable | Field::Favourite => Editor::YesNo,
         Field::Styles => Editor::Number,
         Field::Added => Editor::Date,
@@ -114,7 +123,7 @@ fn ops_of(field: &Field) -> &'static [Op] {
     const SET: &[Op] = &[Op::Is, Op::IsNot];
     match field {
         Field::Name | Field::Designer | Field::Foundry => TEXT,
-        Field::Styles | Field::Added => ORDERED,
+        Field::Styles | Field::Added | Field::Weight | Field::Width | Field::XHeight | Field::Contrast => ORDERED,
         Field::Other(_) => &[],
         _ => SET,
     }
@@ -250,6 +259,15 @@ impl SmartFilterDialog {
             Field::Tag => self.tags.iter().map(|(id, name)| Entry::new(id.to_string(), name.clone())).collect(),
             Field::Collection => self.collections.iter().map(|(id, name)| Entry::new(id.to_string(), name.clone())).collect(),
             Field::Activation => ACTIVATION.iter().map(|&(name, _)| Entry::new(name.to_owned(), activation_word(name, words).clone())).collect(),
+            Field::Weight | Field::Width | Field::XHeight | Field::Contrast => field
+                .measure()
+                .map(|measure| {
+                    (0..=measure.top())
+                        .zip(measure.steps())
+                        .map(|(at, id)| Entry::new((*id).to_owned(), step_name(measure, at, words).clone()))
+                        .collect()
+                })
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -481,6 +499,7 @@ fn field_word<'a>(field: &Field, words: &'a LibraryWords) -> &'a Label {
         Field::Styles => &words.smart_f_styles,
         Field::Added => &words.smart_f_added,
         Field::Activation => &words.smart_f_activation,
+        Field::Weight | Field::Width | Field::XHeight | Field::Contrast => field.measure().map_or(&words.smart_f_name, |m| measure_name(m, words)),
     }
 }
 
@@ -501,6 +520,8 @@ fn op_word<'a>(op: &Op, field: &Field, words: &'a LibraryWords) -> &'a Label {
     match (op, field) {
         (Op::Before, Field::Styles) => &words.smart_op_fewer,
         (Op::After, Field::Styles) => &words.smart_op_more,
+        (Op::Before, Field::Weight | Field::Width | Field::XHeight | Field::Contrast) => &words.smart_op_below,
+        (Op::After, Field::Weight | Field::Width | Field::XHeight | Field::Contrast) => &words.smart_op_above,
         (Op::Is | Op::Other(_), _) => &words.smart_op_is,
         (Op::IsNot, _) => &words.smart_op_is_not,
         (Op::Contains, _) => &words.smart_op_contains,

@@ -95,7 +95,26 @@ pub enum Field {
     Category,
     /// The family's main script, by ISO 15924 code. [`Field::Script`] is any script it covers.
     PrimaryScript,
+    /// The step of the family's weight, by its id ([`crate::Measure::steps`]); so are the three
+    /// below.
+    Weight,
+    Width,
+    XHeight,
+    Contrast,
     Other(String),
+}
+
+impl Field {
+    /// The look measure a rule on this field compares.
+    pub fn measure(&self) -> Option<crate::Measure> {
+        match self {
+            Field::Weight => Some(crate::Measure::Weight),
+            Field::Width => Some(crate::Measure::Width),
+            Field::XHeight => Some(crate::Measure::XHeight),
+            Field::Contrast => Some(crate::Measure::Contrast),
+            _ => None,
+        }
+    }
 }
 
 /// How a rule compares. `Before` and `After` apply to `Added` and to `Styles` counts. A name this
@@ -164,6 +183,10 @@ named!(Field {
     Activation = "activation",
     Category = "category",
     PrimaryScript = "primary-script",
+    Weight = "weight",
+    Width = "width",
+    XHeight = "x-height",
+    Contrast = "contrast",
 });
 
 named!(Op {

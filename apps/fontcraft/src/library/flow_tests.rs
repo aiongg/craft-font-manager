@@ -2549,3 +2549,64 @@ fn justified_lines_of_a_wrapped_tile_but_the_last_end_at_the_same_x() {
         assert!(last < lines[0] - 1.0, "the last line keeps to the start: {lines:?}");
     }
 }
+
+/// `font` with `from` in its names spelled `to` (as long) and its `OS/2` weight class `weight`: a
+/// family of its own at that weight.
+fn reweighed(font: &[u8], from: &str, to: &str, weight: u16) -> Vec<u8> {
+    let be32 = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let mut font = font.to_vec();
+    let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+    let span = |font: &[u8], tag: &[u8; 4]| {
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&r| &font[r..r + 4] == tag).expect("the table is there");
+        (record, be32(font, record + 8) as usize, be32(font, record + 12) as usize)
+    };
+    let (_, name_at, name_len) = span(&font, b"name");
+    let wide = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+    for (old, new) in [(from.as_bytes().to_vec(), to.as_bytes().to_vec()), (wide(from), wide(to))] {
+        let mut at = name_at;
+        while at + old.len() <= name_at + name_len {
+            if font[at..at + old.len()] == old[..] {
+                font[at..at + old.len()].copy_from_slice(&new);
+            }
+            at += 1;
+        }
+    }
+    let (_, os2_at, _) = span(&font, b"OS/2");
+    font[os2_at + 4..os2_at + 6].copy_from_slice(&weight.to_be_bytes());
+    for tag in [b"name", b"OS/2"] {
+        let (record, offset, len) = span(&font, tag);
+        let mut table = font[offset..offset + len].to_vec();
+        table.resize(len.next_multiple_of(4), 0);
+        let sum = table.chunks(4).fold(0u32, |sum, w| sum.wrapping_add(be32(w, 0)));
+        font[record + 4..record + 8].copy_from_slice(&sum.to_be_bytes());
+    }
+    font
+}
+
+#[test]
+fn a_weight_range_from_bold_up_keeps_the_bold_family_and_its_chip_brings_the_others_back() {
+    use craft::ui::testing::focus::AccessActionKind;
+
+    let (fonts, ledger) = (temp_folder("look"), temp_folder("look-ledger"));
+    std::fs::write(fonts.0.join("Heft-Bold.ttf"), reweighed(HACK_REGULAR, "Hack", "Heft", 700)).expect("a font is written");
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let all = |shared: &Shared| {
+        let mut listed = names(shared.borrow_mut().as_mut().expect("open"));
+        listed.sort();
+        listed
+    };
+    assert_eq!(all(&shared), ["Hack", "Heft", "Ubuntu"], "the bold family is a family of its own");
+
+    // A window tall enough for the whole filter column; the weight range's lower thumb, set the
+    // way assistive technology sets it, to Bold.
+    fx.room(vec2(1120.0, 1600.0)).settle();
+    let lower = fx.by_label("Weight, Minimum").expect("the Look section offers a weight range");
+    let bold = craft_font_library::Measure::Weight.step_of_id("bold").expect("bold is a weight step");
+    fx.access(AccessActionKind::SetValue(f64::from(bold)), &lower).settle();
+    assert_eq!(all(&shared), ["Heft"], "bold and up keeps the bold family and drops the regular and light ones");
+
+    let chip = fx.by_label("Remove \u{201c}Weight: Bold to Black\u{201d}").expect("the range has its chip");
+    fx.click(&chip).settle();
+    assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the chip took out the range");
+    assert_eq!(all(&shared), ["Hack", "Heft", "Ubuntu"], "every family shows again");
+}

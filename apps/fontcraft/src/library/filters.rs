@@ -1,16 +1,16 @@
 //! The filter column beside the families: its title with Clear, then the Source, Status,
-//! Category, Language and Properties sections, each choice with how many families ticking it
-//! would show. It sits where the Fonts panel's filter column sits beside its cards, or over the
+//! Category, Language, Properties and Look sections, each choice with how many families ticking it
+//! would show, and each Look range with how many it shows. It sits where the Fonts panel's filter column sits beside its cards, or over the
 //! families' start when the window has no room for it beside them.
 
 use std::path::PathBuf;
 
-use craft::behavior::{ColumnWidth, Flow};
+use craft::behavior::{ColumnWidth, Flow, Mixed};
 use craft::egui::{Rect, Ui};
 use craft::i18n::{Direction, Format};
 use craft::ui::buttons::Link;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Gap, Pad, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Gap, Pad, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, Sizing, clicked};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
@@ -18,8 +18,9 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::shell::ShellRegion;
 use craft::ui::style::TypeRole;
+use craft::ui::value_drag::RangeSlider;
 use craft_font_library::traits::script_codes;
-use craft_font_library::{Category, FacetCounts, Property, Source, Standing};
+use craft_font_library::{Category, FacetCounts, LookCounts, LookRange, Measure, Property, Source, Standing};
 
 use super::Library;
 use crate::prefs::{self, Filters, LibraryView, ShowFonts};
@@ -120,6 +121,12 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
                 }
             });
         });
+
+        Section::fixed(words.look_filter.clone()).strength(HeaderStrength::Overline).id_salt("look").show(ui, |ui, _| {
+            for measure in Measure::ALL {
+                look_range(ui, format, counts.look(measure), &mut filters.looks, measure, words);
+            }
+        });
     });
     if clear {
         library.clear_filters();
@@ -141,6 +148,8 @@ pub(super) enum Choice {
     EveryChar,
     /// A ticked property.
     Property(Property),
+    /// The Look section's range of a measure.
+    Look(Measure),
 }
 
 impl Choice {
@@ -153,6 +162,7 @@ impl Choice {
             Choice::Language => filters.language.clear(),
             Choice::EveryChar => filters.every_char = false,
             Choice::Property(property) => filters.properties.retain(|each| each != property),
+            Choice::Look(measure) => filters.looks.retain(|range| range.measure != *measure),
         }
     }
 }
@@ -192,6 +202,12 @@ pub(super) fn chosen(library: &Library, words: &LibraryWords) -> Vec<(Choice, La
     for property in Property::ALL.into_iter().filter(|p| filters.properties.contains(p)) {
         chosen.push((Choice::Property(property), property_name(property, words).clone()));
     }
+    for measure in Measure::ALL {
+        if let Some(range) = filters.looks.iter().find(|range| range.measure == measure && range.narrows()) {
+            let name = words.look_chip.fill(&[("measure", measure_name(measure, words).as_str()), ("range", &range_name(range, words))]);
+            chosen.push((Choice::Look(measure), Label::from(name.to_string())));
+        }
+    }
     chosen
 }
 
@@ -217,6 +233,106 @@ fn property_name(property: Property, words: &LibraryWords) -> &Label {
         Property::Variable => &words.property_variable,
         Property::Monospaced => &words.property_monospaced,
         Property::Italics => &words.property_italics,
+    }
+}
+
+pub(super) fn measure_name(measure: Measure, words: &LibraryWords) -> &Label {
+    match measure {
+        Measure::Weight => &words.measure_weight,
+        Measure::Width => &words.measure_width,
+        Measure::XHeight => &words.measure_x_height,
+        Measure::Contrast => &words.measure_contrast,
+    }
+}
+
+/// The name of step `step` of `measure`, lowest first ([`Measure::steps`]).
+pub(super) fn step_name(measure: Measure, step: u8, words: &LibraryWords) -> &Label {
+    let names: [&Label; LookCounts::MOST_STEPS] = match measure {
+        Measure::Weight => [
+            &words.weight_thin,
+            &words.weight_extra_light,
+            &words.weight_light,
+            &words.weight_regular,
+            &words.weight_medium,
+            &words.weight_semibold,
+            &words.weight_bold,
+            &words.weight_extra_bold,
+            &words.weight_black,
+        ],
+        Measure::Width => [
+            &words.width_ultra_condensed,
+            &words.width_extra_condensed,
+            &words.width_condensed,
+            &words.width_semi_condensed,
+            &words.width_normal,
+            &words.width_semi_expanded,
+            &words.width_expanded,
+            &words.width_extra_expanded,
+            &words.width_ultra_expanded,
+        ],
+        Measure::XHeight => {
+            let last = &words.size_very_large;
+            [&words.size_very_small, &words.size_small, &words.size_medium, &words.size_large, last, last, last, last, last]
+        }
+        Measure::Contrast => {
+            let last = &words.contrast_very_high;
+            [&words.contrast_monoline, &words.contrast_low, &words.contrast_medium, &words.contrast_high, last, last, last, last, last]
+        }
+    };
+    names[usize::from(step.min(measure.top()))]
+}
+
+/// The steps `range` covers: Any over all of them, one step's name, or "from to to".
+fn range_name(range: &LookRange, words: &LibraryWords) -> String {
+    let (low, high) = (range.low(), range.high());
+    if !range.narrows() {
+        words.look_any.as_str().to_owned()
+    } else if low == high {
+        step_name(range.measure, low, words).as_str().to_owned()
+    } else {
+        let (from, to) = (step_name(range.measure, low, words), step_name(range.measure, high, words));
+        words.look_range.fill(&[("from", from.as_str()), ("to", to.as_str())]).to_string()
+    }
+}
+
+/// The Look section's range of `measure` in `looks`: its name with how many families the range
+/// shows, a slider with a thumb for each end over its steps, the steps it covers, and while it
+/// narrows, how many fonts it leaves out for want of anything to measure. A range over every step
+/// leaves `looks`.
+fn look_range(ui: &mut Ui, format: &Format, counts: LookCounts, looks: &mut Vec<LookRange>, measure: Measure, words: &LibraryWords) {
+    let range = looks.iter().find(|range| range.measure == measure).copied().unwrap_or_else(|| LookRange::any(measure));
+    let name = measure_name(measure, words);
+    let shown = format.integer(u64::from(counts.shown(&range)));
+    let steps = range_name(&range, words);
+    Row::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
+        named_in_room(ui, |ui| {
+            Text::new(name.clone()).show(ui);
+        });
+        Text::new(shown.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    });
+    let top = measure.top();
+    let mut ends = (Mixed::Same(f64::from(range.low())), Mixed::Same(f64::from(range.high())));
+    RangeSlider::new(Bind::bound(&mut ends), 0.0..=f64::from(top))
+        .step(1.0)
+        .ticks(usize::from(top))
+        .readout(steps.clone())
+        .label(name.clone())
+        .description(shown)
+        .id_salt(measure.id())
+        .sizing(Sizing::FillWidth)
+        .show(ui);
+    Text::new(steps).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    if range.narrows() && counts.unknown > 0 {
+        let unknown = words.look_unknown.text(u64::from(counts.unknown), &format.integer(u64::from(counts.unknown)));
+        Text::new(unknown).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    }
+    let step = |end: &Mixed<f64>, was: u8| end.same().map_or(was, |v| v.round().clamp(0.0, f64::from(top)) as u8);
+    let picked = LookRange { measure, from: step(&ends.0, range.low()), to: step(&ends.1, range.high()) };
+    if (picked.low(), picked.high()) != (range.low(), range.high()) {
+        looks.retain(|each| each.measure != measure);
+        if picked.narrows() {
+            looks.push(picked);
+        }
     }
 }
 

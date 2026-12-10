@@ -4,7 +4,7 @@
 //! A [`QueryEngine`] keeps three layers of work and redoes one only when its inputs change:
 //!
 //! - per snapshot generation: each family's folded search text and its facets (automatic tags,
-//!   class, scripts, category, main script, formats, properties, number of styles, day
+//!   class, scripts, category, main script, formats, properties, look, number of styles, day
 //!   added);
 //! - per generation, marks revision, activation revision and day: the families of every collection and tag, of the
 //!   favourites, of Recent and of each smart filter asked for, and the sidebar counts;
@@ -32,7 +32,7 @@ use crate::marks::{Field, LibraryData, MarkId, MarksStore, Op, Rule, SmartFilter
 use crate::service::day_of;
 use crate::snapshot::{Family, Snapshot};
 use crate::traits::{
-    Category, TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names,
+    Category, Measure, TAG_BLACKLETTER, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_MONO, TAG_SANS, TAG_SCRIPT, TAG_SERIF, TAG_SLAB, script_codes, tag_names,
 };
 
 /// How many days [`View::Recent`] looks back unless [`QueryEngine::set_recent_days`] says
@@ -162,6 +162,41 @@ impl Property {
     }
 }
 
+/// A range of steps of one [`Measure`], for [`Request::looks`]: the families whose look is on a
+/// step from `from` to `to` (in either order) stay, and one without the measure is left out. A
+/// range over every step narrows nothing, so it keeps those too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LookRange {
+    /// What it measures.
+    pub measure: Measure,
+    /// One end, a step of the measure ([`Measure::steps`]).
+    pub from: u8,
+    /// The other end.
+    pub to: u8,
+}
+
+impl LookRange {
+    /// The range over every step of `measure`.
+    pub fn any(measure: Measure) -> LookRange {
+        LookRange { measure, from: 0, to: measure.top() }
+    }
+
+    /// The lower end, a step of the measure.
+    pub fn low(&self) -> u8 {
+        self.from.min(self.to).min(self.measure.top())
+    }
+
+    /// The upper end, a step of the measure.
+    pub fn high(&self) -> u8 {
+        self.from.max(self.to).min(self.measure.top())
+    }
+
+    /// Whether it leaves out a step.
+    pub fn narrows(&self) -> bool {
+        self.low() > 0 || self.high() < self.measure.top()
+    }
+}
+
 /// What to show: a view, narrowed by a search and the filters, in an order. Within a filter
 /// that takes a list, a family that matches any entry stays; an empty list keeps every family.
 /// The filters combine: a family stays when every one keeps it. The default narrows nothing and
@@ -186,6 +221,8 @@ pub struct Request {
     pub script: String,
     /// Only families with every one of these properties.
     pub properties: Vec<Property>,
+    /// Only families whose look is in every one of these ranges.
+    pub looks: Vec<LookRange>,
     /// Symbol, maths and emoji families show in the views that can hide them
     /// ([`View::can_hide_non_text`]). Asking for any category shows them anyway.
     pub show_non_text: bool,
@@ -210,6 +247,7 @@ impl Default for Request {
             categories: Vec::new(),
             script: String::new(),
             properties: Vec::new(),
+            looks: Vec::new(),
             show_non_text: true,
             text: String::new(),
             every_char: false,
@@ -243,6 +281,9 @@ struct Narrowing {
     script: Option<u128>,
     /// A bit per [`Property`] asked for.
     properties: u8,
+    /// The steps asked for of each [`Measure`], in [`Measure::ALL`] order, lowest and highest;
+    /// `None`: any look. A lowest above the highest keeps no family.
+    looks: [Option<(u8, u8)>; Measure::ALL.len()],
     /// The view hides the families not for text, unless a category is asked for.
     hide: bool,
     /// The sample text's characters ([`coverage::text_chars`]); empty: every family can show it.
@@ -268,12 +309,20 @@ impl Narrowing {
             }
         }
         sources.folders.sort();
+        let mut looks = [None; Measure::ALL.len()];
+        for range in request.looks.iter().filter(|range| range.narrows()) {
+            if let Some(slot) = looks.get_mut(range.measure as usize) {
+                let (low, high) = slot.unwrap_or((0, u8::MAX));
+                *slot = Some((low.max(range.low()), high.min(range.high())));
+            }
+        }
         Narrowing {
             sources,
             standing: request.standing,
             categories: request.categories.iter().fold(0, |bits, c| bits | category_bit(*c)),
             script,
             properties: request.properties.iter().fold(0, |bits, p| bits | p.bit()),
+            looks,
             hide: !request.show_non_text && request.view.can_hide_non_text(),
             chars: coverage::text_chars(&request.text),
             every_char: request.every_char,
@@ -296,6 +345,20 @@ impl Narrowing {
 
     fn properties_keep(&self, facet: &Facets) -> bool {
         facet.properties & self.properties == self.properties
+    }
+
+    /// Whether the range of `measure` keeps the family of `facet`.
+    fn look_keeps(&self, facet: &Facets, measure: Measure) -> bool {
+        let at = measure as usize;
+        match self.looks.get(at).copied().flatten() {
+            None => true,
+            Some((low, high)) => facet.look.get(at).copied().flatten().is_some_and(|step| (low..=high).contains(&step)),
+        }
+    }
+
+    /// Whether every range but that of `except` keeps the family of `facet`.
+    fn looks_keep(&self, facet: &Facets, except: Option<Measure>) -> bool {
+        Measure::ALL.into_iter().filter(|m| Some(*m) != except).all(|m| self.look_keeps(facet, m))
     }
 }
 
@@ -326,6 +389,8 @@ pub struct FacetCounts {
     pub any_script: u32,
     /// Families with each property, in [`Property::ALL`] order.
     pub properties: [u32; Property::ALL.len()],
+    /// The families on each step of each measure, in [`Measure::ALL`] order.
+    pub looks: [LookCounts; Measure::ALL.len()],
     /// Symbol, maths and emoji families the request hides ([`Request::show_non_text`]).
     pub hidden: u32,
 }
@@ -358,6 +423,33 @@ impl FacetCounts {
     /// The families with `property`.
     pub fn property(&self, property: Property) -> u32 {
         self.properties.get(property as usize).copied().unwrap_or(0)
+    }
+
+    /// The families on each step of `measure`.
+    pub fn look(&self, measure: Measure) -> LookCounts {
+        self.looks.get(measure as usize).copied().unwrap_or_default()
+    }
+}
+
+/// The families on each step of one [`Measure`], counted over every filter but its own range, and
+/// those without the measure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LookCounts {
+    /// The families on each step, lowest first; steps past the measure's own count none.
+    pub steps: [u32; LookCounts::MOST_STEPS],
+    /// The families with nothing to measure it on.
+    pub unknown: u32,
+}
+
+impl LookCounts {
+    /// The most steps a measure has.
+    pub const MOST_STEPS: usize = 9;
+
+    /// The families `range` would show: those on its steps, and the unknown ones too when it
+    /// narrows nothing.
+    pub fn shown(&self, range: &LookRange) -> u32 {
+        let on: u32 = self.steps.iter().take(usize::from(range.high()) + 1).skip(usize::from(range.low())).sum();
+        if range.narrows() { on } else { on + self.unknown }
     }
 }
 
@@ -787,6 +879,7 @@ impl State {
                 && narrowing.category_keeps(&facet)
                 && narrowing.script_keeps(&facet)
                 && narrowing.properties_keep(&facet)
+                && narrowing.looks_keep(&facet, None)
         });
         let unfit = fit.as_ref().map_or(0, |fit| found.iter().filter(|&&i| !fit.can_show(i, every_char)).count() as u32);
         found.retain(|&i| narrowing.text_keeps(fit.as_deref(), i));
@@ -838,23 +931,24 @@ impl State {
             let category = narrowing.category_keeps(&facet);
             let script = narrowing.script_keeps(&facet);
             let properties = narrowing.properties_keep(&facet);
+            let looks = narrowing.looks_keep(&facet, None);
 
-            let others = standing && category && script && properties;
+            let others = standing && category && script && properties && looks;
             count(&mut counts.system, others && facet.origins.contains(Origins::SYSTEM));
             count(&mut counts.store, others && facet.origins.contains(Origins::STORE));
             for ((_, n), (_, bits)) in counts.folders.iter_mut().zip(&folders) {
                 count(n, others && bits.get(i));
             }
-            let others = source && category && script && properties;
+            let others = source && category && script && properties && looks;
             for (n, each) in counts.standings.iter_mut().zip(Standing::ALL) {
                 count(n, others && stands(marked, each, i));
             }
-            let others = source && standing && script && properties;
+            let others = source && standing && script && properties && looks;
             if let Some(n) = counts.categories.get_mut(facet.category as usize) {
                 count(n, others);
             }
             count(&mut counts.hidden, others && narrowing.categories == 0 && !category);
-            let others = source && standing && category && properties;
+            let others = source && standing && category && properties && looks;
             if others {
                 counts.any_script += 1;
                 let mut bits = facet.scripts;
@@ -865,9 +959,20 @@ impl State {
                     bits &= bits - 1;
                 }
             }
-            let shown = source && standing && category && script && properties;
+            let shown = source && standing && category && script && properties && looks;
             for (n, each) in counts.properties.iter_mut().zip(Property::ALL) {
                 count(n, shown && facet.properties & each.bit() != 0);
+            }
+            let others = source && standing && category && script && properties;
+            for (at, measure) in Measure::ALL.into_iter().enumerate() {
+                let (Some(tally), Some(step)) = (counts.looks.get_mut(at), facet.look.get(at)) else { continue };
+                if !(others && narrowing.looks_keep(&facet, Some(measure))) {
+                    continue;
+                }
+                match step.and_then(|step| tally.steps.get_mut(usize::from(step))) {
+                    Some(n) => *n += 1,
+                    None => tally.unknown += 1,
+                }
             }
         }
         counts.scripts =
@@ -1099,6 +1204,8 @@ struct Facets {
     italic: bool,
     /// A bit per [`Property`] the family has.
     properties: u8,
+    /// The step of each [`Measure`] its look is on, in [`Measure::ALL`] order; `None` unknown.
+    look: [Option<u8>; Measure::ALL.len()],
     styles: u32,
     /// The day the library first saw its newest face.
     added: u32,
@@ -1144,6 +1251,7 @@ impl Library {
                 category: family.category,
                 primary_script: family.primary_script,
                 origins: family.origins,
+                look: Measure::ALL.map(|m| family.look.as_ref().and_then(|look| m.step(look))),
                 ..Facets::default()
             };
             for face in snapshot.faces_of(family) {
@@ -1384,6 +1492,14 @@ impl RuleCx<'_> {
                 let compare = compare_op(&rule.op)?;
                 let wanted: u32 = value.parse().map_err(|_| Problem::BadValue)?;
                 Ok(by_facet(&|f| compare(f.styles, wanted)))
+            }
+            Field::Weight | Field::Width | Field::XHeight | Field::Contrast => {
+                let measure = rule.field.measure().ok_or(Problem::UnknownField)?;
+                let compare = compare_op(&rule.op)?;
+                let wanted = measure.step_of_id(value).ok_or(Problem::BadValue)?;
+                // A family without the measure matches no rule on it.
+                let at = measure as usize;
+                Ok(by_facet(&|f| f.look.get(at).copied().flatten().is_some_and(|step| compare(u32::from(step), u32::from(wanted)))))
             }
             Field::Added => {
                 let compare = compare_op(&rule.op)?;
