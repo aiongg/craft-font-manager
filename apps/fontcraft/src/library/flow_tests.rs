@@ -2665,3 +2665,64 @@ fn exporting_a_collection_copies_its_font_files_and_licence_into_a_folder_and_ma
     assert!(css.contains("url(\"Hack-Regular.woff2\") format(\"woff2\")"), "the rules point at the kit's files: {css}");
     assert!(kit.0.join("OFL.txt").is_file(), "the licence comes along");
 }
+
+/// Records the files handed to the trash, each with how many fonts the activation backend still
+/// held as it was handed over.
+struct RecordedTrash {
+    fake: Arc<Fake>,
+    moved: std::sync::Mutex<Vec<(PathBuf, usize)>>,
+}
+
+impl super::trash::Trasher for RecordedTrash {
+    fn trash(&self, path: &std::path::Path) -> Result<(), String> {
+        self.moved.lock().expect("the record is open").push((path.to_path_buf(), self.fake.registered().len()));
+        Ok(())
+    }
+}
+
+#[test]
+fn moving_an_active_family_to_the_trash_deactivates_it_before_its_file_goes() {
+    let (fonts, ledger) = (temp_folder("trash"), temp_folder("trash-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let record = Arc::new(RecordedTrash { fake: Arc::clone(&fake), moved: std::sync::Mutex::default() });
+    shared.borrow_mut().as_mut().expect("open").set_trasher(record.clone());
+    activate_hack(&mut fx, &shared);
+    assert!(!fake.registered().is_empty(), "Hack is active");
+
+    let at = family_tile(&fx, "Hack").center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let item = menu_item(&fx, "Move to Trash…");
+    fx.click(&item).settle();
+    run_fired(&mut fx, &shared);
+    fx.settle();
+    assert!(on_screen(&fx, "Move Hack (1 file) to the Trash?"), "the prompt names what goes: {:?}", seen(&fx));
+    assert!(record.moved.lock().expect("open").is_empty(), "nothing moves before the answer");
+    let confirm = fx.by_label("Move to Trash").expect("the prompt's button");
+    fx.click(&confirm).settle();
+    assert!(shared.borrow().as_ref().expect("open").activation.wait_idle(READ_WAIT), "the worker handles the request");
+    settle_until(&mut fx, |_| !record.moved.lock().expect("open").is_empty());
+    assert_eq!(*record.moved.lock().expect("open"), [(fonts.0.join("Hack-Regular.ttf"), 0)], "Hack's file goes once nothing is active");
+    assert!(fake.registered().is_empty(), "Hack stays inactive");
+}
+
+#[test]
+fn move_to_trash_is_off_for_a_system_font_and_says_why() {
+    let (fonts, ledger, system) = (temp_folder("trash-system"), temp_folder("trash-system-ledger"), temp_folder("trash-system-fonts"));
+    let (_fx, shared, icons) = open_over_installed(&fonts, &ledger, &system, &Arc::new(Fake::default()));
+    let mut held = shared.borrow_mut();
+    let library = held.as_mut().expect("open");
+    let words = LibraryWords::default();
+    let mut commands = Commands::default();
+    let trash = |commands: &Commands| commands.states().get(&LibraryCommand::MoveToTrash.into()).cloned().expect("Move to Trash has a state");
+
+    library.selection = Selection::single(icons);
+    commands.update(library, &words);
+    assert_eq!(trash(&commands), CommandState::new().enabled(false).hint(words.trash_unmovable.as_str()), "a system font can't go");
+
+    library.selection = Selection::single(family(library, "Hack"));
+    commands.update(library, &words);
+    assert!(trash(&commands).is_enabled(), "a library font can");
+}

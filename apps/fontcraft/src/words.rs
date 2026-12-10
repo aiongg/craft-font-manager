@@ -950,6 +950,28 @@ craft::ui::words! {
         export_not_exported: template "fontLibrary.exportNotExported" = "Not exported: {file} ({why})";
         export_skip_collection: "fontLibrary.exportSkipCollection" = "a font collection file, which WOFF2 can't hold";
         export_skip_woff: "fontLibrary.exportSkipWoff" = "a WOFF file, which can't be turned into WOFF2 here";
+        // f-trash
+        trash_unmovable: "fontLibrary.trashUnmovable" = "System fonts and the font store's fonts can't be moved: only fonts in the library's folders can.";
+        trash_title: "fontLibrary.trashTitle" = "Move to Trash";
+        trash_title_windows: "fontLibrary.trashTitleWindows" = "Move to Recycle Bin";
+        /// `{what}` the family's name or the number of families; `{files}` the number of files.
+        trash_question: template "fontLibrary.trashQuestion" = "Move {what} ({files}) to the Trash?";
+        /// `{what}` the family's name or the number of families; `{files}` the number of files.
+        trash_question_windows: template "fontLibrary.trashQuestionWindows" = "Move {what} ({files}) to the Recycle Bin?";
+        trash_families: count "fontLibrary.trashFamilies" = "{n} family" | "{n} families";
+        trash_files: count "fontLibrary.trashFiles" = "{n} file" | "{n} files";
+        trash_note: "fontLibrary.trashNote" = "Some of these files also hold other families' fonts, which go with them.";
+        trash_deactivates: count "fontLibrary.trashDeactivates" = "{n} active font will be deactivated first." | "{n} active fonts will be deactivated first.";
+        trash_installed_stay: "fontLibrary.trashInstalledStay" = "Their system fonts and the font store's fonts stay where they are.";
+        /// `{reason}` why activation can't be changed now.
+        trash_refused: template "fontLibrary.trashRefused" = "Some of these fonts are active and can't be deactivated now, so nothing was moved: {reason}";
+        trash_done: count "fontLibrary.trashDone" = "Moved {n} file to the Trash." | "Moved {n} files to the Trash.";
+        trash_done_windows: count "fontLibrary.trashDoneWindows" = "Moved {n} file to the Recycle Bin." | "Moved {n} files to the Recycle Bin.";
+        trash_failed_title: "fontLibrary.trashFailedTitle" = "Some Files Were Not Moved";
+        trash_failed: count "fontLibrary.trashFailed" = "{n} file stayed where it was:" | "{n} files stayed where they were:";
+        /// `{file}` the file's path; `{reason}` why it was not moved.
+        trash_failed_file: template "fontLibrary.trashFailedFile" = "{file}: {reason}";
+        trash_still_active: "fontLibrary.trashStillActive" = "it is still active";
     }
 }
 

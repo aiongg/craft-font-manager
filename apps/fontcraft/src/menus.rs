@@ -178,6 +178,8 @@ fn model(ctx: &Context, words: &LibraryWords) -> MenuBar {
         Node::Separator,
         library(LibraryCommand::RetryActivation),
         library(LibraryCommand::ForgetMissing),
+        Node::Separator,
+        library(LibraryCommand::MoveToTrash),
     ];
     let help = vec![library(LibraryCommand::KeyboardShortcuts), tagged(LibraryCommand::About.into(), ItemRole::About)];
     MenuBar::new(vec![

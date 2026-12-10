@@ -31,6 +31,7 @@ mod synthetic;
 mod tabs;
 pub mod toolbar;
 pub mod topbar;
+pub mod trash;
 pub mod view;
 
 use std::hash::Hash;
@@ -107,6 +108,8 @@ pub enum Action {
     Shortcuts,
     /// Copy CSS rules, or export a collection.
     Export(export::Ask),
+    /// Ask whether to move the files of these families to the system's Trash, then move them.
+    AskTrash(Vec<FamilyKey>),
 }
 
 /// Something that went wrong, shown as a notice until the user dismisses it.
@@ -231,6 +234,8 @@ pub struct Library {
     revealer: Arc<dyn reveal::Revealer>,
     /// The export running and the last one's outcome.
     pub(crate) exports: export::Exports,
+    /// The files on their way to the system's Trash.
+    trash: trash::State,
 }
 
 impl Library {
@@ -321,6 +326,7 @@ impl Library {
             room: layout::Room::default(),
             revealer: Arc::new(reveal::SystemRevealer),
             exports: export::Exports::default(),
+            trash: trash::State::new(Arc::new(trash::SystemTrash)),
         }
     }
 
@@ -536,7 +542,9 @@ impl Library {
         if let Some(DialogResult::Ok(mut answer)) = dialogs.take::<StandardPrompt>() {
             sidebar::take_remove_answer(self, &mut answer);
             smart_ui::take_delete_answer(self, &mut answer);
+            trash::take_answer(self, &mut answer);
         }
+        trash::pump(self, dialogs, words, format);
         smart_ui::pump(self, dialogs);
         activation_ui::pump(self, dialogs, words);
         compare::say(self, words, format);
@@ -574,6 +582,7 @@ impl Library {
                 Action::Reveal(path) => self.problem = Some(Problem::FileMissing(path)),
                 Action::Shortcuts => crate::shortcuts::open(&self.repaint, dialogs, words),
                 Action::Export(ask) => export::carry_out(self, host, words, ask),
+                Action::AskTrash(keys) => trash::ask(self, dialogs, words, cancel, format, &keys),
             }
         }
     }
