@@ -566,11 +566,6 @@ craft::ui::words! {
         hide_unfit: "fontLibrary.hideUnfit" = "Hide them";
         missing_chars: count "fontLibrary.missingChars" = "Missing {n} character" | "Missing {n} characters";
         every_char: "fontLibrary.everyChar" = "Only fonts with every character";
-        // Task B1, the details pane's applied line under its tabs: the style, features and axis
-        // values the preview tabs share, and Reset.
-        applied: "fontLibrary.applied" = "Applied";
-        applied_features: template "fontLibrary.appliedFeatures" = "Features: {names}";
-        applied_reset: "fontLibrary.appliedReset" = "Reset";
         // Task B2, the details pane's Widen button, which reads Back to list while the pane fills
         // the window.
         widen: "fontLibrary.widen" = "Widen";
@@ -597,7 +592,6 @@ craft::ui::words! {
         f_numr: "fontLibrary.fNumr" = "Numerators";
         f_dnom: "fontLibrary.fDnom" = "Denominators";
         f_sinf: "fontLibrary.fSinf" = "Scientific inferiors";
-        feature_off: template "fontLibrary.featureOff" = "{name} off";
         // Task B4, the Test tab: its two layouts, the sample at a ladder of sizes and an editable
         // paragraph, and the A/B view of each line without the features and axis values.
         details_test_tab: "fontLibrary.detailsTestTab" = "Test";

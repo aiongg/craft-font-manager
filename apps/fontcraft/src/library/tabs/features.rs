@@ -8,10 +8,11 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource, Selection};
-use craft::egui::{Id, Ui};
+use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, ItemSource, Selection};
+use craft::egui::{Id, Sense, Ui, vec2};
 use craft::theme::Variant;
 use craft::theme::variant::{Emphasis, Tone};
+use craft::ui::buttons::IconButton;
 use craft::ui::contract::{
     Bind, CollectionEvent, ColumnSpec, Entry, Gap, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, SpaceAction,
     ToggleColumn,
@@ -190,8 +191,9 @@ impl ItemSource<Key> for Rows<'_> {
     }
 }
 
-/// The list's card: how many features the style has, what features are, and the list, its ticks
-/// written into `features` and its selection into `selected`.
+/// The list's card: how many features the style has with Reset to defaults beside it, what
+/// features are, and the list, its ticks written into `features` and its selection into
+/// `selected`.
 fn list_card(
     ui: &mut Ui,
     words: &LibraryWords,
@@ -201,7 +203,20 @@ fn list_card(
     selected: &mut Option<Tag>,
     sizing: Sizing,
 ) {
-    Text::new(title.clone()).role(TypeRole::Heading).show(ui);
+    let mut reset = false;
+    Row::new().gap(Gap::Item).show(ui, |ui, _| {
+        Text::new(title.clone()).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui);
+        // Reset shows only while a feature is ticked; its room stays so the list never moves.
+        let side = Env::of(ui).tokens.size.control.md;
+        if features.is_empty() {
+            ui.allocate_exact_size(vec2(side, side), Sense::hover());
+        } else {
+            reset = IconButton::new(IconId::new("reset")).label(words.features_reset_defaults.clone()).show(ui).clicked();
+        }
+    });
+    if reset {
+        features.clear();
+    }
     Text::new(words.features_help.clone()).shade(Shade::Muted).show(ui);
     let mut selection = selected.map_or_else(Selection::default, |tag| Selection::single(Key::Feature(tag)));
     let columns = vec![
@@ -320,11 +335,8 @@ fn without_and_with(ui: &mut Ui, shown: &Selected<'_>, entry: &Feature, features
 }
 
 /// The CSS bar for the ticks of `features`. Returns the declaration when Copy CSS was pressed.
-fn css_bar(ui: &mut Ui, words: &LibraryWords, features: &mut BTreeMap<Tag, u32>) -> Option<String> {
+fn css_bar(ui: &mut Ui, words: &LibraryWords, features: &BTreeMap<Tag, u32>) -> Option<String> {
     let declaration = format!("font-feature-settings: {};", features_ui::css(features));
-    let press = panel::css_bar(ui, words, words.features_css.clone(), &declaration, !features.is_empty());
-    if press.reset {
-        features.clear();
-    }
+    let press = panel::css_bar(ui, words, words.features_css.clone(), &declaration, None);
     press.copy.then_some(declaration)
 }

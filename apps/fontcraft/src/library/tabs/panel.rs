@@ -247,14 +247,16 @@ pub struct CssPress {
     pub copy: bool,
 }
 
-/// The CSS bar named `label`: the declaration, Reset to defaults (enabled while `differs`) and
-/// Copy CSS.
-pub fn css_bar(ui: &mut Ui, words: &LibraryWords, label: Label, declaration: &str, differs: bool) -> CssPress {
+/// The CSS bar named `label`: the declaration, Reset to defaults when `reset` is given (enabled
+/// while it is true) and Copy CSS.
+pub fn css_bar(ui: &mut Ui, words: &LibraryWords, label: Label, declaration: &str, reset: Option<bool>) -> CssPress {
     let mut press = CssPress::default();
     Stack::new().fill_width().surface(SurfaceKind::Sunken).pad(Pad::Regular).label(label).show(ui, |ui, _| {
         Row::new().wrap(true).gap(Gap::Item).show(ui, |ui, _| {
             Text::new(declaration.to_owned()).role(TypeRole::Mono).show(ui);
-            press.reset = Button::new(words.features_reset_defaults.clone()).variant(Variant::SECONDARY).enabled(differs).show(ui).clicked();
+            if let Some(differs) = reset {
+                press.reset = Button::new(words.features_reset_defaults.clone()).variant(Variant::SECONDARY).enabled(differs).show(ui).clicked();
+            }
             press.copy = Button::new(words.features_copy_css.clone()).variant(Variant::PRIMARY).show(ui).clicked();
         });
     });
