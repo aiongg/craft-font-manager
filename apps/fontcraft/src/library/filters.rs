@@ -10,7 +10,7 @@ use craft::egui::{Rect, Ui};
 use craft::i18n::{Direction, Format};
 use craft::ui::buttons::Link;
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, Gap, Pad, PaneEdge, Props as _, RowAlign, Scroll, ShellPane, Show as _, ShowContainer as _, clicked};
+use craft::ui::contract::{Bind, Entry, Gap, Pad, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, clicked};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
@@ -92,6 +92,10 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         ];
         Section::fixed(words.status_filter.clone()).strength(HeaderStrength::Overline).id_salt("status").show(ui, |ui, _| {
             radio_column(ui, words.status_filter.clone(), format, &mut filters.status, &rows);
+            // Installed system fonts are in neither group, so the counts add up only with them.
+            if counts.standing(Standing::Any) > counts.standing(Standing::Active) + counts.standing(Standing::Inactive) {
+                Text::new(words.status_rest.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+            }
         });
 
         Section::fixed(words.category_filter.clone()).strength(HeaderStrength::Overline).id_salt("category").show(ui, |ui, _| {
@@ -245,6 +249,20 @@ fn rows_of(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
     Stack::new().gap(Gap::None).show(ui, |ui, _| body(ui));
 }
 
+/// Shows a row's named control in the room its count leaves, so a long name is cut there (whole in
+/// the control's tooltip) and never reaches the count.
+fn named_in_room(ui: &mut Ui, control: impl FnOnce(&mut Ui)) {
+    let line = Env::of(ui).tokens.typography.get(TypeRole::Caption).line_height;
+    let room = (ui.available_width() - line * COUNT_ROOM).max(0.0);
+    ui.allocate_ui(craft::egui::vec2(room, 0.0), |ui| {
+        ui.set_min_width(room);
+        control(ui);
+    });
+}
+
+/// The room a count takes at a row's end, in lines of caption text.
+const COUNT_ROOM: f32 = 2.5;
+
 /// A check box named `name` that is on while `ticked` holds any of `choice`; ticking it puts
 /// them all in, unticking takes them all out. `count` stands at the row's end and in the box's
 /// description, and a choice that would show nothing greys out unless it is on.
@@ -252,8 +270,15 @@ fn check_row<T: Clone + PartialEq>(ui: &mut Ui, format: &Format, name: &Label, c
     let was = choice.iter().any(|each| ticked.contains(each));
     let mut on = was;
     let shown = format.integer(u64::from(count));
-    Row::new().fill_width().align(RowAlign::SpaceBetween).gap(Gap::None).show(ui, |ui, _| {
-        Checkbox::new(Bind::bound(&mut on)).label(name.clone()).description(shown.clone()).enabled(was || count > 0).show(ui);
+    Row::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
+        named_in_room(ui, |ui| {
+            Checkbox::new(Bind::bound(&mut on))
+                .label(name.clone())
+                .description(shown.clone())
+                .tooltip(name.clone())
+                .enabled(was || count > 0)
+                .show(ui);
+        });
         Text::new(shown.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     });
     if on && !was {
@@ -270,8 +295,10 @@ fn radio_column<T: Clone + PartialEq + Send + Sync + 'static>(ui: &mut Ui, label
         Stack::new().gap(Gap::None).show(ui, |ui, _| {
             for (value, name, count) in rows {
                 let count = format.integer(u64::from(*count));
-                Row::new().fill_width().align(RowAlign::SpaceBetween).gap(Gap::None).show(ui, |ui, _| {
-                    Radio::new(value.clone()).label(name.clone()).description(count.clone()).show(ui);
+                Row::new().fill_width().gap(Gap::None).show(ui, |ui, _| {
+                    named_in_room(ui, |ui| {
+                        Radio::new(value.clone()).label(name.clone()).description(count.clone()).show(ui);
+                    });
                     Text::new(count.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                 });
             }

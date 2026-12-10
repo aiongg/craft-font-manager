@@ -208,7 +208,7 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
     // New Collection, then the family menu's Add to Collection for Hack.
     shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::NewCollection, FireSource::Menu);
     fx.settle();
-    fx.key(Key::Escape, Modifiers::NONE).settle();
+    fx.key(Key::Enter, Modifiers::NONE).settle();
     {
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
@@ -1177,7 +1177,7 @@ fn ticking_two_categories_shows_the_families_of_both_and_counts_follow_and_clear
     assert_eq!(folder_count(&shared), before);
 
     fx.click(&mono).settle();
-    let clear = fx.by_label("Clear").expect("the column offers Clear");
+    let clear = fx.by_label("Clear Filters").expect("the column offers Clear Filters");
     fx.click(&clear).settle();
     let library = &mut *shared.borrow_mut();
     let library = library.as_mut().expect("open");
@@ -1240,7 +1240,7 @@ fn a_filter_chip_takes_out_its_own_choice_and_the_chips_go_with_the_last_one() {
     // Focus moved on to the status chip's remove button, which the keyboard presses.
     fx.key(Key::Space, Modifiers::NONE).settle();
     assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the keyboard took out the status");
-    assert!(fx.by_label("Inactive").is_none() && fx.by_label("Clear All").is_none(), "no chips show without a filter");
+    assert!(fx.by_label("Inactive").is_none() && fx.by_label("Clear Filters").is_none(), "no chips show without a filter");
 }
 
 #[test]
@@ -1828,7 +1828,7 @@ fn each_empty_view_says_why_it_is_empty_and_clear_search_lists_the_fonts_again()
         let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
         before(shared.borrow_mut().as_mut().expect("open"), fx.ctx());
         fx.settle();
-        fx.key(Key::Escape, Modifiers::NONE).settle();
+        fx.key(Key::Enter, Modifiers::NONE).settle();
         after(shared.borrow_mut().as_mut().expect("open"));
         fx.settle();
         assert!(names(shared.borrow_mut().as_mut().expect("open")).is_empty(), "{name}: the view lists nothing");
@@ -1984,4 +1984,21 @@ fn the_variable_tab_has_one_style_choice_and_reset_to_defaults_brings_back_the_p
     assert_eq!(face(), plain, "the style drawn at the defaults is shown again");
     assert!(on_screen(&fx, "font-variation-settings: normal;"), "no axis differs from its default: {:?}", seen(&fx));
     assert!(!on_screen(&fx, "Custom"), "the choice names the style: {:?}", seen(&fx));
+}
+
+#[test]
+fn escape_while_naming_a_new_collection_takes_it_back_and_enter_keeps_it() {
+    let (fonts, ledger) = (temp_folder("new-collection-escape"), temp_folder("new-collection-escape-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let collections = |shared: &Shared| shared.borrow().as_ref().expect("open").marks.data().collections.len();
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::NewCollection, FireSource::Menu);
+    fx.settle();
+    assert_eq!(collections(&shared), 1, "the new collection waits for its name");
+    fx.key(Key::Escape, Modifiers::NONE).settle();
+    assert_eq!(collections(&shared), 0, "Escape cancels the new collection");
+
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::NewCollection, FireSource::Menu);
+    fx.settle();
+    fx.key(Key::Enter, Modifiers::NONE).settle();
+    assert_eq!(collections(&shared), 1, "Enter keeps it under its name");
 }

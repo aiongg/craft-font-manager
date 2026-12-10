@@ -19,12 +19,11 @@ use craft::ui::patterns::preferences::{
     GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
     RowKind, RowSpec,
 };
-use craft::ui::runtime::env::{Env, system_appearance};
+use craft::ui::runtime::env::{Env, Label, system_appearance};
 use craft::ui::sections::Section;
 use craft::ui::text::TextField;
 
 use crate::library::Library;
-use crate::library::commands::LibraryCommand;
 use crate::look::SuiteLook;
 use crate::prefs::Prefs;
 use crate::words::LibraryWords;
@@ -157,6 +156,8 @@ struct Pages<'a> {
     refused: bool,
     online: &'a mut Online,
     store: &'a mut dyn OnlineStore,
+    /// Deactivate All Now was pressed.
+    deactivate: bool,
 }
 
 impl PreferencesModel for Pages<'_> {
@@ -217,7 +218,9 @@ impl PreferencesModel for Pages<'_> {
                 Text::new(about.clone()).show(ui);
             }
             "activation.deactivate_all" => {
-                Button::command(LibraryCommand::DeactivateAll).show(ui);
+                // Its state is `refused` alone, not the main window's command state, which a
+                // window over the main one does not receive.
+                self.deactivate |= Button::new(self.words.act_deactivate_now.clone()).enabled(!self.refused).show(ui).clicked();
             }
             "online.failed" => {
                 if let Some(error) = &self.online.failure {
@@ -247,21 +250,23 @@ impl Pages<'_> {
         let from_env = read.env_sets_it();
         let unusable_env = read.env.clone().filter(|_| read.source != PreviewServiceSource::Env);
         let no_server = read.source == PreviewServiceSource::None && !from_env;
-        let placeholder = match read.source {
-            PreviewServiceSource::Default => read.service.clone(),
-            _ => None,
+        // While the default is in effect the help line names its address; the field stays empty.
+        let help = match (read.source, &read.service) {
+            (PreviewServiceSource::Default, Some(address)) => Label::from(words.online_server_help_default.fill(&[("address", address.as_str())])),
+            _ => words.online_server_help.clone(),
         };
         let mut open = online.advanced;
         let mut landed = false;
         Section::new(words.online_advanced.clone()).open(Bind::bound(&mut open)).show(ui, |ui, _| {
             let before = online.typed.clone();
-            let help = Help::Text(words.online_server_help.clone());
+            let help = Help::Text(help.clone());
             Field::new(words.online_server.clone()).id_salt("online.server").enabled(!from_env).help(help).show(ui, |ui, _| {
-                let mut field = TextField::new(words.online_server.clone(), Bind::bound(&mut online.typed)).sizing(Sizing::FillWidth);
-                if let Some(placeholder) = &placeholder {
-                    field = field.placeholder(placeholder.clone());
-                }
-                landed = field.show(ui).events.landed().is_some();
+                landed = TextField::new(words.online_server.clone(), Bind::bound(&mut online.typed))
+                    .sizing(Sizing::FillWidth)
+                    .show(ui)
+                    .events
+                    .landed()
+                    .is_some();
             });
             if online.typed != before {
                 online.error = None;
@@ -310,7 +315,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
     let quit = settings.lock().get().activation.deactivate_on_quit;
     let refused = library.activation.state().refused.is_some();
     let window = &mut library.activation_ui.settings;
-    let mut pages = Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store };
+    let mut pages = Pages { look, words: &words, settings, quit, refused, online: &mut window.online, store, deactivate: false };
     let shown = PreferencesWindow::new(Bind::bound(&mut window.state))
         .title(words.act_settings_title.clone())
         .mode(PreferencesMode::Live)
@@ -319,6 +324,11 @@ pub fn show(ui: &mut Ui, library: &mut Library, settings: &SharedSettings<Prefs>
         .remember(SaveKey::new("fontcraft.settings"))
         .automation_key("settings")
         .show(ui, &mut pages);
+    let deactivate = pages.deactivate;
+    if deactivate {
+        library.deactivate_all();
+    }
+    let window = &mut library.activation_ui.settings;
     if shown.closed.is_some() {
         window.open = false;
         // The next opening reads the store again: another app may change it meanwhile.

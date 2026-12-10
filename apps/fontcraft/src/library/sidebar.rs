@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use craft::behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
+use craft::behavior::{CancelReason, DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft::egui::Ui;
 use craft::i18n::Format;
 use craft::ui::bars::{Bar, BarKind};
@@ -340,7 +340,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                         library.place = place;
                     }
                 }
+                CollectionEvent::Rename(EditEvent::Cancel { reason, .. }) => {
+                    marks_ui::rename_cancelled(library, *reason == CancelReason::Escape);
+                }
                 CollectionEvent::Rename(EditEvent::Commit { after, .. }) => {
+                    marks_ui::named(library);
                     if let Row::View(View::Folder(path)) = &after.key {
                         library.rename_folder(path, &after.name);
                     } else if let Some(mark) = marks_ui::mark_of(&after.key) {
@@ -457,13 +461,22 @@ struct RemoveFolder(MarkId);
 /// Asks whether to remove library folder `id`.
 pub(super) fn ask_remove(library: &Library, dialogs: &mut DialogHost, words: &LibraryWords, cancel: &Label, format: &Format, id: MarkId) {
     let Some(path) = library.marks().data().folders.iter().find(|f| f.id == id).map(|f| f.path.clone()) else { return };
-    let question = words.remove_question.fill(&[("folder", &path.display().to_string())]);
-    let mut prompt = StandardPrompt::custom(question).paragraph(words.remove_note.clone());
+    // The folder's own name: the full path is long and the sidebar row shows the same name.
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+    let question = words.remove_question.fill(&[("folder", &name)]);
+    let mut prompt = StandardPrompt::custom(question).title(words.remove_folder_title.clone()).paragraph(words.remove_note.clone());
     let active = library.activation.state().wanted_in(&path).len() as u64;
     if active > 0 {
         prompt = prompt.paragraph(words.act_remove_deactivates.text(active, &format.integer(active)));
     }
-    dialogs.open(prompt.button(PromptChoice::Proceed, words.remove.clone()).button(PromptChoice::Cancel, cancel.clone()).tag(RemoveFolder(id)));
+    // Cancel is the default button, so Remove is not the highlighted one.
+    dialogs.open(
+        prompt
+            .button(PromptChoice::Proceed, words.remove.clone())
+            .button(PromptChoice::Cancel, cancel.clone())
+            .default_choice(PromptChoice::Cancel)
+            .tag(RemoveFolder(id)),
+    );
 }
 
 /// Removes the folder the Remove Folder prompt asked about, once the user confirmed it.
