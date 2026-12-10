@@ -63,6 +63,16 @@ pub type ClassHints = HashMap<FamilyKey, (Option<Category>, u128)>;
 /// came from.
 pub type Installed = HashMap<PathBuf, Origin>;
 
+/// The user's choices among the copies of a face: copies the library leaves out, and copies it
+/// uses before the others.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CopyChoices {
+    /// Files the library leaves out. A face keeps its copy in a hidden file while it has no other.
+    pub hidden: HashSet<PathBuf>,
+    /// Files whose faces the library shows and loads from them, before their other copies.
+    pub chosen: HashSet<PathBuf>,
+}
+
 /// A face whose file changed under it: the same path, index and PostScript name now has a new id.
 /// The user's marks on `old` move to `new`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -92,7 +102,13 @@ pub struct Snapshot {
     pub copies: Vec<FaceCopy>,
     /// The families by key.
     pub families: Vec<Family>,
+    /// The choices among copies it was built with.
+    pub choices: Arc<CopyChoices>,
+    /// How many families have a face with more than one copy in the library's folders.
+    pub duplicated: u32,
     by_id: HashMap<FaceId, u32>,
+    /// The copies of each face the choices leave out.
+    hidden: HashMap<FaceId, Vec<FaceCopy>>,
     /// Where each of `files` is.
     file_origins: Vec<Origins>,
 }
@@ -104,6 +120,18 @@ impl Snapshot {
     /// with no copy in the library are left out when their family is a private system one
     /// ([`is_private_family`]).
     pub fn build(generation: u64, roots: &[PathBuf], installed: Arc<Installed>, files: impl IntoIterator<Item = Arc<FileEntry>>) -> Snapshot {
+        Snapshot::build_with(generation, roots, installed, files, Arc::default())
+    }
+
+    /// [`Snapshot::build`] with the user's `choices` among copies: a chosen copy comes first of a
+    /// face's copies in the library, and a hidden one is left out while the face has another.
+    pub fn build_with(
+        generation: u64,
+        roots: &[PathBuf],
+        installed: Arc<Installed>,
+        files: impl IntoIterator<Item = Arc<FileEntry>>,
+        choices: Arc<CopyChoices>,
+    ) -> Snapshot {
         let mut files: Vec<Arc<FileEntry>> = files.into_iter().collect();
         files.sort_by(|a, b| a.key.path.cmp(&b.key.path));
         let root_of = |path: &Path| roots.iter().position(|r| path.starts_with(r)).unwrap_or(roots.len());
@@ -128,10 +156,12 @@ impl Snapshot {
             Some((&**entry, entry.faces.get(c.face as usize)?))
         };
 
+        let path_of = |c: &FaceCopy| files.get(c.file as usize).map_or(Path::new(""), |f| f.key.path.as_path());
         // Each face with its copies, preferred first, and what sorts it into its family.
         struct Draft<'a> {
             id: FaceId,
             copies: Vec<FaceCopy>,
+            hidden: Vec<FaceCopy>,
             origins: Origins,
             face: &'a ScannedFace,
             /// The traits of the first copy that has them.
@@ -142,16 +172,18 @@ impl Snapshot {
             .into_iter()
             .filter_map(|(id, mut copies)| {
                 copies.sort_by_cached_key(|c| {
-                    let path = files.get(c.file as usize).map(|f| f.key.path.as_path()).unwrap_or(Path::new(""));
-                    (!origin_of(c).in_library(), root_of(path), path.as_os_str().len(), path.to_path_buf(), c.face)
+                    let path = path_of(c);
+                    (!origin_of(c).in_library(), !choices.chosen.contains(path), root_of(path), path.as_os_str().len(), path.to_path_buf(), c.face)
                 });
+                let (shown, hidden): (Vec<FaceCopy>, Vec<FaceCopy>) = copies.iter().copied().partition(|c| !choices.hidden.contains(path_of(c)));
+                let (copies, hidden) = if shown.is_empty() { (copies, Vec::new()) } else { (shown, hidden) };
                 let origins = copies.iter().fold(Origins::default(), |o, c| o.union(origin_of(c)));
                 let face = scanned(copies.first()?)?.1;
                 if !origins.in_library() && is_private_family(&face.family) {
                     return None;
                 }
                 let traits = copies.iter().find_map(|c| scanned(c)?.1.traits.clone());
-                Some(Draft { id, copies, origins, face, traits, family: fold(&face.family) })
+                Some(Draft { id, copies, hidden, origins, face, traits, family: fold(&face.family) })
             })
             .collect();
         drafts.sort_by(|a, b| {
@@ -174,7 +206,7 @@ impl Snapshot {
             strings.insert(Arc::clone(&held));
             held
         };
-        let mut snapshot = Snapshot { generation, roots: roots.to_vec(), installed, ..Snapshot::default() };
+        let mut snapshot = Snapshot { generation, roots: roots.to_vec(), installed, choices: Arc::clone(&choices), ..Snapshot::default() };
         for draft in &drafts {
             let at = u32::try_from(snapshot.faces.len()).unwrap_or(u32::MAX);
             if snapshot.families.last().is_none_or(|f| *f.key.0 != *draft.family) {
@@ -214,6 +246,9 @@ impl Snapshot {
                 origins: draft.origins,
             });
             snapshot.copies.extend_from_slice(&draft.copies);
+            if !draft.hidden.is_empty() {
+                snapshot.hidden.insert(draft.id, draft.hidden.clone());
+            }
         }
 
         // Two faces of a family that a document would name alike are versions of one face.
@@ -245,6 +280,7 @@ impl Snapshot {
         }
         snapshot.files = files;
         snapshot.file_origins = file_origins;
+        snapshot.duplicated = u32::try_from(snapshot.families.iter().filter(|family| snapshot.family_copies(family) > 1).count()).unwrap_or(u32::MAX);
         snapshot
     }
 
@@ -272,7 +308,7 @@ impl Snapshot {
     /// the installed fonts. Each face keeps its [`FaceRecord::added_day`].
     pub fn library_only(&self, generation: u64) -> Snapshot {
         let files = self.files.iter().zip(&self.file_origins).filter(|(_, o)| o.in_library()).map(|(f, _)| Arc::clone(f));
-        let mut library = Snapshot::build(generation, &self.roots, Arc::default(), files);
+        let mut library = Snapshot::build_with(generation, &self.roots, Arc::default(), files, Arc::clone(&self.choices));
         for face in &mut library.faces {
             face.added_day = self.face(face.id).map_or(0, |f| f.added_day);
         }
@@ -330,6 +366,22 @@ impl Snapshot {
     pub fn copies(&self, face: &FaceRecord) -> &[FaceCopy] {
         let start = face.copies_start as usize;
         self.copies.get(start..start + face.copies_len as usize).unwrap_or_default()
+    }
+
+    /// The copies of `face` the user hid ([`CopyChoices::hidden`]).
+    pub fn hidden_copies(&self, face: &FaceRecord) -> &[FaceCopy] {
+        self.hidden.get(&face.id).map_or(&[], Vec::as_slice)
+    }
+
+    /// How many copies of `face` are in the library's folders, the hidden ones left out.
+    pub fn library_copies(&self, face: &FaceRecord) -> usize {
+        self.copies(face).iter().filter(|copy| self.file_origin(copy.file).is_none()).count()
+    }
+
+    /// The most copies in the library's folders any face of `family` has
+    /// ([`Snapshot::library_copies`]).
+    pub fn family_copies(&self, family: &Family) -> usize {
+        self.faces_of(family).iter().map(|face| self.library_copies(face)).max().unwrap_or(0)
     }
 
     /// The file and the face as scanned that `copy` points at.

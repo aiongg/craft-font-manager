@@ -27,7 +27,7 @@ use crate::cache::{self, IndexRef, InstalledFile, PlacedFace};
 use crate::face::Origin;
 use crate::id::{FaceId, Stamp};
 use crate::scan::{self, FileEntry};
-use crate::snapshot::{ClassHints, Installed, Replaced, Snapshot};
+use crate::snapshot::{ClassHints, CopyChoices, Installed, Replaced, Snapshot};
 use crate::watch::{FolderTimes, Hint, Hints, WatchMode};
 
 /// Called from the worker thread when there is something new to read: the app asks for a frame.
@@ -78,6 +78,9 @@ pub struct Options {
     /// Hidden files and folders in the library's folders are read too: off.
     /// [`LibraryService::set_show_hidden`] changes it.
     pub show_hidden: bool,
+    /// The user's choices among copies of a face, applied to every snapshot
+    /// ([`Snapshot::build_with`]); [`LibraryService::set_copy_choices`] replaces them.
+    pub copies: Arc<CopyChoices>,
 }
 
 impl Default for Options {
@@ -90,6 +93,7 @@ impl Default for Options {
             save_after: Duration::from_secs(5),
             hints: Arc::default(),
             show_hidden: false,
+            copies: Arc::default(),
         }
     }
 }
@@ -120,6 +124,7 @@ enum Message {
     Hint(Hint),
     ClassHints(Arc<ClassHints>),
     ShowHidden(bool),
+    Copies(Arc<CopyChoices>),
     /// The app confirmed some replacements: the cache is behind.
     Acked,
     Stop,
@@ -196,6 +201,12 @@ impl LibraryService {
     /// walks every folder again: hidden fonts join the library, or leave it.
     pub fn set_show_hidden(&self, show: bool) {
         let _ = self.send.send(Message::ShowHidden(show));
+    }
+
+    /// The choices among copies from now on ([`Options::copies`]). Different choices publish a
+    /// new snapshot.
+    pub fn set_copy_choices(&self, choices: Arc<CopyChoices>) {
+        let _ = self.send.send(Message::Copies(choices));
     }
 
     /// Looks at every file now, for changes the system may not have reported (the app calls it
@@ -371,6 +382,15 @@ impl Worker {
                         self.options.show_hidden = show;
                         let all = self.roots.clone();
                         self.refresh(&all);
+                    }
+                }
+                Ok(Message::Copies(choices)) => {
+                    if *choices != *self.options.copies {
+                        self.options.copies = choices;
+                        self.changed = true;
+                        if self.published {
+                            self.publish();
+                        }
                     }
                 }
                 Ok(Message::Acked) => self.cache_behind(),
@@ -707,7 +727,13 @@ impl Worker {
             return;
         }
         let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut snapshot = Snapshot::build(generation, &self.roots, Arc::clone(&self.installed), self.files.values().cloned());
+        let mut snapshot = Snapshot::build_with(
+            generation,
+            &self.roots,
+            Arc::clone(&self.installed),
+            self.files.values().cloned(),
+            Arc::clone(&self.options.copies),
+        );
         snapshot.apply_hints(&self.options.hints);
         let today = day_of(SystemTime::now()).unwrap_or(0);
         let mut added = false;
@@ -744,6 +770,7 @@ impl Worker {
         let mut own = (0u32..).zip(&snapshot.files).filter(|(i, _)| snapshot.file_origin(*i).is_none()).map(|(_, f)| f);
         let same = self.published
             && self.library.roots == snapshot.roots
+            && self.library.choices == snapshot.choices
             && self.library.files.len() == own.clone().count()
             && self.library.files.iter().all(|f| own.next().is_some_and(|o| Arc::ptr_eq(f, o)));
         if !same {

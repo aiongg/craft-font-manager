@@ -215,6 +215,10 @@ pub enum LibraryCommand {
     /// opened on, to the system's Trash or Recycle Bin.
     #[command(label = "Move to Trash…", icon = "trash", default = "Delete", default(mac = "Cmd+Backspace"))]
     MoveToTrash,
+    // Task f-dupes.
+    /// Show the families with a font in more than one file of the library, in Needs Attention.
+    #[command(label = "Resolve Duplicates…", icon = "warning")]
+    ResolveDuplicates,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -270,6 +274,7 @@ struct StatesKey {
     exporting: bool,
     /// The selected families have files in the library's folders, which can go to the Trash.
     trashable: bool,
+    duplicated: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -342,6 +347,7 @@ impl Commands {
             collection: matches!(library.place, Place::Library(View::Collection(_))),
             exporting: library.exports.busy(),
             trashable: library.selection.items.iter().any(|key| library.snapshot.family(key).is_some_and(|family| family.in_library())),
+            duplicated: library.snapshot.duplicated > 0,
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -428,6 +434,7 @@ impl Commands {
                 (selected, _) => CommandState::new().enabled(selected && key.in_library),
             };
             states.set(LibraryCommand::MoveToTrash, trash);
+            states.set(LibraryCommand::ResolveDuplicates, CommandState::new().enabled(key.duplicated));
         });
     }
 }
@@ -600,6 +607,7 @@ impl Library {
                     self.ask(Action::AskTrash(keys));
                 }
             }
+            LibraryCommand::ResolveDuplicates => self.place = Place::Library(View::NeedsAttention),
         }
     }
 }

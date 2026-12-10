@@ -349,7 +349,6 @@ craft::ui::words! {
         fact_postscript: "fontLibrary.factPostscript" = "PostScript name";
         fact_file: "fontLibrary.factFile" = "File";
         fact_size: "fontLibrary.factSize" = "File size";
-        fact_other_copies: "fontLibrary.factOtherCopies" = "Other copies";
         copy_postscript: "fontLibrary.copyPostscript" = "Copy PostScript Name";
         fact_checks: "fontLibrary.factChecks" = "Integrity";
         fact_technical_notes: "fontLibrary.factTechnicalNotes" = "Technical notes";
@@ -838,8 +837,6 @@ craft::ui::words! {
         /// `{file}` the file's path.
         reveal_missing: template "fontLibrary.revealMissing" = "Can't show {file} in its folder: the file is gone.";
         reveal_file: "fontLibrary.revealFile" = "Show in Folder";
-        /// `{folder}` the folder the other copy is in.
-        reveal_copy: template "fontLibrary.revealCopy" = "Show Copy in {folder}";
         // Task f-libset, the Settings window's Library page and the standard folder in the sidebar.
         library_folders_help: "fontLibrary.libraryFoldersHelp" = "Removing a folder leaves its files where they are.";
         library_no_folders: "fontLibrary.libraryNoFolders" = "No folders yet.";
@@ -972,6 +969,21 @@ craft::ui::words! {
         /// `{file}` the file's path; `{reason}` why it was not moved.
         trash_failed_file: template "fontLibrary.trashFailedFile" = "{file}: {reason}";
         trash_still_active: "fontLibrary.trashStillActive" = "it is still active";
+        // Task f-dupes: copies of a font in more than one file.
+        copies_heading: "fontLibrary.copiesHeading" = "Copies";
+        hidden_copies: "fontLibrary.hiddenCopies" = "Hidden copies";
+        copy_active: "fontLibrary.copyActive" = "Active";
+        copy_in_use: "fontLibrary.copyInUse" = "In use";
+        copy_not_in_use: "fontLibrary.copyNotInUse" = "Not in use";
+        copy_installed: "fontLibrary.copyInstalled" = "Installed";
+        use_copy: "fontLibrary.useCopy" = "Use This Copy";
+        hide_copy: "fontLibrary.hideCopy" = "Hide This Copy";
+        show_copy: "fontLibrary.showCopy" = "Show";
+        /// `{folder}` the folder the copy is in.
+        copy_in: template "fontLibrary.copyIn" = "Copy in {folder}";
+        /// `{folder}` the folder the hidden copy is in.
+        hidden_copy_in: template "fontLibrary.hiddenCopyIn" = "Hidden copy in {folder}";
+        copies_badge: count "fontLibrary.copiesBadge" = "{n} copy" | "{n} copies";
     }
 }
 
