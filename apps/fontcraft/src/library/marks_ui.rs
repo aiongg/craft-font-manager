@@ -448,6 +448,9 @@ pub(super) fn family_menu_over(
             asks.push(Request::Edit(favourite.clone()));
         }
         Divider::horizontal().show(ui);
+        if MenuItem::command(LibraryCommand::RevealFile).show(ui).ran {
+            library.menu_target = Some(Target::Families(vec![lead.clone()]));
+        }
         if MenuItem::new(words.copy_name.clone()).icon(IconSpec::from(IconId::new("copy"))).show(ui).ran {
             library.menu_target = Some(Target::Families(keys.clone()));
             library.run(ui.ctx(), LibraryCommand::CopyFamilyName, FireSource::Menu);

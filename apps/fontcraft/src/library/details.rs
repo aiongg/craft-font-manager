@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -566,15 +567,12 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
     let faces = snapshot.faces_of(family);
     Section::new(words.details_family.clone()).initially_open(true).show(ui, |ui, _| family_facts(ui, library, snapshot, family, words));
     let mut copy = None;
+    let mut reveal = None;
     for face in faces {
         let Some((file, scanned)) = snapshot.preferred(face) else { continue };
-        let others: Vec<String> = snapshot
-            .copies(face)
-            .iter()
-            .skip(1)
-            .filter_map(|&copy| snapshot.scanned(copy))
-            .filter_map(|(file, _)| file.key.path.parent().map(|folder| folder.display().to_string()))
-            .collect();
+        let other_files: Vec<&Path> =
+            snapshot.copies(face).iter().skip(1).filter_map(|&copy| snapshot.scanned(copy)).map(|(file, _)| file.key.path.as_path()).collect();
+        let others: Vec<String> = other_files.iter().filter_map(|path| path.parent().map(|folder| folder.display().to_string())).collect();
         let findings = match &file.check {
             Some(Check::Ok | Check::Warn(_)) => Some(words.fact_no_findings.as_str().to_owned()),
             Some(Check::Damaged(issues)) => {
@@ -607,9 +605,21 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             {
                 copy = Some(name.to_string());
             }
+            if Button::new(words.reveal_file.clone()).variant(Variant::GHOST).icon(IconId::new("folder_open")).id_salt("reveal").show(ui).clicked() {
+                reveal = Some(file.key.path.clone());
+            }
+            for (at, path) in other_files.iter().enumerate() {
+                let label = words.reveal_copy.fill(&[("folder", &path.parent().map_or_else(String::new, |folder| folder.display().to_string()))]);
+                if Button::new(label).variant(Variant::GHOST).icon(IconId::new("folder_open")).id_salt(("reveal-copy", at)).show(ui).clicked() {
+                    reveal = Some(path.to_path_buf());
+                }
+            }
         });
     }
     if let Some(name) = copy {
         library.ask(Action::CopyText(name));
+    }
+    if let Some(path) = reveal {
+        library.ask(Action::Reveal(path));
     }
 }
