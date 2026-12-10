@@ -24,7 +24,7 @@ use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{Span, TypeRole};
 use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
 
-use super::panel::{self, Choice, Drawn, Look};
+use super::panel::{self, Choice, Drawn, Lines, Look};
 use crate::library::faces::sample_face;
 use crate::library::facts_cache::Facts;
 use crate::library::feature_about;
@@ -327,6 +327,7 @@ fn without_and_with(ui: &mut Ui, shown: &Selected<'_>, entry: &Feature, features
         ui,
         &shown.drawn,
         points,
+        Lines::Wrapped,
         [
             (words.features_without.fill(&[("tag", &tag)]).to_string(), Look { features: &without, ..Look::default() }),
             (words.features_with.fill(&[("tag", &tag)]).to_string(), Look { features: &with, ..Look::default() }),

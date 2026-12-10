@@ -1892,3 +1892,89 @@ fn a_damaged_style_says_so_in_one_line_instead_of_a_sample_and_cannot_be_activat
     assert!(!on_screen(&fx, "Installed on this computer"), "the Styles tab has no installed line");
     drop(hack);
 }
+
+// Task tabs (E4): the Features list's room at both widths, and the Variable tab's one style choice.
+
+/// The feature rows' checkboxes, top to bottom.
+fn feature_ticks(fx: &Fixture) -> Vec<craft::ui::testing::Target> {
+    let tree = fx.tree();
+    let mut ticks: Vec<_> = tree
+        .keys()
+        .into_iter()
+        .filter(|&key| tree.name_of(key).is_some_and(|name| name.starts_with("Use ")))
+        .filter_map(|key| fx.target(key))
+        .collect();
+    ticks.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+    ticks
+}
+
+#[test]
+fn the_features_list_runs_beside_the_css_when_wide_and_shows_several_rows_under_the_sample_when_narrow() {
+    let (fonts, ledger) = (temp_folder("features-room"), temp_folder("features-room-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Ubuntu"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
+    }
+    widen_details(&mut fx, &shared);
+    let started = Instant::now();
+    while feature_ticks(&fx).is_empty() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Features tab lists the face's features: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tree = fx.tree();
+    let list = tree
+        .keys()
+        .into_iter()
+        .find(|&key| tree.name_of(key).is_some_and(|name| name.ends_with("in Ubuntu")) && tree.role_of(key) != Some(Role::LABEL));
+    let list = list.and_then(|key| fx.target(key)).expect("the feature list");
+    let css = fx.by_label("CSS for the ticked features").expect("the CSS bar");
+    assert!(css.rect.left() > list.rect.right(), "the CSS sits in the column beside the list");
+    assert!(list.rect.bottom() > css.rect.top(), "the list runs down beside the CSS");
+
+    fx.room(vec2(760.0, 600.0)).settle();
+    let pane = fx.by_label("Details").expect("the pane shows").rect;
+    let ticks = feature_ticks(&fx);
+    let shown = ticks.iter().filter(|tick| tick.rect.bottom() <= pane.bottom()).count();
+    assert!(ticks.len() >= 3, "Ubuntu has features enough to fill the room: {}", ticks.len());
+    assert!(shown >= 3, "several feature rows show under the sample: {shown} of {}", ticks.len());
+}
+
+#[test]
+fn the_variable_tab_has_one_style_choice_and_reset_to_defaults_brings_back_the_plain_style() {
+    let (fonts, ledger) = (temp_folder("variable-style"), temp_folder("variable-style-ledger"));
+    std::fs::write(fonts.0.join("SliderTest-Variable.ttf"), include_bytes!("testdata/SliderTest-Variable.ttf")).expect("a font is written");
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Slider Test"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Variable);
+    }
+    widen_details(&mut fx, &shared);
+    let started = Instant::now();
+    while fx.by_label("Weight").is_none() {
+        fx.settle();
+        assert!(started.elapsed() < READ_WAIT, "the Variable tab shows its axes: {:?}", seen(&fx));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tabs = fx.by_label("Styles").expect("the details pane's tabs").rect;
+    let choices: Vec<_> = fx.by_role(Role::COMBO_BOX).into_iter().filter(|select| select.rect.top() > tabs.bottom()).collect();
+    assert_eq!(choices.len(), 1, "the tab has one select: {:?}", seen(&fx));
+    assert_eq!(fx.tree().name_of(choices[0].node), Some("Style"), "named Style, as in the other tabs");
+    let face = || shared.borrow().as_ref().expect("open").details.preview.face;
+    let plain = face();
+    let select = fx.by_label("Style").expect("the style choice");
+    fx.click(&select).settle();
+    let option = fx.by_label("Condensed Black").unwrap_or_else(|| panic!("the styles are listed: {:?}", seen(&fx)));
+    fx.click(&option).settle();
+    assert_ne!(face(), plain, "the picked style is the one every tab shows");
+    let reset = fx.by_label("Reset to defaults").expect("the CSS bar's reset");
+    fx.click(&reset).settle();
+    assert_eq!(face(), plain, "the style drawn at the defaults is shown again");
+    assert!(on_screen(&fx, "font-variation-settings: normal;"), "no axis differs from its default: {:?}", seen(&fx));
+    assert!(!on_screen(&fx, "Custom"), "the choice names the style: {:?}", seen(&fx));
+}
