@@ -14,12 +14,13 @@ use crate::id::FaceId;
 use crate::scan::FileEntry;
 use crate::traits::{Category, Look, Traits, family_category, family_look, family_primary_script, family_tags};
 
-/// The faces whose family names fold to one [`FamilyKey`].
+/// The faces whose family names fold to one [`FamilyKey`]; under [`Grouping::Styles`], one style
+/// of a family.
 #[derive(Clone, Debug)]
 pub struct Family {
     /// The folded name.
     pub key: FamilyKey,
-    /// The name to show, from its first face.
+    /// The name to show, from its first face: its family, and under [`Grouping::Styles`] its style.
     pub name: Arc<str>,
     /// Its faces in [`Snapshot::faces`], by weight, width, slant and style.
     pub faces: Range<u32>,
@@ -73,6 +74,17 @@ pub struct CopyChoices {
     pub chosen: HashSet<PathBuf>,
 }
 
+/// How a snapshot puts faces into entries of [`Snapshot::families`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Grouping {
+    /// The styles of a family are one entry.
+    #[default]
+    Families,
+    /// Each style is an entry of its own, named by family and style. Versions of one style (the
+    /// same weight, width, slant and style name) stay together.
+    Styles,
+}
+
 /// A face whose file changed under it: the same path, index and PostScript name now has a new id.
 /// The user's marks on `old` move to `new`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -104,6 +116,8 @@ pub struct Snapshot {
     pub families: Vec<Family>,
     /// The choices among copies it was built with.
     pub choices: Arc<CopyChoices>,
+    /// How its faces are put into [`Snapshot::families`].
+    pub grouping: Grouping,
     /// How many families have a face with more than one copy in the library's folders.
     pub duplicated: u32,
     by_id: HashMap<FaceId, u32>,
@@ -120,17 +134,19 @@ impl Snapshot {
     /// with no copy in the library are left out when their family is a private system one
     /// ([`is_private_family`]).
     pub fn build(generation: u64, roots: &[PathBuf], installed: Arc<Installed>, files: impl IntoIterator<Item = Arc<FileEntry>>) -> Snapshot {
-        Snapshot::build_with(generation, roots, installed, files, Arc::default())
+        Snapshot::build_with(generation, roots, installed, files, Arc::default(), Grouping::Families)
     }
 
-    /// [`Snapshot::build`] with the user's `choices` among copies: a chosen copy comes first of a
-    /// face's copies in the library, and a hidden one is left out while the face has another.
+    /// [`Snapshot::build`] with the user's `choices` among copies and their `grouping` of faces:
+    /// a chosen copy comes first of a face's copies in the library, and a hidden one is left out
+    /// while the face has another.
     pub fn build_with(
         generation: u64,
         roots: &[PathBuf],
         installed: Arc<Installed>,
         files: impl IntoIterator<Item = Arc<FileEntry>>,
         choices: Arc<CopyChoices>,
+        grouping: Grouping,
     ) -> Snapshot {
         let mut files: Vec<Arc<FileEntry>> = files.into_iter().collect();
         files.sort_by(|a, b| a.key.path.cmp(&b.key.path));
@@ -166,7 +182,8 @@ impl Snapshot {
             face: &'a ScannedFace,
             /// The traits of the first copy that has them.
             traits: Option<Traits>,
-            family: String,
+            /// The key of the entry it goes in.
+            key: String,
         }
         let mut drafts: Vec<Draft<'_>> = groups
             .into_iter()
@@ -183,13 +200,17 @@ impl Snapshot {
                     return None;
                 }
                 let traits = copies.iter().find_map(|c| scanned(c)?.1.traits.clone());
-                Some(Draft { id, copies, hidden, origins, face, traits, family: fold(&face.family) })
+                let key = match grouping {
+                    Grouping::Families => fold(&face.family),
+                    Grouping::Styles => style_key(face),
+                };
+                Some(Draft { id, copies, hidden, origins, face, traits, key })
             })
             .collect();
         drafts.sort_by(|a, b| {
             let italic = |d: &Draft<'_>| d.face.flags.contains(FaceFlags::ITALIC);
-            a.family
-                .cmp(&b.family)
+            a.key
+                .cmp(&b.key)
                 .then(a.face.weight.total_cmp(&b.face.weight))
                 .then(a.face.width.total_cmp(&b.face.width))
                 .then(italic(a).cmp(&italic(b)))
@@ -206,14 +227,18 @@ impl Snapshot {
             strings.insert(Arc::clone(&held));
             held
         };
-        let mut snapshot = Snapshot { generation, roots: roots.to_vec(), installed, choices: Arc::clone(&choices), ..Snapshot::default() };
+        let mut snapshot = Snapshot { generation, roots: roots.to_vec(), installed, choices: Arc::clone(&choices), grouping, ..Snapshot::default() };
         for draft in &drafts {
             let at = u32::try_from(snapshot.faces.len()).unwrap_or(u32::MAX);
-            if snapshot.families.last().is_none_or(|f| *f.key.0 != *draft.family) {
-                let key = FamilyKey(intern(&draft.family));
+            if snapshot.families.last().is_none_or(|f| *f.key.0 != *draft.key) {
+                let key = FamilyKey(intern(&draft.key));
+                let name = match grouping {
+                    Grouping::Families => intern(&draft.face.family),
+                    Grouping::Styles => intern(&style_name(draft.face)),
+                };
                 snapshot.families.push(Family {
                     key,
-                    name: intern(&draft.face.family),
+                    name,
                     faces: at..at,
                     versions: false,
                     auto_tags: 0,
@@ -292,7 +317,11 @@ impl Snapshot {
             return;
         }
         for family in &mut self.families {
-            let Some(&(category, script)) = hints.get(&family.key) else { continue };
+            let hint = match self.grouping {
+                Grouping::Families => hints.get(&family.key),
+                Grouping::Styles => hints.get(&FamilyKey(family.key.0.split(STYLE_KEY_JOIN).next().unwrap_or_default().into())),
+            };
+            let Some(&(category, script)) = hint else { continue };
             if let Some(category) = category
                 && !(category == Category::Serif && family.category == Category::Slab)
             {
@@ -308,7 +337,7 @@ impl Snapshot {
     /// the installed fonts. Each face keeps its [`FaceRecord::added_day`].
     pub fn library_only(&self, generation: u64) -> Snapshot {
         let files = self.files.iter().zip(&self.file_origins).filter(|(_, o)| o.in_library()).map(|(f, _)| Arc::clone(f));
-        let mut library = Snapshot::build_with(generation, &self.roots, Arc::default(), files, Arc::clone(&self.choices));
+        let mut library = Snapshot::build_with(generation, &self.roots, Arc::default(), files, Arc::clone(&self.choices), self.grouping);
         for face in &mut library.faces {
             face.added_day = self.face(face.id).map_or(0, |f| f.added_day);
         }
@@ -413,4 +442,21 @@ impl Snapshot {
         out.dedup();
         out
     }
+}
+
+/// Joins the parts of a [`Grouping::Styles`] key; [`fold`] keeps it out of names.
+const STYLE_KEY_JOIN: char = '/';
+
+/// The key of the entry of `face` under [`Grouping::Styles`]: the folded family, then the face's
+/// weight, width, slant and folded style, so the entries sort as a family's faces do.
+fn style_key(face: &ScannedFace) -> String {
+    let weight = face.weight.round().clamp(1.0, 1000.0) as u16;
+    let width = (face.width * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16;
+    let italic = u8::from(face.flags.contains(FaceFlags::ITALIC));
+    format!("{}{STYLE_KEY_JOIN}{weight:04}{width:05}{italic}{STYLE_KEY_JOIN}{}", fold(&face.family), fold(&face.style))
+}
+
+/// The name of the entry of `face` under [`Grouping::Styles`]: "Family Style".
+fn style_name(face: &ScannedFace) -> String {
+    if face.style.trim().is_empty() { face.family.clone() } else { format!("{} {}", face.family, face.style) }
 }

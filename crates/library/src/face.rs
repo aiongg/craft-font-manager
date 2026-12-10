@@ -208,7 +208,7 @@ fn name_string(name: &Name<'_>, id: NameId) -> Option<String> {
 }
 
 /// A family's name folded for grouping: letters and digits only, lower case, so `Source Sans 3`
-/// and `SourceSans3` are one family.
+/// and `SourceSans3` are one family. Under [`crate::Grouping::Styles`] it also names the style.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct FamilyKey(pub Arc<str>);
 

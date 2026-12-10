@@ -27,7 +27,7 @@ use crate::cache::{self, IndexRef, InstalledFile, PlacedFace};
 use crate::face::Origin;
 use crate::id::{FaceId, Stamp};
 use crate::scan::{self, FileEntry};
-use crate::snapshot::{ClassHints, CopyChoices, Installed, Replaced, Snapshot};
+use crate::snapshot::{ClassHints, CopyChoices, Grouping, Installed, Replaced, Snapshot};
 use crate::watch::{FolderTimes, Hint, Hints, WatchMode};
 
 /// Called from the worker thread when there is something new to read: the app asks for a frame.
@@ -81,6 +81,9 @@ pub struct Options {
     /// The user's choices among copies of a face, applied to every snapshot
     /// ([`Snapshot::build_with`]); [`LibraryService::set_copy_choices`] replaces them.
     pub copies: Arc<CopyChoices>,
+    /// How faces are put into families, in every snapshot ([`Snapshot::build_with`]):
+    /// [`Grouping::Families`]. [`LibraryService::set_grouping`] changes it.
+    pub grouping: Grouping,
 }
 
 impl Default for Options {
@@ -94,6 +97,7 @@ impl Default for Options {
             hints: Arc::default(),
             show_hidden: false,
             copies: Arc::default(),
+            grouping: Grouping::Families,
         }
     }
 }
@@ -125,6 +129,7 @@ enum Message {
     ClassHints(Arc<ClassHints>),
     ShowHidden(bool),
     Copies(Arc<CopyChoices>),
+    Grouping(Grouping),
     /// The app confirmed some replacements: the cache is behind.
     Acked,
     Stop,
@@ -207,6 +212,12 @@ impl LibraryService {
     /// new snapshot.
     pub fn set_copy_choices(&self, choices: Arc<CopyChoices>) {
         let _ = self.send.send(Message::Copies(choices));
+    }
+
+    /// How faces are put into families from now on ([`Options::grouping`]). A change publishes a
+    /// new snapshot.
+    pub fn set_grouping(&self, grouping: Grouping) {
+        let _ = self.send.send(Message::Grouping(grouping));
     }
 
     /// Looks at every file now, for changes the system may not have reported (the app calls it
@@ -387,6 +398,15 @@ impl Worker {
                 Ok(Message::Copies(choices)) => {
                     if *choices != *self.options.copies {
                         self.options.copies = choices;
+                        self.changed = true;
+                        if self.published {
+                            self.publish();
+                        }
+                    }
+                }
+                Ok(Message::Grouping(grouping)) => {
+                    if grouping != self.options.grouping {
+                        self.options.grouping = grouping;
                         self.changed = true;
                         if self.published {
                             self.publish();
@@ -733,6 +753,7 @@ impl Worker {
             Arc::clone(&self.installed),
             self.files.values().cloned(),
             Arc::clone(&self.options.copies),
+            self.options.grouping,
         );
         snapshot.apply_hints(&self.options.hints);
         let today = day_of(SystemTime::now()).unwrap_or(0);
@@ -771,6 +792,7 @@ impl Worker {
         let same = self.published
             && self.library.roots == snapshot.roots
             && self.library.choices == snapshot.choices
+            && self.library.grouping == snapshot.grouping
             && self.library.files.len() == own.clone().count()
             && self.library.files.iter().all(|f| own.next().is_some_and(|o| Arc::ptr_eq(f, o)));
         if !same {

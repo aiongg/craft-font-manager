@@ -545,11 +545,14 @@ pub struct LibraryPrefs {
     pub show_system: bool,
     /// The folder imported fonts are copied into.
     pub standard_folder: Option<PathBuf>,
+    // Task f-group.
+    /// The styles of a family are one entry in the list; off, each style is its own.
+    pub group_families: bool,
 }
 
 impl Default for LibraryPrefs {
     fn default() -> Self {
-        LibraryPrefs { show_hidden: false, show_system: true, standard_folder: None }
+        LibraryPrefs { show_hidden: false, show_system: true, standard_folder: None, group_families: true }
     }
 }
 

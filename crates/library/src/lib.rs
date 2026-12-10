@@ -34,7 +34,7 @@ pub use query::{
 };
 pub use scan::{FONT_EXTENSIONS, FileEntry, Found, analyze_file, has_font_extension, read_file, scan, walk};
 pub use service::{LibraryService, Options, Progress, Status, Wake};
-pub use snapshot::{ClassHints, CopyChoices, Family, Installed, Replaced, Snapshot};
+pub use snapshot::{ClassHints, CopyChoices, Family, Grouping, Installed, Replaced, Snapshot};
 pub use traits::{Category, Class, Look, Measure, Traits, analyze, family_category, family_look, family_primary_script, family_tags, tag_names};
 pub use watch::WatchMode;
 pub use webfont::{WebFont, font_bytes, plain_extension, unpack};
