@@ -3,6 +3,7 @@
 //! pages; Print sends them to the printer chosen, and Save as PDF asks where to save them. Each
 //! sheet is laid out and written as PDF off the UI thread.
 
+pub mod blocks;
 pub mod sheets;
 
 use std::path::PathBuf;
@@ -20,12 +21,13 @@ use craft::ui::contract::{Politeness, Show as _, announce};
 use craft::ui::dialog::{DialogHost, DialogResult};
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, PagerStep, PanePager, Param, ParamKind};
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Env, Label};
+use craft::ui::style::StyleCx;
 use craft_font_library::{FaceId, FamilyKey};
 
 use super::{Action, Library, samples};
 use crate::words::LibraryWords;
-use sheets::{Content, FaceData, Failure, Paper, Sheet, Written};
+use sheets::{Content, FaceData, Failure, GlyphLook, Paper, Sheet, Written};
 
 /// The purpose the save picker remembers its last folder under.
 const SAVE_PURPOSE: &str = "print-pdf";
@@ -50,6 +52,9 @@ pub enum Ask {
     /// Open the Print dialog over the `kind` sheet of `family`, in the style `face` (the family's
     /// sample face without one).
     Open { kind: Kind, family: FamilyKey, face: Option<FaceId> },
+    /// Ask where to save the `kind` sheet of `family` in the style `face` as PDF, on the paper
+    /// last printed on, and save it there, without the Print dialog.
+    SaveAs { kind: Kind, family: FamilyKey, face: Option<FaceId> },
     /// Write the sheet of `request` with `choices` as PDF to `into`.
     Save { request: Request, choices: Choices, into: PathBuf },
 }
@@ -73,6 +78,8 @@ pub struct Request {
     pub shown: usize,
     pub sample: String,
     pub paragraph: String,
+    /// How a glyph sheet looks.
+    pub look: GlyphLook,
 }
 
 impl Request {
@@ -185,7 +192,20 @@ fn request(library: &Library, kind: Kind, key: &FamilyKey, face: Option<FaceId>)
     // The pangrams make a paragraph of a Latin sample; another sample is repeated.
     let paragraph =
         if view.sample.is_empty() && sample == samples::PANGRAM { samples::SENTENCES[..6].join(" ") } else { [sample.as_str(); 4].join(" ") };
-    Some(Request { kind, family: family.name.to_string(), styles, shown, sample, paragraph })
+    let look = glyph_look(library, styles.get(shown).map(|style| style.path.as_path()));
+    Some(Request { kind, family: family.name.to_string(), styles, shown, sample, paragraph, look })
+}
+
+/// How a glyph sheet of the file at `path` looks: the size last chosen, the file's format, the
+/// theme's accent as paper shows it, and today's date.
+fn glyph_look(library: &Library, path: Option<&std::path::Path>) -> GlyphLook {
+    let size = library.settings.lock().get().print.glyph_size;
+    let format = path.and_then(|path| path.extension()).map(|ext| ext.to_string_lossy().to_uppercase()).unwrap_or_default();
+    let ctx = &library.repaint;
+    let env = Env::of_root(ctx);
+    let accent = StyleCx::of_env(ctx, &env).color(env.tokens.color.accent.solid).egui();
+    let date = env.today().map(|day| format!("{:04}-{:02}-{:02}", day.year, day.month, day.day));
+    GlyphLook { size, format, accent: sheets::paper_accent([accent.r(), accent.g(), accent.b()]), date }
 }
 
 /// The interface's face, which the sheets' headings and notes are drawn in.
@@ -206,7 +226,7 @@ fn make(request: &Request, choices: Choices, label: Option<FaceData>, words: Lib
         Err(_) => Err(Failure::Font(style.name.clone())),
     };
     let content = match request.kind {
-        Kind::Glyphs => Content::Glyphs(read(request.styles.get(request.shown).ok_or(Failure::Font(String::new()))?)?),
+        Kind::Glyphs => Content::Glyphs(read(request.styles.get(request.shown).ok_or(Failure::Font(String::new()))?)?, request.look.clone()),
         Kind::Specimen if choices.every_style && request.styles.len() > 1 => Content::Specimen {
             faces: request.styles.iter().map(read).collect::<Result<_, _>>()?,
             shown: request.shown,
@@ -238,7 +258,31 @@ fn failure_text(failure: &Failure, words: &LibraryWords) -> String {
 pub(super) fn carry_out(library: &mut Library, host: &Host, dialogs: &mut DialogHost, words: &LibraryWords, ask: Ask) {
     match ask {
         Ask::Open { kind, family, face } => open(library, host, dialogs, words, kind, &family, face),
+        Ask::SaveAs { kind, family, face } => save_as(library, host, words, kind, &family, face),
         Ask::Save { request, choices, into } => start(library, host, words, request, choices, Target::File(into), JobSettings::default()),
+    }
+}
+
+/// Asks where to save the sheet as PDF, on the paper last printed on.
+fn save_as(library: &mut Library, host: &Host, words: &LibraryWords, kind: Kind, family: &FamilyKey, face: Option<FaceId>) {
+    if library.printing.busy() {
+        return;
+    }
+    let Some(request) = request(library, kind, family, face) else { return };
+    let saved = library.settings.lock().get().print.clone();
+    let paper = Paper::from_key(&saved.paper).unwrap_or_else(|| Paper::for_language(host.language_code()));
+    let choices = Choices { paper, every_style: kind == Kind::Specimen && saved.every_style };
+    ask_where(library, host, words, request, choices);
+}
+
+/// Opens the save picker for the PDF of `request`; its answer starts the save.
+fn ask_where(library: &mut Library, host: &Host, words: &LibraryWords, request: Request, choices: Choices) {
+    if library.printing.pick.is_none() {
+        let pick = PickRequest::save(SAVE_PURPOSE)
+            .title(words.print_save_title.as_str())
+            .filter(words.print_pdf_filter.as_str(), &["pdf"])
+            .file_name(format!("{}.pdf", safe_name(&request.name())));
+        library.printing.pick = Some((host.files().pick(pick), request, choices));
     }
 }
 
@@ -460,15 +504,7 @@ fn finish(library: &mut Library, host: &Host, words: &LibraryWords, answer: Prin
             let job = JobSettings { copies: settings.copies, collate: settings.collate, duplex, grayscale: settings.grayscale };
             start(library, host, words, request, choices, Target::Printer(name), job);
         }
-        _ => {
-            if library.printing.pick.is_none() {
-                let pick = PickRequest::save(SAVE_PURPOSE)
-                    .title(words.print_save_title.as_str())
-                    .filter(words.print_pdf_filter.as_str(), &["pdf"])
-                    .file_name(format!("{}.pdf", safe_name(&request.name())));
-                library.printing.pick = Some((host.files().pick(pick), request, choices));
-            }
-        }
+        _ => ask_where(library, host, words, request, choices),
     }
 }
 

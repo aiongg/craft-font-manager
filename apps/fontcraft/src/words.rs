@@ -1093,6 +1093,16 @@ craft::ui::words! {
         print_version: template "fontLibrary.printVersion" = "Version {version}";
         print_paragraph: "fontLibrary.printParagraph" = "Paragraph";
         print_characters: "fontLibrary.printCharacters" = "Characters";
+        // The Glyphs tab's print row and the glyph sheet's own words.
+        glyphs_print_at: "fontLibrary.glyphsPrintAt" = "Print all glyphs at";
+        glyphs_save_pdf: "fontLibrary.glyphsSavePdf" = "Save as PDF…";
+        print_glyph_overview: "fontLibrary.printGlyphOverview" = "Glyph overview";
+        /// `{name}` the family and style.
+        print_glyphs_footer: template "fontLibrary.printGlyphsFooter" = "{name} · glyphs";
+        /// `{n}` the page's number, `{count}` how many pages there are.
+        print_page_short: template "fontLibrary.printPageShort" = "{n} / {count}";
+        /// The heading of the characters outside the blocks the glyph sheet names.
+        print_other_block: "fontLibrary.printOtherBlock" = "Other";
         // sidedots: the activation dot of a sidebar row that stands for a group of fonts.
         sidebar_activate_all: "fontLibrary.sidebarActivateAll" = "Activate All";
         sidebar_deactivate_all: "fontLibrary.sidebarDeactivateAll" = "Deactivate All";
