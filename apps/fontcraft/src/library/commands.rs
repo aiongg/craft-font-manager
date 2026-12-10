@@ -210,6 +210,11 @@ pub enum LibraryCommand {
     /// in a folder: WOFF2 files, their CSS and the licences.
     #[command(label = "Export Web Font Kit…", icon = "folder_open")]
     ExportWebKit,
+    // The Trash.
+    /// Ask to move the files of the selected families, or of the families a context menu was
+    /// opened on, to the system's Trash or Recycle Bin.
+    #[command(label = "Move to Trash…", icon = "trash", default = "Delete", default(mac = "Cmd+Backspace"))]
+    MoveToTrash,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -263,6 +268,8 @@ struct StatesKey {
     /// The place is a collection, and an export is under way.
     collection: bool,
     exporting: bool,
+    /// The selected families have files in the library's folders, which can go to the Trash.
+    trashable: bool,
 }
 
 /// What the comparison commands' states were made from.
@@ -334,6 +341,7 @@ impl Commands {
             inverted: library.view.inverted,
             collection: matches!(library.place, Place::Library(View::Collection(_))),
             exporting: library.exports.busy(),
+            trashable: library.selection.items.iter().any(|key| library.snapshot.family(key).is_some_and(|family| family.in_library())),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -415,6 +423,11 @@ impl Commands {
             for command in [LibraryCommand::ExportCollection, LibraryCommand::ExportWebKit] {
                 states.set(command, CommandState::new().enabled(key.collection && !key.exporting));
             }
+            let trash = match (key.selected, key.trashable) {
+                (true, false) => CommandState::new().enabled(false).hint(words.trash_unmovable.as_str()),
+                (selected, _) => CommandState::new().enabled(selected && key.in_library),
+            };
+            states.set(LibraryCommand::MoveToTrash, trash);
         });
     }
 }
@@ -577,6 +590,16 @@ impl Library {
             LibraryCommand::CopyCss => super::export::copy_css(self, source),
             LibraryCommand::ExportCollection => super::export::ask_folder(self, source, super::export::Kind::Files),
             LibraryCommand::ExportWebKit => super::export::ask_folder(self, source, super::export::Kind::WebKit),
+            LibraryCommand::MoveToTrash => {
+                let menu = if source == FireSource::Menu { self.menu_target.take() } else { None };
+                let keys = match menu {
+                    Some(Target::Families(keys)) => keys,
+                    _ => self.selection.items.clone(),
+                };
+                if !keys.is_empty() {
+                    self.ask(Action::AskTrash(keys));
+                }
+            }
         }
     }
 }
