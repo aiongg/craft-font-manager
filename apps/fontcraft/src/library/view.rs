@@ -64,10 +64,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
                 centred(ui, notice);
             }
             Place::Library(_) => families(ui, library, &words),
-            Place::Compare => {
-                super::toolbar::preview(ui, library, &words);
-                super::compare::show(ui, library, &words);
-            }
+            Place::Compare => super::compare::show(ui, library, &words),
         }
     });
 }

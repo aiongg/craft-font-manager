@@ -621,7 +621,8 @@ fn texts<'a>(view: &'a LibraryView, families: &[Option<&'a Family>]) -> Vec<&'a 
     families.iter().map(|f| f.map_or(samples::PANGRAM, |f| samples::for_family("", f.scripts, &f.own_sample, pick))).collect()
 }
 
-/// Fills the body with the comparison's sheet: its controls over the members' bands.
+/// Fills the body with the comparison's sheet: its controls over the members' bands. The sample
+/// bar at the bottom of the window sets their text, size, alignment and colours.
 pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if library.compare.members.is_empty() {
         library.close_comparison();
@@ -631,8 +632,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     sheet(ui, library, words, false);
 }
 
-/// Fills the details pane with the sheet while comparing. The toolbar beside it has the sample
-/// controls, so the sheet's own bar leaves them out.
+/// Fills the details pane with the sheet while comparing.
 pub(super) fn show_pane(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if library.compare.members.is_empty() {
         Notice::new(Tone::Neutral, words.compare_empty.clone()).layout(NoticeLayout::Centred).title(words.comparison.clone()).show(ui);
@@ -663,9 +663,6 @@ fn sheet(ui: &mut Ui, library: &mut Library, words: &LibraryWords, pane: bool) {
     let saved = (library.compare.layout, library.compare.guides);
     let layouts = [Entry::new(CompareLayout::Rows, words.compare_rows.clone()), Entry::new(CompareLayout::Columns, words.compare_columns.clone())];
     Bar::new(words.compare_controls.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).show(ui, |ui, _| {
-        if !pane {
-            super::toolbar::sample_controls(ui, words, &mut library.view);
-        }
         let id = ui.scope_id().with("compare-features");
         let faces = features_ui::SampleFaces { snapshot: &snapshot, loader: &library.faces };
         features_ui::control(ui, words, id, &list, &mut library.compare.features, &faces);

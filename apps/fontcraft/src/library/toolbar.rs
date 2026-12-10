@@ -1,9 +1,9 @@
-//! The preview toolbar over the families, in two lines: the sample text, its presets and the
-//! sample size; then the filter column's
-//! switch, the layout, compare mode, and the samples' alignment and colours. While a filter is
-//! set, a chip for each of its choices and Clear All sit under it; with two or more families
-//! selected, the selection bar sits under those. The two lines and the chips are compact bars,
-//! their controls at the small size, so the families get the room.
+//! The bars of the library: the view bar over the families (the filter column's switch, the
+//! layout and compare mode), with a chip for each filter set and Clear All under it while a
+//! filter is set, and the selection bar under those while two or more families are selected; the
+//! sample bar across the bottom of the window (the sample text, its presets, the sample size, and
+//! the samples' alignment and colours); and the status bar under it. The bars over the families
+//! and the sample bar are compact, their controls at the small size, so the families get the room.
 
 use craft::behavior::{Flow, IconId};
 use craft::egui::Ui;
@@ -30,9 +30,8 @@ use super::{Action, Library, Place, samples};
 use crate::prefs::{Layout, LibraryView, SampleAlign};
 use crate::words::LibraryWords;
 
-/// Shows the preview toolbar over the families, and the selection bar under it.
+/// Shows the view bar over the families, the filter chips and the selection bar under it.
 pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    preview(ui, library, words);
     let view = &mut library.view;
     Bar::new(words.toolbar.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         ToggleButton::command(LibraryCommand::ToggleFilters).icon(IconId::new("funnel")).icon_only().show(ui);
@@ -42,7 +41,6 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         ];
         Segmented::new(words.layout.clone(), Bind::bound(&mut view.layout), &layouts).show(ui);
         ToggleButton::command(LibraryCommand::Compare).icon(IconId::new("font_similar")).show(ui);
-        sample_controls(ui, words, view);
     });
     filter_chips(ui, library, words);
     selection_bar(ui, library, words);
@@ -89,19 +87,21 @@ fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
 }
 
-/// The preview line: the sample text every family shows, the Samples menu of preset texts, and
-/// the sample size and its reset. On a bar too short for them the size's slider leaves first,
-/// whole; the size's field and Reset stay, and the bar keeps one line.
-pub(super) fn preview(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
+/// The sample bar across the bottom of the window: the sample text every family shows, the
+/// Samples menu of preset texts, the sample size and its reset, then the samples' alignment and
+/// colours. On a bar too short for them the size's slider leaves first, whole; the rest keeps one
+/// line.
+pub fn sample_bar(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let mut picked = None;
     let view = &mut library.view;
-    Bar::new(words.preview_bar.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
+    Bar::new(words.sample_bar.clone(), BarKind::Tool).compact().tab_stops().gap(Gap::Item).show(ui, |ui, _| {
         TextField::new(words.sample.clone(), Bind::bound(&mut view.sample))
             .placeholder(words.type_to_preview.clone())
             .sizing(Sizing::FillWidth)
             .show(ui);
         picked = samples_menu(ui, words);
         size_controls(ui, words, view);
+        sample_controls(ui, words, view);
     });
     if let Some(text) = picked {
         library.view.sample = text;
@@ -201,8 +201,8 @@ fn size_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
     IconButton::command(IconId::new("reset"), LibraryCommand::ResetPreview).show(ui);
 }
 
-/// The samples' alignment and colours, which the comparison shares.
-pub(super) fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
+/// The samples' alignment and colours.
+fn sample_controls(ui: &mut Ui, words: &LibraryWords, view: &mut LibraryView) {
     // The closed select shows the alignment's icon alone; the list and the accessible value name it.
     // Start and End draw the lines at the reading start and end of the window's direction.
     let (start, end) =

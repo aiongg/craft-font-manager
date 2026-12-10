@@ -533,8 +533,8 @@ craft::ui::words! {
         compare_place: template "fontLibrary.comparePlace" = "In the comparison, {at} of {total}";
         // The filter column beside the families: its title.
         filters: "fontLibrary.filters" = "Filters";
-        // The preview toolbar over the families.
-        preview_bar: "fontLibrary.previewBar" = "Preview toolbar";
+        // The sample bar across the bottom of the window.
+        sample_bar: "fontLibrary.sampleBar" = "Sample bar";
         type_to_preview: "fontLibrary.typeToPreview" = "Type to preview…";
         /// How many families show of the place's: `{shown}` a number, `{families}` the place's count
         /// of families ("412 families").
