@@ -1073,7 +1073,6 @@ craft::ui::words! {
         print_save_title: "fontLibrary.printSaveTitle" = "Save as PDF";
         print_pdf_filter: "fontLibrary.printPdfFilter" = "PDF";
         print_button: "fontLibrary.printButton" = "Print…";
-        print_glyphs_button: "fontLibrary.printGlyphsButton" = "Print Glyphs…";
         /// `{pages}` the page count ("3 pages"), `{printer}` the printer's name.
         print_sent: template "fontLibrary.printSent" = "Sent {pages} to {printer}.";
         /// `{pages}` the page count ("3 pages"), `{file}` the PDF file's path.

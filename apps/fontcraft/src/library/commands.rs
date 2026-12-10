@@ -237,6 +237,10 @@ pub enum LibraryCommand {
     /// Open the Print dialog over every character of the style the details pane shows.
     #[command(label = "Print Glyphs…", icon = "file")]
     PrintGlyphs,
+    /// Ask where to save every character of the style the details pane shows as PDF, on the paper
+    /// last printed on, without the Print dialog.
+    #[command(label = "Save Glyphs as PDF…", icon = "file")]
+    SaveGlyphsPdf,
 }
 
 /// What the command states were made from, so they change only when it does.
@@ -462,7 +466,7 @@ impl Commands {
             states.set(LibraryCommand::MoveToTrash, trash);
             states.set(LibraryCommand::ResolveDuplicates, CommandState::new().enabled(key.duplicated));
             states.set(LibraryCommand::UndoTrash, CommandState::new().enabled(key.undo_trash));
-            for command in [LibraryCommand::PrintSpecimen, LibraryCommand::PrintGlyphs] {
+            for command in [LibraryCommand::PrintSpecimen, LibraryCommand::PrintGlyphs, LibraryCommand::SaveGlyphsPdf] {
                 states.set(command, CommandState::new().enabled(key.printable && !key.printing));
             }
         });
@@ -646,6 +650,12 @@ impl Library {
                     let kind = if command == LibraryCommand::PrintSpecimen { super::print::Kind::Specimen } else { super::print::Kind::Glyphs };
                     let face = self.details.preview.face;
                     self.ask(Action::Print(super::print::Ask::Open { kind, family, face }));
+                }
+            }
+            LibraryCommand::SaveGlyphsPdf => {
+                if let Some(family) = self.shown_lead() {
+                    let face = self.details.preview.face;
+                    self.ask(Action::Print(super::print::Ask::SaveAs { kind: super::print::Kind::Glyphs, family, face }));
                 }
             }
         }
