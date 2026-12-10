@@ -5,13 +5,14 @@ use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use craft::font_catalog::{Catalog, FaceInfo, FontData, Source, is_font_file, read_faces};
+use craft::font_catalog::{Catalog, FaceInfo, FontData, Limits, Source, is_font_file, read_faces};
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, Check};
 use crate::face::ScannedFace;
-use crate::id::{FileKey, Sfnt, Stamp};
+use crate::id::{FileKey, ReadAt, Sfnt, Stamp};
 use crate::traits;
+use crate::webfont::{WebFont, font_bytes, is_web_font_file};
 
 /// How deep a walk goes below a library folder.
 const MAX_DEPTH: usize = 12;
@@ -73,14 +74,21 @@ pub fn scan(roots: &[PathBuf]) -> Vec<FileEntry> {
     walk(roots, false).files.iter().filter_map(|path| read_file(path)).collect()
 }
 
-/// The faces of the font file at `path`; `None` when it is missing or not a regular file. A
-/// damaged font gives an entry without faces, and a warning in the log.
+/// The faces of the font file at `path` (a web font's from the plain font it holds); `None` when
+/// it is missing or not a regular file. A damaged font gives an entry without faces, and a
+/// warning in the log.
 pub fn read_file(path: &Path) -> Option<FileEntry> {
     let key = FileKey::at(path)?;
-    let infos = read_faces(path, Source::User);
     // A suitcase's faces are analyzed as they are read, while their `sfnt` resources are loaded.
     let suitcase = suitcase(path);
-    let faces = if suitcase { suitcase_faces(infos) } else { file_faces(path, infos) };
+    let faces = if suitcase {
+        suitcase_faces(read_faces(path, Source::User))
+    } else if WebFont::of_file(path).is_some() {
+        web_font_faces(path)
+    } else {
+        let infos = read_faces(path, Source::User);
+        std::fs::File::open(path).map(|mut file| faces_of(&mut file, infos)).unwrap_or_default()
+    };
     if faces.is_empty() {
         log::warn!("{}: no readable font in it", path.display());
     }
@@ -96,7 +104,7 @@ pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
         return Some(entry.clone());
     }
     let path = &entry.key.path;
-    let data = std::fs::read(path).ok()?;
+    let data = font_bytes(path).ok()?;
     if Stamp::at(path) != Some(entry.key.stamp) {
         return None;
     }
@@ -104,20 +112,34 @@ pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
     Some(FileEntry { key: entry.key.clone(), faces, analyzed: true, check: Some(check::check(&data)) })
 }
 
-fn file_faces(path: &Path, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
-    let Ok(mut file) = std::fs::File::open(path) else { return Vec::new() };
+/// The faces `infos` names of the font file or collection `font` reads.
+fn faces_of(font: &mut impl ReadAt, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
     let mut read: Option<(u32, Option<Sfnt>)> = None;
     let mut faces = Vec::with_capacity(infos.len());
     for info in infos {
         // A file's faces come in index order, each followed by its named instances.
         if read.as_ref().is_none_or(|(index, _)| *index != info.index) {
-            read = Some((info.index, Sfnt::read(&mut file, info.index)));
+            read = Some((info.index, Sfnt::read(font, info.index)));
         }
         let Some((_, Some(sfnt))) = &read else { continue };
         let id = sfnt.face_id(&info.variations, info.postscript_name.as_deref());
         faces.push(ScannedFace::new(info, id, sfnt.name_table()));
     }
     faces
+}
+
+/// A web font's faces, read from the plain font it holds; none when it can't be unpacked.
+fn web_font_faces(path: &Path) -> Vec<ScannedFace> {
+    let data = match font_bytes(path) {
+        Ok(data) => data,
+        Err(e) => {
+            log::warn!("{}: {e}", path.display());
+            return Vec::new();
+        }
+    };
+    // The catalog only reads the faces of the bytes here; it scans nothing.
+    let infos = Catalog::of_files(Vec::new()).add_bytes(data.clone(), Source::User, &Limits::default()).unwrap_or_default();
+    faces_of(&mut data.as_slice(), infos)
 }
 
 /// A suitcase font's faces, each identified by the bytes of its `sfnt` resource.
@@ -218,7 +240,7 @@ impl Walk<'_> {
             let Ok(meta) = std::fs::metadata(&path) else { continue };
             if meta.is_dir() {
                 items.push((path, true));
-            } else if meta.is_file() && (is_font_file(&path) || suitcase(&path)) {
+            } else if meta.is_file() && (is_font_file(&path) || is_web_font_file(&path) || suitcase(&path)) {
                 let real = real.or_else(|| std::fs::canonicalize(&path).ok()).unwrap_or_else(|| path.clone());
                 if self.seen.insert(real.into()) {
                     items.push((path, false));

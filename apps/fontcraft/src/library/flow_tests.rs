@@ -2726,3 +2726,31 @@ fn move_to_trash_is_off_for_a_system_font_and_says_why() {
     commands.update(library, &words);
     assert!(trash(&commands).is_enabled(), "a library font can");
 }
+
+// Task f-woff: web fonts in the library.
+
+#[test]
+fn a_woff2_file_in_a_library_folder_lists_its_family_draws_its_sample_and_names_its_format() {
+    let (fonts, ledger) = (temp_folder("woff2"), temp_folder("woff2-ledger"));
+    let plain = include_bytes!("testdata/SliderTest-Variable.ttf");
+    let packed = craft::font_subset::encode_woff2(plain, craft::font_subset::Quality::OnDemand).expect("the font is packed");
+    std::fs::write(fonts.0.join("SliderTest-Variable.woff2"), packed).expect("a font is written");
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let text = "AAAA";
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Slider Test"));
+        library.view.sample = text.to_owned();
+    }
+    let drawn = |fx: &Fixture| {
+        let tile = family_tile(fx, "Slider Test").rect;
+        fx.texts().iter().any(|painted| painted.text == text && tile.intersects(painted.rect))
+    };
+    settle_until(&mut fx, drawn);
+    assert!(drawn(&fx), "the family's tile draws the sample in its face: {:?}", seen(&fx));
+
+    shared.borrow().as_ref().expect("open").settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Info);
+    fx.settle();
+    assert!(on_screen(&fx, "WOFF2"), "the Info tab names the format: {:?}", seen(&fx));
+}

@@ -104,14 +104,6 @@ impl Fake {
     fn artifact_of(path: &Path) -> Artifact {
         Artifact::Session { url: path.to_path_buf() }
     }
-
-    fn path_of(artifact: &Artifact) -> &Path {
-        match artifact {
-            Artifact::Link { target, .. } => target,
-            Artifact::Registry { path, .. } => path,
-            Artifact::Session { url } => url,
-        }
-    }
 }
 
 impl OsFonts for Fake {
@@ -149,7 +141,7 @@ impl OsFonts for Fake {
                 if s.crash_now() {
                     return Err(OsError::Failed(CRASHED.into()));
                 }
-                if let Some(e) = s.failing.get(Fake::path_of(artifact)) {
+                if let Some(e) = s.failing.get(artifact.file()) {
                     return Err(e.clone());
                 }
                 s.registered.remove(artifact);

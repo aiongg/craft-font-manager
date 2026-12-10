@@ -60,8 +60,8 @@ trash = "5.4"
 winreg = "0.55"
 
 [dev-dependencies]
-# The headless window of the flow test.
-craft = { workspace = true, features = ["screen-testing"] }
+# The headless window of the flow test, and WOFF2 files made for it.
+craft = { workspace = true, features = ["screen-testing", "font-subset"] }
 epaint_default_fonts = "0.37"
 serde_json = "1"
 

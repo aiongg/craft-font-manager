@@ -16,6 +16,7 @@ pub mod service;
 pub mod snapshot;
 pub mod traits;
 pub mod watch;
+pub mod webfont;
 
 pub mod marks;
 pub mod query;
@@ -36,3 +37,4 @@ pub use service::{LibraryService, Options, Progress, Status, Wake};
 pub use snapshot::{ClassHints, Family, Installed, Replaced, Snapshot};
 pub use traits::{Category, Class, Look, Measure, Traits, analyze, family_category, family_look, family_primary_script, family_tags, tag_names};
 pub use watch::WatchMode;
+pub use webfont::{WebFont, font_bytes, plain_extension, unpack};

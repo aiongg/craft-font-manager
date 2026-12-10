@@ -11,6 +11,7 @@ pub mod journal;
 pub mod ledger;
 pub mod lock;
 pub mod service;
+pub mod unpacked;
 
 pub use backend::{Artifact, Disabled, FileJob, OsError, OsFonts, for_this_system};
 pub use fake::Fake;

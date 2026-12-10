@@ -15,7 +15,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use craft::font_catalog::Catalog;
-use craft_font_library::{Check, FaceFlags, FaceId, FileEntry, FileKey, Issue, ScannedFace, Snapshot, Stamp, Status, Wake, read_file};
+use craft_font_library::{Check, FaceFlags, FaceId, FileEntry, FileKey, Issue, ScannedFace, Snapshot, Stamp, Status, Wake, read_file, unpack};
 
 use crate::backend::{FileJob, OsError, OsFonts};
 use crate::conflicts::{Answer, Clash, Conflict, Conflicts, Finding, InstalledIndex, Places, choice, classify, version};
@@ -1645,11 +1645,15 @@ fn integrity(ledger: &Ledger, c: &mut Candidate, checked: &mut Vec<(String, Chec
     let data = std::fs::read(&c.entry.key.path).map_err(|e| format!("the file can't be read: {e}"))?;
     let sha256 = sha256_bytes(&data);
     let cached = ledger.check(&sha256).or_else(|| checked.iter().find(|(s, _)| *s == sha256).map(|(_, check)| check)).cloned();
-    let check = cached.unwrap_or_else(|| {
-        let check = craft_font_library::check(&data);
-        checked.push((sha256.clone(), check.clone()));
-        check
-    });
+    let check = match cached {
+        Some(check) => check,
+        None => {
+            // A web font is checked as the plain font it holds; one that can't be unpacked is damaged.
+            let check = unpack(data).map_or_else(|_| Check::Damaged(vec![Issue::Unreadable]), |font| craft_font_library::check(&font));
+            checked.push((sha256.clone(), check.clone()));
+            check
+        }
+    };
     c.sha256 = Some(sha256);
     Ok(check)
 }
