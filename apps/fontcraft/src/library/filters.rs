@@ -217,6 +217,10 @@ fn sources(library: &Library, words: &LibraryWords) -> Vec<(Source, Label)> {
     let roots: Vec<PathBuf> = library.marks().data().folders.iter().map(|f| f.path.clone()).collect();
     let labels = library.sources.folder_labels(&roots, words);
     let mut sources = vec![(Source::System, words.source_system.clone()), (Source::Store, words.source_store.clone())];
+    // With the computer's fonts left out of the library, choosing them would find nothing.
+    if !library.show_system {
+        sources.remove(0);
+    }
     sources.extend(roots.into_iter().zip(labels).map(|(path, label)| (Source::Folder(path), Label::from(label))));
     sources
 }

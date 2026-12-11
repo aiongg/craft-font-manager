@@ -14,6 +14,8 @@ pub const SETTINGS_ID: &str = "fontcraft";
 
 /// The size a library view's samples start at, in points.
 pub(crate) const SAMPLE_SIZE: f32 = 32.0;
+/// The sizes the font list draws its samples at, in points.
+pub(crate) const SAMPLE_SIZES: std::ops::RangeInclusive<f64> = 12.0..=120.0;
 
 /// The app's own settings, beside the library sections.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -341,6 +343,11 @@ pub struct LibraryView {
     pub filters: Filters,
     /// The filter column shows beside the families.
     pub filter_column: bool,
+    /// How far the wheel scrolls the families.
+    pub scroll_speed: ScrollSpeed,
+    /// Letters of the sample text a family lacks show as marked boxes, and its row counts them; off
+    /// leaves them to the interface fonts.
+    pub mark_missing: bool,
 }
 
 impl LibraryView {
@@ -430,6 +437,8 @@ impl Default for LibraryView {
             show_non_text: false,
             filters: Filters::default(),
             filter_column: true,
+            scroll_speed: ScrollSpeed::default(),
+            mark_missing: true,
         }
     }
 }
@@ -480,6 +489,30 @@ pub enum Layout {
     List,
     /// Families as tiles.
     Tiles,
+}
+
+/// How far the wheel scrolls the families, as `config.toml` spells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScrollSpeed {
+    /// Half the system's distance.
+    Slow,
+    /// The system's distance.
+    #[default]
+    Normal,
+    /// Twice the system's distance.
+    Fast,
+}
+
+impl ScrollSpeed {
+    /// The factor on the system's wheel distance.
+    pub fn factor(self) -> f32 {
+        match self {
+            ScrollSpeed::Slow => 0.5,
+            ScrollSpeed::Normal => 1.0,
+            ScrollSpeed::Fast => 2.0,
+        }
+    }
 }
 
 /// The order of the library's families, as `config.toml` spells it.

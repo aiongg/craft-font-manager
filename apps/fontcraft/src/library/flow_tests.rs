@@ -34,7 +34,7 @@ use super::activation::{Setup, Target};
 use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
-use crate::prefs::{DetailsTab, FeatureSample, Prefs, TestLayout, VariableSample};
+use crate::prefs::{DetailsTab, FeatureSample, Layout, Prefs, TestLayout, VariableSample};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -2324,9 +2324,11 @@ fn turning_on_hidden_fonts_in_settings_lists_the_fonts_of_a_dot_folder() {
     fx.settle();
     assert!(!listed(shared.borrow().as_ref().expect("open")), "a dot-folder is skipped by default");
 
-    open_settings_page(&mut fx, &shared, "Library");
-    let check = fx.by_label("Show hidden fonts").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
-    fx.click(&check).settle();
+    open_settings_page(&mut fx, &shared, "Font list");
+    let check =
+        fx.by_label("Don't show hidden fonts (name or file starts with a dot)").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
+    // The row is low on the page: pressed as assistive technology presses it, in view or not.
+    fx.access(craft::ui::testing::focus::AccessActionKind::Click, &check).settle();
     assert!(prefs.lock().get().library.show_hidden, "the choice is in the settings");
     let started = Instant::now();
     while !listed(shared.borrow().as_ref().expect("open")) && started.elapsed() < READ_WAIT {
@@ -2973,7 +2975,7 @@ fn turning_off_grouping_lists_each_style_of_a_family_by_name_and_turning_it_on_b
         library.selection = Selection::single(family(library, "Slider Test"));
     }
 
-    open_settings_page(&mut fx, &shared, "Library");
+    open_settings_page(&mut fx, &shared, "Font list");
     let check = fx.by_label("Group styles into families").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
     fx.click(&check).settle();
     assert!(!prefs.lock().get().library.group_families, "the choice is in the settings");
@@ -3306,4 +3308,28 @@ fn opening_and_closing_the_online_page_s_advanced_section_leaves_the_settings_ab
     toggle(&mut fx);
     assert!(section(&fx) < open, "the second click closes it");
     assert_eq!(rects(&fx), before, "and they stay there when it closes");
+}
+
+#[test]
+fn the_font_list_page_sets_the_list_s_view_and_turns_off_the_marks_of_missing_letters() {
+    let (fonts, ledger) = (temp_folder("font-list-page"), temp_folder("font-list-page-ledger"));
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    // Hack has no kana: its row counts the missing letter.
+    shared.borrow_mut().as_mut().expect("open").view.sample = "Hack あ".to_owned();
+    fx.settle();
+    let missing = |fx: &Fixture| seen(fx).iter().any(|text| text.starts_with("Missing "));
+    assert!(missing(&fx), "a font lacking a letter of the sample says so: {:?}", seen(&fx));
+
+    open_settings_page(&mut fx, &shared, "Font list");
+    let tiles = fx.by_label("Tiles").unwrap_or_else(|| panic!("the View choice offers Tiles: {:?}", seen(&fx)));
+    fx.click(&tiles).settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").view.layout, Layout::Tiles, "the font list shows tiles");
+
+    let check = fx.by_label("Mark letters a font doesn't have").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
+    fx.click(&check).settle();
+    assert!(!shared.borrow().as_ref().expect("open").view.mark_missing, "the marks are off");
+    shared.borrow_mut().as_mut().expect("open").activation_ui.settings.open = false;
+    fx.settle();
+    assert!(!missing(&fx), "no font's row counts missing letters: {:?}", seen(&fx));
 }

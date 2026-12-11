@@ -145,7 +145,7 @@ fn first_run(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 }
 
 /// The sample sizes the size slider offers, in points.
-pub(super) const SIZES: RangeInclusive<f64> = 12.0..=120.0;
+pub(super) const SIZES: RangeInclusive<f64> = crate::prefs::SAMPLE_SIZES;
 /// How far a zoom key or Zoom In and Zoom Out change the sample size, in points.
 pub(super) const SIZE_STEP: f64 = 4.0;
 /// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
@@ -330,11 +330,22 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         compared: &compared,
         spots: &spots,
     };
+    // The scroll speed setting scales the wheel over the families, for their grid alone.
+    let speed = view.scroll_speed.factor();
+    let room = ui.available_rect_before_wrap();
+    let scaled = speed != 1.0 && ui.rect_contains_pointer(room);
+    if scaled {
+        ui.input_mut(|input| input.smooth_scroll_delta *= speed);
+    }
     let mut out =
         grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| Some((families.family(at)?, families.fit(at)))) {
             Some((family, fit)) => card.tile(family, fit),
             None => Tile::new(Label::Empty),
         });
+    if scaled {
+        // What the grid didn't take goes on as the wheel gave it.
+        ui.input_mut(|input| input.smooth_scroll_delta /= speed);
+    }
     cards::follow_mark_press(ui.ctx(), library, spots, &mut out.response, unpicked);
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {

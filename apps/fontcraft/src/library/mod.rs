@@ -768,6 +768,10 @@ impl Library {
             return;
         }
         self.show_system = show;
+        // The filter column no longer offers the computer's fonts, so a filter on them goes too.
+        if !show {
+            self.view.filters.sources.retain(|source| source != crate::prefs::SOURCE_SYSTEM);
+        }
         if let Some(files) = &self.installed_files {
             self.service.set_installed(self.shown_installed(files));
         }
