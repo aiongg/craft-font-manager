@@ -29,7 +29,7 @@ craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "39c
 eframe = { version = "0.37", default-features = false }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 # The version egui's text engine shapes with, so a feature sample shows what the window draws.
-harfrust = "0.12"
+harfrust = "0.13"
 log = "0.4"
 notify = "9"
 postcard = { version = "1.1", features = ["use-std"] }
