@@ -38,6 +38,9 @@ use crate::library::{Action, Library};
 use crate::prefs::GLYPH_SIZES;
 use crate::words::LibraryWords;
 
+/// A block's heading and the half-open range of cells it covers.
+type Run<'a> = (&'a str, usize, usize);
+
 /// The first of the panel's categories, the whole font.
 const ENTIRE_FONT: &str = CATEGORIES[0];
 /// The side of the card's glyph, and the width from which the card's facts sit beside it.
@@ -184,7 +187,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
         glyphs.selection = Selection::default();
     }
     // The cells shown, and their runs counted from the first of them.
-    let (shown_cells, shown_runs): (&[GlyphCell], Cow<[(&str, usize, usize)]>) = match chosen {
+    let (shown_cells, shown_runs): (&[GlyphCell], Cow<[Run]>) = match chosen {
         Some((block, start, count)) => (&all[start..start + count], Cow::Owned(vec![(block, 0, count)])),
         None => (all, Cow::Borrowed(&listed.runs)),
     };
