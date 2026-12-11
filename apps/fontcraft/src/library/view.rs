@@ -10,19 +10,20 @@ use std::sync::Arc;
 use craft::behavior::{DisplayOrder, ItemSource};
 use craft::egui::{Id, Ui};
 use craft::font_manager::Tab;
-use craft::theme::variant::Tone;
-use craft::ui::buttons::Link;
+use craft::theme::variant::{Emphasis, Tone, Variant};
+use craft::ui::buttons::{Button, Link};
 use craft::ui::contract::{
-    Bind, CollectionEvent, Gap, LeadSource, ListDrag, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction,
-    announce,
+    Bind, CollectionEvent, Gap, LeadSource, ListDrag, Politeness, Props as _, RowAlign, Show as _, ShowCollection as _, ShowContainer as _,
+    SpaceAction, announce,
 };
+use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::notices::{Notice, NoticeAction, NoticeLayout};
 use craft::ui::popover::DropVeil;
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusTarget};
-use craft::ui::style::StyleCx;
+use craft::ui::style::{StyleCx, TypeRole};
 use craft::ui::tile_grid::{CaptionPlace, CardMark, CardText, ColumnRule, GridZoom, PictureEdge, Tile, TileGrid, TilePartEvent, TileZoom};
 use craft_font_library::traits::{
     TAG_BIG_X_HEIGHT, TAG_BLACKLETTER, TAG_COLOUR, TAG_CONDENSED, TAG_DECORATIVE, TAG_HANDWRITTEN, TAG_HEAVY, TAG_HIGH_CONTRAST, TAG_ITALIC,
@@ -505,45 +506,83 @@ fn centred(ui: &mut Ui, notice: Notice<'_>) {
     }
 }
 
-/// The collections, tags, smart filters and folders whose names hold the search, as links that
-/// open them over the families. Opening one clears the search.
+/// A place the search found: its name, the families it holds, what it is, and its view.
+struct Found {
+    name: String,
+    count: u32,
+    kind: usize,
+    view: View,
+}
+
+/// The collections, tags, smart filters and folders whose names hold the search, over the
+/// families: a muted heading for each kind, then a button for each place with its family count,
+/// which opens the place and clears the search. Off when the search options turn it off.
 fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
-    if library.search.trim().is_empty() {
+    if library.search.trim().is_empty() || !library.view.search_places {
         return;
     }
     let items = library.query.sidebar_matches(&library.marks, &library.search).to_vec();
+    if items.is_empty() {
+        return;
+    }
+    let counts = library.query_counts();
     let data = library.marks.data();
     let roots: Vec<PathBuf> = data.folders.iter().map(|f| f.path.clone()).collect();
     let labels = library.sources.folder_labels(&roots, words);
-    let named = |template: &craft::ui::runtime::env::WordTemplate, name: &str| template.fill(&[("name", name)]);
-    let links: Vec<(String, View)> = items
+    let mark = |id: &MarkId| counts.marks.get(id).copied().unwrap_or(0);
+    // The kinds in sidebar order, each with its heading and the word its tooltip names a place with.
+    let kinds = [
+        (&words.collections, &words.match_collection),
+        (&words.tags, &words.match_tag),
+        (&words.smart_filters, &words.match_smart_filter),
+        (&words.folders, &words.match_folder),
+    ];
+    let found: Vec<Found> = items
         .iter()
         .filter_map(|item| match item {
-            SidebarItem::Collection(id) => {
-                data.collections.iter().find(|c| c.id == *id).map(|c| (named(&words.match_collection, &c.name), View::Collection(*id)))
+            SidebarItem::Collection(id) => data.collections.iter().find(|c| c.id == *id).map(|c| Found {
+                name: c.name.clone(),
+                count: mark(id),
+                kind: 0,
+                view: View::Collection(*id),
+            }),
+            SidebarItem::Tag(id) => {
+                data.tags.iter().find(|t| t.id == *id).map(|t| Found { name: t.name.clone(), count: mark(id), kind: 1, view: View::Tag(*id) })
             }
-            SidebarItem::Tag(id) => data.tags.iter().find(|t| t.id == *id).map(|t| (named(&words.match_tag, &t.name), View::Tag(*id))),
-            SidebarItem::SmartFilter(id) => {
-                data.smart_filters.iter().find(|f| f.id == *id).map(|f| (named(&words.match_smart_filter, &f.name), View::SmartFilter(*id)))
-            }
-            SidebarItem::Folder(id) => data
-                .folders
-                .iter()
-                .zip(&labels)
-                .find(|(f, _)| f.id == *id)
-                .map(|(f, label)| (named(&words.match_folder, label), View::Folder(f.path.clone()))),
+            SidebarItem::SmartFilter(id) => data.smart_filters.iter().find(|f| f.id == *id).map(|f| Found {
+                name: f.name.clone(),
+                count: mark(id),
+                kind: 2,
+                view: View::SmartFilter(*id),
+            }),
+            SidebarItem::Folder(id) => data.folders.iter().zip(&labels).find(|(f, _)| f.id == *id).map(|(f, label)| Found {
+                name: label.clone(),
+                count: counts.folders.get(&f.path).copied().unwrap_or(0),
+                kind: 3,
+                view: View::Folder(f.path.clone()),
+            }),
         })
-        .take(MOST_MATCHES)
         .collect();
-    if links.is_empty() {
-        return;
-    }
+    let env = Env::of(ui);
+    let format = env.format();
     let mut picked = None;
-    Row::new().label(words.sidebar_matches.clone()).gap(Gap::Item).show(ui, |ui, _| {
-        for (label, view) in &links {
-            if Link::new(label.clone()).show(ui).clicked() {
-                picked = Some(view.clone());
+    Row::new().label(words.sidebar_matches.clone()).gap(Gap::Section).wrap(true).show(ui, |ui, _| {
+        for (kind, (heading, tip)) in kinds.iter().enumerate() {
+            let places: Vec<&Found> = found.iter().filter(|place| place.kind == kind).take(MOST_MATCHES).collect();
+            if places.is_empty() {
+                continue;
             }
+            Row::new().label((*heading).clone()).gap(Gap::Item).align(RowAlign::Center).show(ui, |ui, _| {
+                Text::new((*heading).clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
+                for place in &places {
+                    let label = words.match_place.fill(&[("name", place.name.as_str()), ("count", format.integer(u64::from(place.count)).as_str())]);
+                    let button =
+                        Button::new(label).variant(Variant::look(Emphasis::Soft, Tone::Neutral)).tooltip(tip.fill(&[("name", place.name.as_str())]));
+                    if button.show(ui).clicked() {
+                        picked = Some(place.view.clone());
+                    }
+                }
+            });
         }
     });
     if let Some(view) = picked {

@@ -341,6 +341,9 @@ pub struct LibraryView {
     pub filters: Filters,
     /// The filter column shows beside the families.
     pub filter_column: bool,
+    /// The search also lists the collections, tags, smart filters and folders whose names it finds,
+    /// over the families.
+    pub search_places: bool,
 }
 
 impl LibraryView {
@@ -430,6 +433,7 @@ impl Default for LibraryView {
             show_non_text: false,
             filters: Filters::default(),
             filter_column: true,
+            search_places: true,
         }
     }
 }
@@ -489,6 +493,8 @@ pub enum SortBy {
     /// By family name.
     #[default]
     Name,
+    /// By family name, from Z to A.
+    NameDescending,
     /// The newest first.
     RecentlyAdded,
     /// The most styles first.
@@ -523,6 +529,7 @@ impl From<SortBy> for Sort {
     fn from(sort: SortBy) -> Sort {
         match sort {
             SortBy::Name => Sort::Name,
+            SortBy::NameDescending => Sort::NameDescending,
             SortBy::RecentlyAdded => Sort::RecentlyAdded,
             SortBy::Styles => Sort::Styles,
         }

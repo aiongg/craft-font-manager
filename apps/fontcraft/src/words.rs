@@ -85,9 +85,10 @@ craft::ui::words! {
         search: "fontLibrary.search" = "Search";
         search_hint: "fontLibrary.searchHint" = "Search the library";
         sort: "fontLibrary.sort" = "Sort";
-        sort_name: "fontLibrary.sortName" = "Name";
-        sort_recent: "fontLibrary.sortRecent" = "Recently Added";
-        sort_styles: "fontLibrary.sortStyles" = "Number of Styles";
+        sort_name: "fontLibrary.sortName" = "Name A–Z";
+        sort_name_descending: "fontLibrary.sortNameDescending" = "Name Z–A";
+        sort_recent: "fontLibrary.sortRecent" = "Recently added";
+        sort_styles: "fontLibrary.sortStyles" = "Most styles";
         smart_new: "fontLibrary.smartNew" = "New Smart Filter…";
         smart_menu: "fontLibrary.smartMenu" = "Smart filter";
         smart_edit: "fontLibrary.smartEdit" = "Edit…";
@@ -230,6 +231,10 @@ craft::ui::words! {
         favourite_family: template "fontLibrary.favouriteFamily" = "Add {family} to Favourites";
         unfavourite_family: template "fontLibrary.unfavouriteFamily" = "Remove {family} from Favourites";
         sidebar_matches: "fontLibrary.sidebarMatches" = "Matching places";
+        search_also_finds: "fontLibrary.searchAlsoFinds" = "Search also finds";
+        search_places: "fontLibrary.searchPlaces" = "Collections, tags and folders";
+        /// `{name}` a collection, tag, smart filter or folder the search found, `{count}` how many families it holds.
+        match_place: template "fontLibrary.matchPlace" = "{name} {count}";
         match_collection: template "fontLibrary.matchCollection" = "Collection: {name}";
         match_tag: template "fontLibrary.matchTag" = "Tag: {name}";
         match_smart_filter: template "fontLibrary.matchSmartFilter" = "Smart filter: {name}";
