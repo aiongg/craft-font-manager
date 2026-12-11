@@ -55,7 +55,7 @@ use craft_font_library::{
 
 use craft::ui::dialog::{DialogHost, DialogResult, StandardPrompt};
 use craft::ui::patterns::form_dialogs::{AboutInfo, Credits, HostedAbout};
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Label, RootEnv, WheelSpeed};
 
 use crate::prefs::{self, DataPlace, Filters, LibraryView, Prefs};
 use crate::words::LibraryWords;
@@ -192,6 +192,9 @@ pub struct Library {
     pub(crate) selection: Selection<FamilyKey>,
     /// How many families the body shows and how many of them are selected, for the status bar.
     pub(crate) shown: (usize, usize),
+    /// The last frame in which the pointer was over the families, uncovered, for the scroll speed
+    /// setting ([`Library::wheel_root`]).
+    pub(crate) pointer_over_families: Option<u64>,
     /// How many symbol, maths and emoji families the view hides, for the status bar.
     pub(crate) hidden: usize,
     /// The filters last shown, so a change to them says how many families show.
@@ -304,10 +307,13 @@ impl Library {
         let wake = ctx.clone();
         // The worker sees the library's own files alone, so it never touches an installed font.
         let activation = activation::Activation::start(setup, service.library_snapshot(), Arc::new(move || wake.request_repaint()));
-        let (view, compare) = {
+        let (mut view, compare) = {
             let settings = settings.lock();
             (settings.get().library_view.clone(), compare::State::from_prefs(&settings.get().compare))
         };
+        if !read.show_system {
+            view.filters.drop_system();
+        }
         let faces = faces::FaceLoader::default();
         let wake = ctx.clone();
         let facts = facts_cache::FactsCache::new(faces.clone(), Arc::new(move || wake.request_repaint()));
@@ -326,6 +332,7 @@ impl Library {
             search: String::new(),
             selection: Selection::default(),
             shown: (0, 0),
+            pointer_over_families: None,
             hidden: 0,
             announced: None,
             show_unfit: false,
@@ -768,9 +775,26 @@ impl Library {
             return;
         }
         self.show_system = show;
+        if !show {
+            self.view.filters.drop_system();
+        }
         if let Some(files) = &self.installed_files {
             self.service.set_installed(self.shown_installed(files));
         }
+    }
+
+    /// `root` with the scroll speed setting on its wheel speed while the pointer rests over the
+    /// families, for the frame about to start. The wheel service reads the wheel as the frame's
+    /// input brings it, so the speed is set before the frame, from where the pointer was in the
+    /// last one.
+    pub(crate) fn wheel_root(&self, ctx: &Context, root: RootEnv) -> RootEnv {
+        let factor = self.view.scroll_speed.factor();
+        let over = self.pointer_over_families.is_some_and(|frame| frame + 1 >= ctx.cumulative_frame_nr());
+        if factor == 1.0 || !over {
+            return root;
+        }
+        let speed = root.wheel;
+        root.wheel_speed(WheelSpeed::new(speed.line * factor, speed.point * factor))
     }
 
     /// The installed `files` the library lists: the system's only while they show.

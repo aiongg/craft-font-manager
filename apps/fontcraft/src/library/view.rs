@@ -146,7 +146,7 @@ fn first_run(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
 }
 
 /// The sample sizes the size slider offers, in points.
-pub(super) const SIZES: RangeInclusive<f64> = 12.0..=120.0;
+pub(super) const SIZES: RangeInclusive<f64> = crate::prefs::SAMPLE_SIZES;
 /// How far a zoom key or Zoom In and Zoom Out change the sample size, in points.
 pub(super) const SIZE_STEP: f64 = 4.0;
 /// The grid's zoom: the sample size as a factor of the default size, so the zoom keys and the
@@ -336,6 +336,9 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             Some((family, fit)) => card.tile(family, fit),
             None => Tile::new(Label::Empty),
         });
+    if out.response.response.contains_pointer() {
+        library.pointer_over_families = Some(ui.ctx().cumulative_frame_nr());
+    }
     cards::follow_mark_press(ui.ctx(), library, spots, &mut out.response, unpicked);
     let counts = (families.len(), library.selection.items.len());
     if library.shown != counts {

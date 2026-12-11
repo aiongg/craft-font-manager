@@ -14,7 +14,7 @@ use craft::theme::variant::Tone;
 use craft::theme_store::SelectionChange;
 use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, FieldLayout, Gap, Props as _, SaveKey, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, FieldLayout, Gap, Props as _, SaveKey, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::{Field, Help};
 use craft::ui::layout_components::{Row, Stack};
@@ -23,7 +23,7 @@ use craft::ui::patterns::preferences::{
     GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
     RowKind, RowSpec,
 };
-use craft::ui::runtime::env::{Env, Label, system_appearance};
+use craft::ui::runtime::env::{Env, Label, UnitKind, system_appearance};
 use craft::ui::sections::Section;
 use craft::ui::text::TextField;
 
@@ -31,7 +31,7 @@ use craft_font_library::MarkId;
 
 use crate::library::{Action, Library};
 use crate::look::SuiteLook;
-use crate::prefs::Prefs;
+use crate::prefs::{Layout, Prefs, SAMPLE_SIZES as SIZES, SampleAlign, ScrollSpeed};
 use crate::startup::StartupPage;
 use crate::words::LibraryWords;
 
@@ -166,6 +166,12 @@ struct LibraryPage {
     show_system: bool,
     show_non_text: bool,
     group_families: bool,
+    /// The font list's view, as its own buttons last left it.
+    layout: Layout,
+    align: SampleAlign,
+    size: f32,
+    scroll_speed: ScrollSpeed,
+    mark_missing: bool,
     /// The user data is read-only, so folders can't be added or removed.
     read_only: bool,
 }
@@ -181,6 +187,11 @@ impl LibraryPage {
             show_system: saved.show_system,
             show_non_text: library.view.show_non_text,
             group_families: saved.group_families,
+            layout: library.view.layout,
+            align: library.view.align,
+            size: library.view.size,
+            scroll_speed: library.view.scroll_speed,
+            mark_missing: library.view.mark_missing,
             read_only: library.marks().read_only().is_some(),
         }
     }
@@ -196,6 +207,11 @@ enum LibraryAsk {
     ShowSystem(bool),
     ShowNonText(bool),
     GroupFamilies(bool),
+    Layout(Layout),
+    Align(SampleAlign),
+    Size(f32),
+    ScrollSpeed(ScrollSpeed),
+    MarkMissing(bool),
 }
 
 impl LibraryAsk {
@@ -209,6 +225,11 @@ impl LibraryAsk {
             LibraryAsk::ShowSystem(on) => library.set_show_system(on),
             LibraryAsk::ShowNonText(on) => library.view.show_non_text = on,
             LibraryAsk::GroupFamilies(on) => library.set_group_families(on),
+            LibraryAsk::Layout(layout) => library.view.layout = layout,
+            LibraryAsk::Align(align) => library.view.align = align,
+            LibraryAsk::Size(size) => library.view.size = size,
+            LibraryAsk::ScrollSpeed(speed) => library.view.scroll_speed = speed,
+            LibraryAsk::MarkMissing(on) => library.view.mark_missing = on,
         }
     }
 }
@@ -230,6 +251,145 @@ struct Pages<'a> {
     startup: &'a mut StartupPage,
 }
 
+/// The font list's alignments by their settings ids, in the alignment menu's order.
+const ALIGNS: [(&str, SampleAlign); 6] = [
+    ("start", SampleAlign::Start),
+    ("centre", SampleAlign::Centre),
+    ("end", SampleAlign::End),
+    ("justify-start", SampleAlign::JustifyStart),
+    ("justify-centre", SampleAlign::JustifyCentre),
+    ("justify-end", SampleAlign::JustifyEnd),
+];
+
+/// The font list's scroll speeds by their settings ids.
+const SPEEDS: [(&str, ScrollSpeed); 3] = [("slow", ScrollSpeed::Slow), ("normal", ScrollSpeed::Normal), ("fast", ScrollSpeed::Fast)];
+
+/// The id of the entry of `options` whose value is `value`, else the first.
+fn id_of<T: PartialEq + Copy>(options: &[(&'static str, T)], value: T) -> &'static str {
+    options.iter().find(|(_, have)| *have == value).map_or(options[0].0, |(id, _)| id)
+}
+
+/// The value of the entry of `options` with `id`.
+fn value_of<T: Copy>(options: &[(&'static str, T)], id: &str) -> Option<T> {
+    options.iter().find(|(have, _)| *have == id).map(|(_, value)| *value)
+}
+
+impl Pages<'_> {
+    /// The Font list page: the font list's view, alignment, preview size and scroll speed, which its
+    /// own buttons change too, then whether styles group into families, whether missing letters are
+    /// marked, and which of the computer's fonts show.
+    fn font_list_page(&self) -> PageSpec<'_> {
+        let (words, list) = (self.words, &self.library);
+        let layouts = vec![Entry::new("list", words.layout_list.clone()), Entry::new("tiles", words.layout_tiles.clone())];
+        let aligns = [
+            &words.align_start,
+            &words.align_centre,
+            &words.align_end,
+            &words.align_justify_start,
+            &words.align_justify_centre,
+            &words.align_justify_end,
+        ];
+        let aligns = ALIGNS.iter().zip(aligns).map(|((id, _), word)| Entry::new(*id, word.clone())).collect();
+        let speeds = [&words.scroll_slow, &words.scroll_normal, &words.scroll_fast];
+        let speeds = SPEEDS.iter().zip(speeds).map(|((id, _), word)| Entry::new(*id, word.clone())).collect();
+        let layout = if list.layout == Layout::Tiles { "tiles" } else { "list" };
+        PageSpec::new(
+            "font_list",
+            words.font_list_page.as_str(),
+            vec![
+                RowSpec::new("font_list.layout", words.font_list_view.as_str(), RowKind::choice(layout, layouts))
+                    .pills(true)
+                    .keywords("list tiles grid"),
+            ],
+        )
+        .group(GroupSpec::new(
+            Some(words.font_list_alignment.as_str()),
+            vec![
+                RowSpec::new("font_list.align", words.font_list_alignment.as_str(), RowKind::choice(id_of(&ALIGNS, list.align), aligns))
+                    .pills(false)
+                    .keywords("left centre center right justify"),
+            ],
+        ))
+        .group(GroupSpec::new(
+            Some(words.font_list_size.as_str()),
+            vec![
+                RowSpec::new(
+                    "font_list.size",
+                    words.font_list_size.as_str(),
+                    RowKind::float(f64::from(list.size), SIZES, 1).counting(UnitKind::Points),
+                )
+                .help(words.font_list_defaults_help.as_str())
+                .keywords("sample size zoom"),
+            ],
+        ))
+        .group(GroupSpec::new(
+            Some(words.font_list_scrolling.as_str()),
+            vec![
+                RowSpec::new("font_list.scroll", words.font_list_scroll_speed.as_str(), RowKind::choice(id_of(&SPEEDS, list.scroll_speed), speeds))
+                    .pills(true)
+                    .keywords("wheel mouse"),
+            ],
+        ))
+        .group(GroupSpec::new(
+            Some(words.font_list_families.as_str()),
+            vec![
+                RowSpec::new("library.group", words.library_group_families.as_str(), RowKind::Bool(list.group_families))
+                    .help(words.library_group_families_help.as_str())
+                    .keywords("styles families"),
+            ],
+        ))
+        .group(GroupSpec::new(
+            Some(words.font_list_missing.as_str()),
+            vec![
+                RowSpec::new("font_list.missing", words.mark_missing.as_str(), RowKind::Bool(list.mark_missing))
+                    .help(words.mark_missing_help.as_str())
+                    .keywords("missing characters box coverage"),
+            ],
+        ))
+        .group(GroupSpec::new(
+            Some(words.font_list_system.as_str()),
+            vec![
+                RowSpec::new("library.system", words.library_show_system.as_str(), RowKind::Bool(list.show_system))
+                    .help(words.library_show_system_help.as_str())
+                    .keywords("system installed"),
+            ],
+        ))
+        .resettable(false)
+    }
+
+    /// Takes a change of the Font list page's view, alignment, size or scroll speed; false for any
+    /// other row.
+    fn set_font_list(&mut self, key: &str, value: &PrefValue) -> bool {
+        let list = &mut self.library;
+        let ask = match (key, value) {
+            ("font_list.layout", PrefValue::Choice(id)) => {
+                list.layout = if id == "tiles" { Layout::Tiles } else { Layout::List };
+                LibraryAsk::Layout(list.layout)
+            }
+            ("font_list.align", PrefValue::Choice(id)) => {
+                let Some(align) = value_of(&ALIGNS, id) else { return true };
+                list.align = align;
+                LibraryAsk::Align(align)
+            }
+            ("font_list.scroll", PrefValue::Choice(id)) => {
+                let Some(speed) = value_of(&SPEEDS, id) else { return true };
+                list.scroll_speed = speed;
+                LibraryAsk::ScrollSpeed(speed)
+            }
+            ("font_list.size", PrefValue::Float(size)) => {
+                if !size.is_finite() {
+                    return true;
+                }
+                list.size = size.clamp(*SIZES.start(), *SIZES.end()) as f32;
+                LibraryAsk::Size(list.size)
+            }
+            _ => return false,
+        };
+        self.asks.push(ask);
+        true
+    }
+}
+
 impl PreferencesModel for Pages<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
         let words = self.words;
@@ -243,15 +403,10 @@ impl PreferencesModel for Pages<'_> {
             RowSpec::new("library.hidden", words.library_show_hidden.as_str(), RowKind::Bool(self.library.show_hidden))
                 .help(words.library_show_hidden_help.as_str())
                 .keywords("dot"),
-            RowSpec::new("library.system", words.library_show_system.as_str(), RowKind::Bool(self.library.show_system))
-                .help(words.library_show_system_help.as_str())
-                .keywords("system installed"),
             RowSpec::new("library.non_text", words.library_show_non_text.as_str(), RowKind::Bool(self.library.show_non_text))
                 .help(words.library_show_non_text_help.as_str()),
-            RowSpec::new("library.group", words.library_group_families.as_str(), RowKind::Bool(self.library.group_families))
-                .help(words.library_group_families_help.as_str())
-                .keywords("styles families"),
         ];
+        let font_list = self.font_list_page();
         let activation = vec![
             RowSpec::new("activation.about", words.act_page.as_str(), RowKind::CustomRows),
             RowSpec::new("activation.quit", words.act_quit.as_str(), RowKind::Bool(self.quit)),
@@ -266,6 +421,7 @@ impl PreferencesModel for Pages<'_> {
         let advanced = vec![RowSpec::new("online.server", words.online_server.as_str(), RowKind::CustomRows).keywords("advanced address url mirror")];
         vec![
             PageSpec::new("appearance", words.appearance_page.as_str(), appearance).resettable(false),
+            font_list,
             PageSpec::new("library", words.library.as_str(), library).resettable(false),
             PageSpec::new("activation", words.act_page.as_str(), activation).resettable(false),
             PageSpec::new("online", words.online.as_str(), online).group(GroupSpec::new(None, advanced)).resettable(false),
@@ -277,8 +433,16 @@ impl PreferencesModel for Pages<'_> {
         if self.startup.set(key, &value) {
             return;
         }
+        if self.set_font_list(key, &value) {
+            return;
+        }
         let PrefValue::Bool(on) = value else { return };
         let result = match key {
+            "font_list.missing" => {
+                self.library.mark_missing = on;
+                self.asks.push(LibraryAsk::MarkMissing(on));
+                return;
+            }
             "activation.quit" => {
                 self.quit = on;
                 self.settings.lock().update(|prefs| prefs.activation.deactivate_on_quit = on);

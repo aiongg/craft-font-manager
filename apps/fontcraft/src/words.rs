@@ -1014,6 +1014,21 @@ craft::ui::words! {
         // styles while each style is its own entry.
         library_group_families: "fontLibrary.libraryGroupFamilies" = "Group styles into families";
         library_group_families_help: "fontLibrary.libraryGroupFamiliesHelp" = "Off lists each style on its own, named by family and style.";
+        font_list_page: "fontLibrary.fontListPage" = "Font list";
+        font_list_view: "fontLibrary.fontListView" = "View";
+        font_list_alignment: "fontLibrary.fontListAlignment" = "Text alignment";
+        font_list_size: "fontLibrary.fontListSize" = "Preview size";
+        font_list_scrolling: "fontLibrary.fontListScrolling" = "Scrolling";
+        font_list_scroll_speed: "fontLibrary.fontListScrollSpeed" = "Font list scroll speed";
+        scroll_slow: "fontLibrary.scrollSlow" = "Slow";
+        scroll_normal: "fontLibrary.scrollNormal" = "Normal";
+        scroll_fast: "fontLibrary.scrollFast" = "Fast";
+        font_list_defaults_help: "fontLibrary.fontListDefaultsHelp" = "The buttons over the font list change these too.";
+        font_list_families: "fontLibrary.fontListFamilies" = "Families";
+        font_list_missing: "fontLibrary.fontListMissing" = "Missing letters";
+        mark_missing: "fontLibrary.markMissing" = "Mark letters a font doesn't have";
+        mark_missing_help: "fontLibrary.markMissingHelp" = "When your sample text has letters a font lacks, they show as a crossed box and the font's row says how many are missing. Off draws them in another font, with no mark.";
+        font_list_system: "fontLibrary.fontListSystem" = "System fonts";
         shown_styles: count "fontLibrary.shownStyles" = "{n} style" | "{n} styles";
         // Task f-caches: Fonts › Clean Font Caches….
         caches_title: "fontLibrary.cachesTitle" = "Clean Font Caches";

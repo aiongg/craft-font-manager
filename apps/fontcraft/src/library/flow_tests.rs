@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use craft::behavior::press::MULTI_CLICK_TIME;
 use craft::behavior::{DisplayOrder as _, Selection};
-use craft::egui::{Key, Modifiers, vec2};
+use craft::egui::{Key, Modifiers, Rect, vec2};
 use craft::font_manager::store::{Installer, NoStore, SuiteStore};
 use craft::font_manager::{Catalog, FontEnv};
 use craft::font_store::Network;
@@ -19,7 +19,7 @@ use craft::settings::{Location, SettingsStore, SharedSettings};
 use craft::ui::contract::{CommandSet as _, Role};
 use craft::ui::runtime::commands::{CommandState, FireSource};
 use craft::ui::runtime::egui::access::NodeKey;
-use craft::ui::runtime::env::{Env, WindowKey};
+use craft::ui::runtime::env::{Env, RootEnv, WindowKey};
 use craft::ui::runtime::frame;
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::shell::{AppShell, WindowDialogs};
@@ -34,7 +34,7 @@ use super::activation::{Setup, Target};
 use super::commands::{Commands, LibraryCommand};
 use super::marks_ui::{Edit, Mark, Request};
 use super::{Action, Library, Place, Problem, compare, details, layout, sidebar, view};
-use crate::prefs::{DetailsTab, FeatureSample, Prefs, TestLayout, VariableSample};
+use crate::prefs::{DetailsTab, FeatureSample, Layout, Prefs, ScrollSpeed, TestLayout, VariableSample};
 use crate::words::LibraryWords;
 
 /// How long the library service may take to read the folder, and the activation worker to
@@ -2970,7 +2970,7 @@ fn turning_off_grouping_lists_each_style_of_a_family_by_name_and_turning_it_on_b
         library.selection = Selection::single(family(library, "Slider Test"));
     }
 
-    open_settings_page(&mut fx, &shared, "Library");
+    open_settings_page(&mut fx, &shared, "Font list");
     let check = fx.by_label("Group styles into families").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
     fx.click(&check).settle();
     assert!(!prefs.lock().get().library.group_families, "the choice is in the settings");
@@ -3354,4 +3354,70 @@ fn a_search_shows_the_collections_and_subfolders_it_finds_by_kind_with_their_cou
     }
     fx.settle();
     assert!(fx.by_label("Poster 1").is_none(), "with the option off the search lists no places");
+}
+
+#[test]
+fn the_font_list_page_sets_the_list_s_view_and_turns_off_the_marks_of_missing_letters() {
+    let (fonts, ledger) = (temp_folder("font-list-page"), temp_folder("font-list-page-ledger"));
+    let prefs = settings();
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs.clone());
+    // Hack has no kana: its row counts the missing letter.
+    shared.borrow_mut().as_mut().expect("open").view.sample = "Hack あ".to_owned();
+    fx.settle();
+    let missing = |fx: &Fixture| seen(fx).iter().any(|text| text.starts_with("Missing "));
+    assert!(missing(&fx), "a font lacking a letter of the sample says so: {:?}", seen(&fx));
+
+    open_settings_page(&mut fx, &shared, "Font list");
+    let tiles = fx.by_label("Tiles").unwrap_or_else(|| panic!("the View choice offers Tiles: {:?}", seen(&fx)));
+    fx.click(&tiles).settle();
+    assert_eq!(shared.borrow().as_ref().expect("open").view.layout, Layout::Tiles, "the font list shows tiles");
+
+    let check = fx.by_label("Mark letters a font doesn't have").unwrap_or_else(|| panic!("the setting is named: {:?}", seen(&fx)));
+    fx.click(&check).settle();
+    assert!(!shared.borrow().as_ref().expect("open").view.mark_missing, "the marks are off");
+    shared.borrow_mut().as_mut().expect("open").activation_ui.settings.open = false;
+    fx.settle();
+    assert!(!missing(&fx), "no font's row counts missing letters: {:?}", seen(&fx));
+}
+
+#[test]
+fn a_wheel_notch_over_the_font_list_scrolls_further_at_fast_than_at_slow() {
+    let (fonts, ledger) = (temp_folder("scroll-speed"), temp_folder("scroll-speed-ledger"));
+    std::fs::write(fonts.0.join("SliderTest-Variable.ttf"), include_bytes!("testdata/SliderTest-Variable.ttf")).expect("a font is written");
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.view.layout = Layout::List;
+        library.view.size = 120.0;
+    }
+    // Three rows of large samples in a low window: the list has room to scroll.
+    fx.room(vec2(1120.0, 420.0)).settle();
+    // Where each family's name is painted in the list.
+    let names = |fx: &Fixture, list: Rect| -> Vec<(String, f32)> {
+        let families = ["Hack", "Slider Test", "Ubuntu"];
+        fx.texts()
+            .iter()
+            .filter(|text| families.contains(&text.text.as_str()) && list.contains(text.rect.center()))
+            .map(|text| (text.text.clone(), text.rect.top()))
+            .collect()
+    };
+    let mut notch = |speed: ScrollSpeed| {
+        shared.borrow_mut().as_mut().expect("open").view.scroll_speed = speed;
+        let list = fx.by_label("Font families").unwrap_or_else(|| panic!("the font list: {:?}", seen(&fx))).rect;
+        fx.root(RootEnv::default());
+        fx.frame(vec![pointer::moved(list.center()), pointer::wheel_lines(50.0)]).settle();
+        let before = names(&fx, list);
+        // The speed is set before the frame, from where the pointer rested in the last one, as the app sets it.
+        let root = shared.borrow().as_ref().expect("open").wheel_root(fx.ctx(), RootEnv::default());
+        fx.root(root);
+        fx.frame(vec![pointer::wheel_lines(-1.0)]).settle();
+        let after = names(&fx, list);
+        let moved = before.iter().find_map(|(name, top)| after.iter().find(|(seen, _)| seen == name).map(|(_, now)| top - now));
+        moved.unwrap_or_else(|| panic!("a family's name shows before and after the notch: {before:?} {after:?}"))
+    };
+    let slow = notch(ScrollSpeed::Slow);
+    let fast = notch(ScrollSpeed::Fast);
+    assert!(slow > 0.0, "a notch scrolls the list at Slow: {slow}");
+    assert!(fast > slow, "a notch at Fast goes further than at Slow: {fast} against {slow}");
 }
