@@ -24,6 +24,7 @@ use craft::ui::style::{StyleColor, StyleCx};
 use craft_font_library::{FaceId, FamilyKey, MarkId, MarksError, MarksStore, Snapshot, View};
 
 use super::activation::Target;
+use super::colour_tiles::colour_tiles;
 use super::commands::LibraryCommand;
 use super::sidebar::{Head, Row};
 use super::view::Families;
@@ -322,22 +323,24 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
             let colours = palette(ui.ctx());
             let env = Env::of(ui);
             let format = env.format();
-            Menu::context(words.mark_menu.clone(), response).show(ui, |ui, _| {
+            let colours: Vec<StyleColor> = colours.into_iter().map(|(_, colour)| colour).collect();
+            Menu::context(words.mark_menu.clone(), response).show(ui, |ui, menu| {
                 super::sidebar::activation_items(ui, library, words, Target::View(mark.view()));
                 Divider::horizontal().show(ui);
                 if item(words.rename.clone(), off, words).show(ui).ran {
                     request_rename(ui.ctx(), sidebar_list(), row);
                 }
                 if let Mark::Collection(id) = mark {
+                    // One row of tiles, the chosen one outlined; each is read by its colour's name.
+                    let mut picked = None;
                     Menu::submenu_row(ui, words.colour.clone(), |ui, _| {
-                        for (at, (_, colour)) in colours.iter().enumerate() {
-                            let name = words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))]);
-                            let swatch = IconSpec::svg(IconId::new("circle_filled")).color(*colour);
-                            if item(name, off, words).icon(swatch).radio_mark(current == Some(at as u8)).show(ui).ran {
-                                asks.push(Request::Recolour(id, at as u8));
-                            }
-                        }
+                        let name_of = |at: usize| words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))]);
+                        picked = colour_tiles(ui, words.colour.clone(), &colours, current.unwrap_or(0), !off, name_of);
                     });
+                    if let Some(at) = picked {
+                        asks.push(Request::Recolour(id, at));
+                        menu.request_close();
+                    }
                 }
                 if let Mark::Collection(id) = mark {
                     export_items(ui, library, words, id);

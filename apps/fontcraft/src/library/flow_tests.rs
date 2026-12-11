@@ -3307,3 +3307,32 @@ fn opening_and_closing_the_online_page_s_advanced_section_leaves_the_settings_ab
     assert!(section(&fx) < open, "the second click closes it");
     assert_eq!(rects(&fx), before, "and they stay there when it closes");
 }
+
+#[test]
+fn a_collection_s_colour_menu_is_one_row_of_tiles_and_a_tile_recolours_it_and_closes_the_menu() {
+    let (fonts, ledger) = (temp_folder("colour-tiles"), temp_folder("colour-tiles-ledger"));
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), settings());
+    let id = shared.borrow_mut().as_mut().expect("open").marks.create_collection("Posters", 0).expect("the collection is made");
+    fx.settle();
+    let (row, _) = sidebar_row(&fx, "Posters").unwrap_or_else(|| panic!("the collection is in the sidebar: {:?}", seen(&fx)));
+    let at = row.center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let colour = menu_item(&fx, "Colour");
+    fx.click(&colour).settle();
+
+    let tile = |fx: &Fixture, name: &str| {
+        let tree = fx.tree();
+        let node = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some(name) && tree.role_of(key) == Some(Role::RADIO_BUTTON));
+        node.and_then(|node| fx.target(node))
+    };
+    let (first, third) = (tile(&fx, "Colour 1").expect("a tile per colour"), tile(&fx, "Colour 3").expect("a tile per colour"));
+    assert!((first.rect.center().y - third.rect.center().y).abs() < 1.0, "the tiles are one row");
+    assert!(third.rect.left() > first.rect.right(), "the tiles run along the row");
+
+    fx.click(&third).settle();
+    let now = shared.borrow().as_ref().expect("open").marks.data().collections.iter().find(|c| c.id == id).map(|c| c.colour);
+    assert_eq!(now, Some(2), "the collection takes the third colour");
+    assert!(tile(&fx, "Colour 1").is_none(), "picking a colour closes the menu");
+}

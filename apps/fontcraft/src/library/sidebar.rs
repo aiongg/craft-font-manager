@@ -15,7 +15,7 @@ use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
-    Bind, BindMut, CollectionEvent, Common, Component, Cx, DropKind, DropPlace, Edit as _, EditResponse, Gap, MeasureCx, OsFiles, PaintUi,
+    Access, Bind, BindMut, CollectionEvent, Common, Component, Cx, DropKind, DropPlace, Edit as _, EditResponse, Gap, MeasureCx, OsFiles, PaintUi,
     Pointer as _, Props as _, Role, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Styled as _, TooltipSpec, Trigger, request_rename,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
@@ -415,7 +415,15 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 let mut row = ListRow::new(entry.label.clone()).depth(entry.depth);
                 // The dot leads the label, after the indent and the disclosure arrow.
                 if let (Row::View(view), Some(dot)) = (key, shown_rows.dot(item.at)) {
-                    let dot = activation_dot(dot, entry.label.as_str(), &words, refused.as_ref());
+                    // A collection's dot is drawn in its colour, which the row shows no other way.
+                    let colour = match view {
+                        View::Collection(id) => library.marks().data().collections.iter().find(|c| c.id == *id).and_then(|c| {
+                            let at = usize::from(c.colour) % colours.len().max(1);
+                            colours.get(at).map(|(_, colour)| (*colour, words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))])))
+                        }),
+                        _ => None,
+                    };
+                    let dot = activation_dot(dot, entry.label.as_str(), &words, refused.as_ref(), colour);
                     let (view, pressed) = (view.clone(), &pressed);
                     row = row.lead_column(LeadColumn::new(Label::Empty).field(dot, move |out| {
                         if let Some(&on) = out.value() {
@@ -428,14 +436,6 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 }
                 if matches!(key, Row::Head(_)) {
                     row = row.role(TypeRole::SectionCaption);
-                }
-                if let Row::View(View::Collection(id)) = key
-                    && let Some(c) = library.marks().data().collections.iter().find(|c| c.id == *id)
-                {
-                    let at = usize::from(c.colour) % colours.len().max(1);
-                    if let Some((chip, _)) = colours.get(at) {
-                        row = row.label_chip(*chip, words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))]));
-                    }
                 }
                 if entry.unavailable {
                     row = row.ink(RowInk::Muted).trailing(words.unavailable.clone());
@@ -563,18 +563,36 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
 /// while none is on, mixed while some are, on while all are. It is off limits while the row has
 /// nothing to activate or activation is `refused`, and its tooltip says what a click does, or
 /// why activation is refused.
-fn activation_dot((on, total): (u32, u32), label: &str, words: &LibraryWords, refused: Option<&Label>) -> ActivationDot {
+fn activation_dot(
+    (on, total): (u32, u32),
+    label: &str,
+    words: &LibraryWords,
+    refused: Option<&Label>,
+    colour: Option<(StyleColor, String)>,
+) -> ActivationDot {
     let value = match () {
         _ if on == 0 || total == 0 => Mixed::Same(false),
         _ if on >= total => Mixed::Same(true),
         _ => Mixed::Mixed,
     };
     let dot = ActivationDot::new(value).label(words.activate_family.fill(&[("family", label)])).enabled(refused.is_none() && total > 0);
-    match refused {
-        Some(why) => dot.tooltip(why.clone()),
-        None if total == 0 => dot,
-        None if value == Mixed::Same(true) => dot.tooltip(words.sidebar_deactivate_all.clone()),
-        None => dot.tooltip(words.sidebar_activate_all.clone()),
+    let tip = match refused {
+        Some(why) => Some(why.clone()),
+        None if total == 0 => None,
+        None if value == Mixed::Same(true) => Some(words.sidebar_deactivate_all.clone()),
+        None => Some(words.sidebar_activate_all.clone()),
+    };
+    // A collection's colour is read first, then what the tooltip says.
+    let dot = match colour {
+        Some((colour, name)) => {
+            let read = tip.as_ref().map_or_else(|| name.clone(), |tip| format!("{name}. {}", tip.as_str()));
+            dot.coloured(colour, read)
+        }
+        None => dot,
+    };
+    match tip {
+        Some(tip) => dot.tooltip(tip),
+        None => dot,
     }
 }
 
@@ -604,11 +622,23 @@ struct ActivationDot {
     #[common]
     common: Common,
     value: Bind<'static, bool>,
+    /// A collection's colour: the ring, the half-filled ring and the dot are drawn in it.
+    colour: Option<StyleColor>,
+    /// Read after the dot's name: the colour's name, then what a click does.
+    description: Option<String>,
 }
 
 impl ActivationDot {
     fn new(value: Mixed<bool>) -> Self {
-        ActivationDot { common: Common::new(), value: Bind::given(value) }
+        ActivationDot { common: Common::new(), value: Bind::given(value), colour: None, description: None }
+    }
+
+    /// The dot drawn in a collection's `colour`, read with `description`. The colour adds the
+    /// collection's mark alone: the ring, the half-filled ring and the dot still tell the state.
+    fn coloured(mut self, colour: StyleColor, description: String) -> Self {
+        self.colour = Some(colour);
+        self.description = Some(description);
+        self
     }
 }
 
@@ -653,6 +683,12 @@ impl Component for ActivationDot {
         }
     }
 
+    fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
+        if let Some(description) = &self.description {
+            access.description(description.clone());
+        }
+    }
+
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let style = cx.style;
         let (glyph, ink) = match (cx.mixed, cx.value().copied().unwrap_or(false)) {
@@ -660,6 +696,7 @@ impl Component for ActivationDot {
             (false, true) => ("circle_filled", style.on),
             (false, false) => ("circle", style.off),
         };
+        let ink = self.colour.unwrap_or(ink);
         let ink = if cx.state().state == State::Disabled { style.disabled } else { ink };
         ui.draw().icon(Rect::from_center_size(cx.rect.center(), Vec2::splat(style.side)), &IconSpec::svg(IconId::new(glyph)).color(ink));
     }
