@@ -930,12 +930,12 @@ fn double_clicking_a_glyph_copies_its_character_and_unencoded_glyphs_are_listed(
     }
     assert_eq!(copied, ["!"], "the double click copies the cell's character");
 
-    // Hack has glyphs no character maps: they get a category of their own.
+    // Hack has glyphs no character maps: they get a block of their own.
     let font = skrifa::FontRef::new(HACK_REGULAR).expect("a font");
     let mapped: std::collections::HashSet<u32> = font.charmap().mappings().map(|(_, id)| id.to_u32()).collect();
     let first = (0..u32::from(font.maxp().expect("maxp").num_glyphs())).find(|id| !mapped.contains(id)).expect("an unencoded glyph");
     let name = skrifa::GlyphNames::new(&font).get(skrifa::GlyphId::new(first)).expect("a name").as_str().to_owned();
-    shared.borrow_mut().as_mut().expect("open").glyphs.settings.category = "unencoded".to_owned();
+    shared.borrow_mut().as_mut().expect("open").glyphs.block = super::tabs::glyphs::EXTRA.to_owned();
     let label = format!("{name}, glyph {first}");
     settle_until(&mut fx, |fx| fx.by_label(&label).is_some());
     assert!(fx.by_label(&label).is_some(), "the unencoded glyph is listed by its name and id: {:?}", seen(&fx));
@@ -2211,8 +2211,8 @@ fn the_sample_bar_runs_under_the_sidebar_and_the_families_and_stays_for_the_comp
 }
 
 #[test]
-fn folding_the_glyph_tools_hides_the_search_and_card_and_the_grid_moves_up() {
-    let (fonts, ledger) = (temp_folder("glyph-fold"), temp_folder("glyph-fold-ledger"));
+fn choosing_a_block_shows_only_its_glyphs_and_the_count_says_so() {
+    let (fonts, ledger) = (temp_folder("glyph-block"), temp_folder("glyph-block-ledger"));
     let fake = Arc::new(Fake::default());
     let prefs = settings();
     let (mut fx, shared) = open_library_with(&fonts, &ledger, &fake, Vec::new(), prefs.clone());
@@ -2223,19 +2223,16 @@ fn folding_the_glyph_tools_hides_the_search_and_card_and_the_grid_moves_up() {
     }
     prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Glyphs);
     settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_some());
-    let top = |fx: &Fixture| fx.visible(&fx.by_label("!, U+0021").expect("the grid lists !")).expect("in view").rect.top();
-    let before = top(&fx);
     assert!(fx.by_label("Find a glyph").is_some() && on_screen(&fx, "U+0021"), "search and card show: {:?}", seen(&fx));
-    let button = fx.by_label("Hide glyph tools").expect("the toggle");
-    let at = fx.visible(&button).expect("the toggle is in view").rect.center();
-    fx.frame(vec![pointer::moved(at), pointer::press(at)]);
-    fx.frame(vec![pointer::release(at)]);
-    fx.settle();
-    assert!(fx.by_label("Find a glyph").is_none(), "the search is folded away: {:?}", seen(&fx));
-    assert!(!on_screen(&fx, "U+0021"), "the card is folded away: {:?}", seen(&fx));
-    assert!(fx.by_label("Show glyph tools").is_some(), "the toggle names the way back");
-    assert!(top(&fx) < before, "the grid moves up");
-    assert!(prefs.lock().get().glyphs.tools_folded, "the choice is kept");
+    let count = |fx: &Fixture| seen(fx).into_iter().find(|text| text.starts_with("Displaying ")).expect("the count shows");
+    let all = count(&fx);
+
+    // Latin-1 Supplement holds ¡ and not !.
+    shared.borrow_mut().as_mut().expect("open").glyphs.block = "Latin-1 Supplement".to_owned();
+    settle_until(&mut fx, |fx| fx.by_label("!, U+0021").is_none());
+    assert!(fx.by_label("¡, U+00A1").is_some(), "the block's characters are listed: {:?}", seen(&fx));
+    assert!(fx.by_label("!, U+0021").is_none(), "other blocks' characters are not");
+    assert_ne!(count(&fx), all, "the count follows the block");
 }
 
 #[test]
