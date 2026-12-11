@@ -352,9 +352,6 @@ impl Pages<'_> {
                 RowSpec::new("library.system", words.library_show_system.as_str(), RowKind::Bool(list.show_system))
                     .help(words.library_show_system_help.as_str())
                     .keywords("system installed"),
-                RowSpec::new("library.hidden", words.hide_hidden_fonts.as_str(), RowKind::Bool(!list.show_hidden))
-                    .help(words.hide_hidden_fonts_help.as_str())
-                    .keywords("dot hidden"),
             ],
         ))
         .resettable(false)
@@ -403,6 +400,9 @@ impl PreferencesModel for Pages<'_> {
         let library = vec![
             RowSpec::new("library.folders", words.folders.as_str(), RowKind::CustomRows).keywords("add remove folder"),
             RowSpec::new("library.standard", words.standard_folder.as_str(), RowKind::CustomRows).keywords("import copy folder"),
+            RowSpec::new("library.hidden", words.library_show_hidden.as_str(), RowKind::Bool(self.library.show_hidden))
+                .help(words.library_show_hidden_help.as_str())
+                .keywords("dot"),
             RowSpec::new("library.non_text", words.library_show_non_text.as_str(), RowKind::Bool(self.library.show_non_text))
                 .help(words.library_show_non_text_help.as_str()),
         ];
@@ -448,10 +448,9 @@ impl PreferencesModel for Pages<'_> {
                 self.settings.lock().update(|prefs| prefs.activation.deactivate_on_quit = on);
                 return;
             }
-            // The row reads "Don't show hidden fonts": ticked hides them.
             "library.hidden" => {
-                self.library.show_hidden = !on;
-                self.asks.push(LibraryAsk::ShowHidden(!on));
+                self.library.show_hidden = on;
+                self.asks.push(LibraryAsk::ShowHidden(on));
                 return;
             }
             "library.system" => {

@@ -386,6 +386,12 @@ pub const SOURCE_SYSTEM: &str = "system";
 pub const SOURCE_STORE: &str = "store";
 
 impl Filters {
+    /// Drops a choice of the system's fonts: with them left out of the library, the filter column
+    /// doesn't offer them and the choice would find nothing.
+    pub(crate) fn drop_system(&mut self) {
+        self.sources.retain(|source| source != SOURCE_SYSTEM);
+    }
+
     /// Whether a choice narrows the families.
     pub fn narrows(&self) -> bool {
         !self.sources.is_empty()

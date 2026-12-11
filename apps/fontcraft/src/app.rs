@@ -95,6 +95,7 @@ impl FontCraft {
 impl ShellApp for FontCraft {
     fn frame_input(&mut self) -> FrameInput {
         let root = self.look.root(&self.ctx).clone().direction(self.direction);
+        let root = self.views.library.wheel_root(&self.ctx, root);
         FrameInput::new(root).host(Arc::clone(&self.host)).commands(CommandInput::new().states(self.commands.states()))
     }
 

@@ -1028,8 +1028,6 @@ craft::ui::words! {
         mark_missing: "fontLibrary.markMissing" = "Mark letters a font doesn't have";
         mark_missing_help: "fontLibrary.markMissingHelp" = "When your sample text has letters a font lacks, they show as a crossed box and the font's row says how many are missing. Off draws them in another font, with no mark.";
         font_list_system: "fontLibrary.fontListSystem" = "System fonts";
-        hide_hidden_fonts: "fontLibrary.hideHiddenFonts" = "Don't show hidden fonts (name or file starts with a dot)";
-        hide_hidden_fonts_help: "fontLibrary.hideHiddenFontsHelp" = "On a Mac these are the fonts macOS keeps for its own interface (“.SF NS”, “.Al Nile PUA”…). They aren't meant for documents and often can't be shown properly.";
         shown_styles: count "fontLibrary.shownStyles" = "{n} style" | "{n} styles";
         // Task f-caches: Fonts › Clean Font Caches….
         caches_title: "fontLibrary.cachesTitle" = "Clean Font Caches";

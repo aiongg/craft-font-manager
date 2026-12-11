@@ -330,21 +330,13 @@ fn family_list(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         compared: &compared,
         spots: &spots,
     };
-    // The scroll speed setting scales the wheel over the families, for their grid alone.
-    let speed = view.scroll_speed.factor();
-    let room = ui.available_rect_before_wrap();
-    let scaled = speed != 1.0 && ui.rect_contains_pointer(room);
-    if scaled {
-        ui.input_mut(|input| input.smooth_scroll_delta *= speed);
-    }
     let mut out =
         grid.show_items(ui, &families, &mut |key, _| match families.index_of(key).and_then(|at| Some((families.family(at)?, families.fit(at)))) {
             Some((family, fit)) => card.tile(family, fit),
             None => Tile::new(Label::Empty),
         });
-    if scaled {
-        // What the grid didn't take goes on as the wheel gave it.
-        ui.input_mut(|input| input.smooth_scroll_delta /= speed);
+    if out.response.response.contains_pointer() {
+        library.pointer_over_families = Some(ui.ctx().cumulative_frame_nr());
     }
     cards::follow_mark_press(ui.ctx(), library, spots, &mut out.response, unpicked);
     let counts = (families.len(), library.selection.items.len());
