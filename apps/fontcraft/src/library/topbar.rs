@@ -1,15 +1,18 @@
-//! The top bar: the sidebar toggle, the library's search field and the sort popover, which also saves the search as a
+//! The top bar: the sidebar toggle, the library's search field and the search options popover (whether the search
+//! also finds collections, tags and folders, and the sort), which also saves the search as a
 //! smart filter.
 
 use craft::behavior::IconId;
 use craft::egui::{Id, Ui};
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::{Button, IconButton, ToggleButton};
-use craft::ui::choice::{Radio, RadioGroup};
+use craft::ui::choice::{Checkbox, Radio, RadioGroup};
 use craft::ui::contract::{Bind, Gap, Props as _, RowAlign, Show as _, ShowContainer as _};
+use craft::ui::display::{Divider, Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::popover::Popover;
 use craft::ui::runtime::env::Env;
+use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
 
 use super::commands::LibraryCommand;
@@ -60,9 +63,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     }
 }
 
-/// Whether the popover's order differs from its default, which the button shows.
+/// Whether the popover's choices differ from their defaults, which the button shows.
 fn changed(view: &LibraryView) -> bool {
-    view.sort != LibraryView::default().sort
+    let default = LibraryView::default();
+    view.sort != default.sort || view.search_places != default.search_places
 }
 
 /// The popover the sort button opens: the sort, then Save Search as Smart Filter.
@@ -78,14 +82,21 @@ fn filter_popover(ui: &mut Ui, library: &mut Library, words: &LibraryWords, open
     let (view, search) = (&mut library.view, &library.search);
     Popover::new(words.sort_filter.clone(), Bind::bound(&mut library.topbar.filter_open)).opened_by(opener).show(ui, |ui, _| {
         Stack::new().gap(Gap::Item).show(ui, |ui, _| {
+            // Search also finds: the places whose names the search holds, listed over the families.
+            Text::new(words.search_also_finds.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
+            Checkbox::new(Bind::bound(&mut view.search_places)).label(words.search_places.clone()).show(ui);
+            Divider::horizontal().show(ui);
+            Text::new(words.sort.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
             RadioGroup::new(words.sort.clone(), Bind::bound(&mut view.sort)).show(ui, |ui, _| {
                 // The choices stand as a menu's rows do, one control high with no gap.
                 Stack::new().gap(Gap::None).show(ui, |ui, _| {
                     Radio::new(SortBy::Name).label(words.sort_name.clone()).show(ui);
+                    Radio::new(SortBy::NameDescending).label(words.sort_name_descending.clone()).show(ui);
                     Radio::new(SortBy::RecentlyAdded).label(words.sort_recent.clone()).show(ui);
                     Radio::new(SortBy::Styles).label(words.sort_styles.clone()).show(ui);
                 });
             });
+            Divider::horizontal().show(ui);
             let save = Button::new(words.smart_save_search.clone()).enabled(reason.is_none());
             let save = if let Some(reason) = &reason { save.tooltip(reason.clone()) } else { save };
             if save.show(ui).clicked() {

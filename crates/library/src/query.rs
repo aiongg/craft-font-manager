@@ -108,6 +108,8 @@ pub enum Sort {
     /// By folded family name.
     #[default]
     Name,
+    /// By folded family name, from Z to A.
+    NameDescending,
     /// The family with the newest face first.
     RecentlyAdded,
     /// The family with the most faces first.
@@ -765,6 +767,17 @@ impl QueryEngine {
         }
         self.sidebar.as_ref().map(|(_, _, items)| items.as_slice()).unwrap_or_default()
     }
+
+    /// A test of whether a name holds every word of `query`, folded as
+    /// [`QueryEngine::sidebar_matches`] folds them; no name passes for an empty query. For the
+    /// folders inside the library folders, which the marks don't hold.
+    pub fn name_matcher(&self, query: &str) -> impl Fn(&str) -> bool {
+        let words = words(&self.state.folder, query);
+        move |name| {
+            let name = self.state.folder.key(name);
+            !words.is_empty() && words.iter().all(|w| name.contains(w.as_str()))
+        }
+    }
 }
 
 /// A marks store's instance and revision.
@@ -887,6 +900,7 @@ impl State {
         found.retain(|&i| narrowing.text_keeps(fit.as_deref(), i));
         match sort {
             Sort::Name => {}
+            Sort::NameDescending => found.reverse(),
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
             Sort::Styles => found.sort_by_key(|&i| (Reverse(library.facet(i).styles), i)),
         }
