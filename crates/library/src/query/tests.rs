@@ -481,7 +481,7 @@ fn cached_results_equal_a_fresh_evaluation_after_random_edits() {
                     _ => View::Folder(rng.pick(&library.roots).clone()),
                 };
             }
-            6 => request.sort = *rng.pick(&[Sort::Name, Sort::RecentlyAdded, Sort::Styles]),
+            6 => request.sort = *rng.pick(&[Sort::Name, Sort::NameDescending, Sort::RecentlyAdded, Sort::Styles]),
             15 => match rng.below(6) {
                 0 => toggle(&mut request.categories, *rng.pick(&Category::ALL)),
                 1 => request.show_non_text = !request.show_non_text,
@@ -631,4 +631,24 @@ fn a_text_hides_the_families_that_draw_less_than_half_of_it_and_every_char_hides
 
     request.text.clear();
     assert_eq!(engine.results(&snapshot, &marks, &request).len(), all);
+}
+
+#[test]
+fn name_z_to_a_lists_what_a_to_z_lists_backwards() {
+    let library = Synthetic::new(300, 17);
+    let marks = MarksStore::in_memory();
+    let snapshot = library.snapshot(1, |_| true);
+    let mut engine = new_engine();
+    let names = |engine: &mut QueryEngine, request: &Request| -> Vec<String> {
+        engine.results(&snapshot, &marks, request).families(&snapshot).map(|f| f.name.to_string()).collect()
+    };
+    for query in ["", "sans"] {
+        let mut request = Request { query: query.into(), ..Request::default() };
+        let forwards = names(&mut engine, &request);
+        request.sort = Sort::NameDescending;
+        let mut backwards = names(&mut engine, &request);
+        assert!(forwards.len() > 1, "the query {query:?} finds families to order");
+        backwards.reverse();
+        assert_eq!(backwards, forwards, "Z–A is A–Z reversed for {query:?}");
+    }
 }

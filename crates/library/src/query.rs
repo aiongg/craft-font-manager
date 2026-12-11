@@ -108,6 +108,8 @@ pub enum Sort {
     /// By folded family name.
     #[default]
     Name,
+    /// By folded family name, from Z to A.
+    NameDescending,
     /// The family with the newest face first.
     RecentlyAdded,
     /// The family with the most faces first.
@@ -887,6 +889,7 @@ impl State {
         found.retain(|&i| narrowing.text_keeps(fit.as_deref(), i));
         match sort {
             Sort::Name => {}
+            Sort::NameDescending => found.reverse(),
             Sort::RecentlyAdded => found.sort_by_key(|&i| (Reverse(library.facet(i).added), i)),
             Sort::Styles => found.sort_by_key(|&i| (Reverse(library.facet(i).styles), i)),
         }

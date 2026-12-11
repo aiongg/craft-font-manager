@@ -3307,3 +3307,44 @@ fn opening_and_closing_the_online_page_s_advanced_section_leaves_the_settings_ab
     assert!(section(&fx) < open, "the second click closes it");
     assert_eq!(rects(&fx), before, "and they stay there when it closes");
 }
+
+#[test]
+fn a_search_shows_the_collections_it_finds_by_kind_with_their_counts_and_one_opens_its_place() {
+    let (fonts, ledger) = (temp_folder("search-places"), temp_folder("search-places-ledger"));
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    let collection = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let hack = family(library, "Hack");
+        let collection = library.marks.create_collection("Vodafone", 0).expect("the collection is made");
+        let faces = view::faces_of(&library.snapshot, std::slice::from_ref(&hack));
+        library.ask(Action::Marks(Request::Edit(Edit::Add(Mark::Collection(collection), faces))));
+        library.search = "vodaf".to_owned();
+        collection
+    };
+    fx.settle();
+    assert!(on_screen(&fx, "Collections"), "the matches are headed by their kind: {:?}", seen(&fx));
+    let button = fx.by_label("Vodafone 1").unwrap_or_else(|| panic!("the collection shows with its one family: {:?}", seen(&fx)));
+    let at = fx.visible(&button).expect("the button is in view").rect.center();
+    fx.frame(vec![pointer::moved(at), pointer::press(at)]);
+    fx.frame(vec![pointer::release(at)]);
+    fx.settle();
+    {
+        let held = shared.borrow();
+        let library = held.as_ref().expect("open");
+        assert_eq!(library.place, Place::Library(View::Collection(collection)), "the button opens the collection");
+        assert!(library.search.is_empty(), "and clears the search");
+    }
+
+    // The search options can turn the matches off.
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.place = Place::Library(View::All);
+        library.search = "vodaf".to_owned();
+        library.view.search_places = false;
+    }
+    fx.settle();
+    assert!(fx.by_label("Vodafone 1").is_none(), "with the option off the search lists no places");
+}
