@@ -346,6 +346,63 @@ struct Shown {
     revision: u64,
 }
 
+/// The block value of the glyphs no character maps.
+pub const EXTRA: &str = "\u{1}extra";
+/// The block value of characters outside the blocks named.
+pub const OTHER: &str = "\u{1}other";
+
+/// The block `cell` is listed under: its Unicode block, [`OTHER`] or [`EXTRA`].
+fn block_key(cell: GlyphCell) -> &'static str {
+    match cell {
+        GlyphCell::Char(c) => unicode_blocks::find_unicode_block(c).map_or(OTHER, |block| block.name()),
+        _ => EXTRA,
+    }
+}
+
+/// `cells` in the order the grid lists them: the characters in code point order, so each Unicode
+/// block is one run, then the characters in no block, then the extra glyphs.
+fn by_block(cells: &[GlyphCell]) -> Vec<GlyphCell> {
+    let rank = |cell: &GlyphCell| match block_key(*cell) {
+        OTHER => 1,
+        EXTRA => 2,
+        _ => 0,
+    };
+    let mut ordered = cells.to_vec();
+    // A stable sort keeps code point order within each rank.
+    ordered.sort_by_key(rank);
+    ordered
+}
+
+/// The runs of `cells`, ordered by [`by_block`]: each block's key, first cell and count.
+fn runs(cells: &[GlyphCell]) -> Vec<(&'static str, usize, usize)> {
+    let mut runs: Vec<(&'static str, usize, usize)> = Vec::new();
+    for (at, cell) in cells.iter().enumerate() {
+        let block = block_key(*cell);
+        match runs.last_mut() {
+            Some((last, _, count)) if *last == block => *count += 1,
+            _ => runs.push((block, at, 1)),
+        }
+    }
+    runs
+}
+
+/// The cells of a category as the grid lists them.
+#[derive(Default)]
+pub struct Listed {
+    /// The characters block by block, then the extra glyphs.
+    pub cells: Vec<GlyphCell>,
+    /// Each block's key, first cell and count, in the order of `cells`.
+    pub runs: Vec<(&'static str, usize, usize)>,
+}
+
+impl Listed {
+    fn new(cells: &[GlyphCell]) -> Self {
+        let cells = by_block(cells);
+        let runs = runs(&cells);
+        Listed { cells, runs }
+    }
+}
+
 /// What the cells shown were read for: the face, the category and the source's revision.
 type CellsKey = (FaceId, String, u64);
 
@@ -365,10 +422,10 @@ pub struct Glyphs {
     pub target: Option<GlyphCell>,
     /// The grid's selection, by position in the cells shown. The card shows its lead.
     pub selection: Selection<usize>,
-    /// The cells shown, with what they were read for: the face, the category and the source's revision.
     /// The Unicode block the grid shows; empty shows every block.
     pub block: String,
-    cells: Option<(CellsKey, Arc<Vec<GlyphCell>>)>,
+    /// The cells of the category shown, with what they were read for.
+    cells: Option<(CellsKey, Arc<Listed>)>,
 }
 
 /// Whether the tab can show its grid.
@@ -400,10 +457,10 @@ impl Glyphs {
 
     /// The cells of the category shown, read again when the face, the category or the source's
     /// revision changes; a new set clears the selection.
-    pub fn cells_of(&mut self, source: &Source, face: FaceId) -> Arc<Vec<GlyphCell>> {
+    pub fn cells_of(&mut self, source: &Source, face: FaceId) -> Arc<Listed> {
         let key = (face, self.settings.category.clone(), source.revision());
         if self.cells.as_ref().is_none_or(|(have, _)| *have != key) {
-            let cells = Arc::new(source.cells("", "", &key.1));
+            let cells = Arc::new(Listed::new(&source.cells("", "", &key.1)));
             self.cells = Some((key, cells));
             self.selection = Selection::default();
         }

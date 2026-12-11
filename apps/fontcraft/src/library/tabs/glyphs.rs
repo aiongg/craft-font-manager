@@ -5,6 +5,7 @@
 //! cells under a heading for each Unicode block. Double-click or Enter copies a cell's character; a
 //! cell's menu and the card's Copy button copy its character, code point, HTML entity or glyph name.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection};
@@ -31,7 +32,7 @@ use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Snapshot};
 use crate::library::commands::LibraryCommand;
 use crate::library::faces::sample_face;
 use crate::library::glyphs::names;
-use crate::library::glyphs::{CategoryNames, CopyWhat, Source, Status, copy_text};
+use crate::library::glyphs::{CategoryNames, CopyWhat, EXTRA, OTHER, Source, Status, copy_text};
 use crate::library::preview::Preview;
 use crate::library::{Action, Library};
 use crate::prefs::GLYPH_SIZES;
@@ -42,11 +43,6 @@ const ENTIRE_FONT: &str = CATEGORIES[0];
 /// The side of the card's glyph, and the width from which the card's facts sit beside it.
 const CARD_GLYPH: f32 = 150.0;
 const CARD_SIDE_BY_SIDE: f32 = 360.0;
-/// The block value of the glyphs no character maps.
-pub const EXTRA: &str = "\u{1}extra";
-/// The block value of characters outside the blocks named.
-const OTHER: &str = "\u{1}other";
-
 /// Whether the tab is in the pane for `family`. A tab that isn't ready is absent, not disabled.
 pub fn ready(snapshot: &Snapshot, family: &Family) -> bool {
     !snapshot.faces_of(family).is_empty()
@@ -89,14 +85,6 @@ struct GridOut {
     menu: Option<craft::egui::Response>,
 }
 
-/// The block `cell` is listed under: its Unicode block, [`OTHER`] or [`EXTRA`].
-fn block_key(cell: GlyphCell) -> &'static str {
-    match cell {
-        GlyphCell::Char(c) => unicode_blocks::find_unicode_block(c).map_or(OTHER, |block| block.name()),
-        _ => EXTRA,
-    }
-}
-
 /// The heading of `block`.
 fn block_name(words: &LibraryWords, block: &str) -> String {
     match block {
@@ -104,33 +92,6 @@ fn block_name(words: &LibraryWords, block: &str) -> String {
         OTHER => words.print_other_block.as_str().to_owned(),
         name => name.to_owned(),
     }
-}
-
-/// `cells` in the order the grid lists them: the characters in code point order, so each Unicode
-/// block is one run, then the characters in no block, then the extra glyphs.
-fn by_block(cells: &[GlyphCell]) -> Vec<GlyphCell> {
-    let rank = |cell: &GlyphCell| match block_key(*cell) {
-        OTHER => 1,
-        EXTRA => 2,
-        _ => 0,
-    };
-    let mut ordered = cells.to_vec();
-    // A stable sort keeps code point order within each rank.
-    ordered.sort_by_key(rank);
-    ordered
-}
-
-/// The runs of `cells`, ordered by [`by_block`]: each block's key, first cell and count.
-fn runs(cells: &[GlyphCell]) -> Vec<(&'static str, usize, usize)> {
-    let mut runs: Vec<(&'static str, usize, usize)> = Vec::new();
-    for (at, cell) in cells.iter().enumerate() {
-        let block = block_key(*cell);
-        match runs.last_mut() {
-            Some((last, _, count)) if *last == block => *count += 1,
-            _ => runs.push((block, at, 1)),
-        }
-    }
-    runs
 }
 
 /// Fills the tab's body for the family `key`.
@@ -162,7 +123,10 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let styles: Vec<Entry<String>> = faces.iter().map(|face| Entry::new(face.style.to_string(), face.style.to_string())).collect();
     let shown_style = face.style.to_string();
     let mut style = shown_style.clone();
-    Select::new(gw.style.clone(), Bind::bound(&mut style), &styles).id(ui.scope_id().with("glyph-style")).show(ui);
+    Row::new().fill_width().show(ui, |ui, _| {
+        Text::new(words.glyphs_style.clone()).shade(Shade::Muted).show(ui);
+        Select::new(words.glyphs_style.clone(), Bind::bound(&mut style), &styles).id(ui.scope_id().with("glyph-style")).show(ui);
+    });
     if style != shown_style {
         preview.face = faces.iter().find(|face| *face.style == *style).map(|face| face.id);
         library.glyphs.target = None;
@@ -212,15 +176,17 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     }
 
     // The cells: the whole set, then those of the block chosen.
-    let all = by_block(&glyphs.cells_of(&source, face.id));
-    let all_runs = runs(&all);
-    if !glyphs.block.is_empty() && !all_runs.iter().any(|(block, _, _)| *block == glyphs.block) {
+    let listed = glyphs.cells_of(&source, face.id);
+    let all = &listed.cells;
+    let chosen = listed.runs.iter().copied().find(|(block, _, _)| *block == glyphs.block);
+    if chosen.is_none() && !glyphs.block.is_empty() {
         glyphs.block.clear();
         glyphs.selection = Selection::default();
     }
-    let shown_cells: &[GlyphCell] = match all_runs.iter().find(|(block, _, _)| *block == glyphs.block) {
-        Some(&(_, start, count)) => &all[start..start + count],
-        None => &all,
+    // The cells shown, and their runs counted from the first of them.
+    let (shown_cells, shown_runs): (&[GlyphCell], Cow<[(&str, usize, usize)]>) = match chosen {
+        Some((block, start, count)) => (&all[start..start + count], Cow::Owned(vec![(block, 0, count)])),
+        None => (all, Cow::Borrowed(&listed.runs)),
     };
     // The card always shows the selected cell: with none, the first cell that draws something is
     // selected, so the grid marks and announces the glyph the card shows.
@@ -240,26 +206,30 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     }
 
     // The block to show, and how many glyphs show.
-    let mut block = glyphs.block.clone();
-    Row::new().fill_width().show(ui, |ui, _| {
-        let entries: Vec<Entry<String>> = std::iter::once(Entry::new(String::new(), words.glyphs_all_blocks.clone()))
-            .chain(all_runs.iter().map(|(block, _, _)| Entry::new((*block).to_owned(), block_name(words, block))))
+    let current = chosen.map_or("", |(block, _, _)| block);
+    let mut block = current;
+    Row::new().fill_width().wrap(true).show(ui, |ui, _| {
+        let entries: Vec<Entry<&str>> = std::iter::once(Entry::new("", words.glyphs_all_blocks.clone()))
+            .chain(listed.runs.iter().map(|&(block, _, _)| Entry::new(block, block_name(words, block))))
             .collect();
+        Text::new(words.glyphs_block.clone()).shade(Shade::Muted).show(ui);
         Select::new(words.glyphs_block.clone(), Bind::bound(&mut block), &entries).id(ui.scope_id().with("glyph-block")).show(ui);
         let format = env.format();
-        let count =
-            words.glyphs_displaying.fill(&[("shown", &format.integer(shown_cells.len() as u64)), ("total", &format.integer(all.len() as u64))]);
+        // The total picks the noun's form.
+        let total = all.len() as u64;
+        let count = words.glyphs_displaying.text(total, &format.integer(total));
+        let count = craft::i18n::fmt(&count, &[("shown", &format.integer(shown_cells.len() as u64))]);
         Text::new(count).shade(Shade::Muted).show(ui);
     });
-    if block != glyphs.block {
-        glyphs.block = block;
+    if block != current {
+        glyphs.block = block.to_owned();
         glyphs.selection = Selection::default();
         glyphs.target = None;
         ui.ctx().request_repaint();
     }
     ui.add_space(gap);
 
-    let out = grid(ui, words, &shown, shown_cells, &mut glyphs.selection, zoom);
+    let out = grid(ui, words, &shown, shown_cells, &shown_runs, &mut glyphs.selection, zoom);
 
     // The menu stays on the cell it was asked for, whatever the selection does meanwhile.
     if out.asked.is_some() {
@@ -310,7 +280,15 @@ fn print_row(ui: &mut Ui, words: &LibraryWords, size: f32) -> Option<f32> {
 
 /// The grid of `cells` in outlined cells, a heading over each block, its scroll bar always shown;
 /// reports the cell activated and the one a menu is open for.
-fn grid(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cells: &[GlyphCell], selection: &mut Selection<usize>, zoom: f64) -> GridOut {
+fn grid(
+    ui: &mut Ui,
+    words: &LibraryWords,
+    shown: &Shown,
+    cells: &[GlyphCell],
+    runs: &[(&str, usize, usize)],
+    selection: &mut Selection<usize>,
+    zoom: f64,
+) -> GridOut {
     let env = Env::of(ui);
     let gw = env.words::<GlyphsWords>();
     let ctx = ui.ctx().clone();
@@ -320,10 +298,10 @@ fn grid(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cells: &[GlyphCell], s
         return out;
     }
     // The group headers are keyed after the cells, whose keys are their positions.
-    let groups: Vec<TileGroup<usize>> = runs(cells)
-        .into_iter()
+    let groups: Vec<TileGroup<usize>> = runs
+        .iter()
         .enumerate()
-        .map(|(at, (block, start, count))| TileGroup::new(cells.len() + at, start, count, block_name(words, block)))
+        .map(|(at, &(block, start, count))| TileGroup::new(cells.len() + at, start, count, block_name(words, block)))
         .collect();
     let grid = with_env(
         ui,
@@ -434,9 +412,12 @@ fn card(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell, at: u
         _ => String::new(),
     };
     let format = env.format();
-    let place = [("at", format.integer(at as u64 + 1)), ("total", format.integer(cells.len() as u64))];
+    let character = matches!(cell, GlyphCell::Char(_));
+    // The characters are listed before the extra glyphs, so a character's total stops at them.
+    let total = if character { cells.partition_point(|cell| matches!(cell, GlyphCell::Char(_))) } else { cells.len() };
+    let place = [("at", format.integer(at as u64 + 1)), ("total", format.integer(total as u64))];
     let place: Vec<(&str, &str)> = place.iter().map(|(key, value)| (*key, value.as_str())).collect();
-    let place = if matches!(cell, GlyphCell::Char(_)) { words.glyphs_card_place.fill(&place) } else { words.glyphs_card_place_glyphs.fill(&place) };
+    let place = if character { words.glyphs_card_place.fill(&place) } else { words.glyphs_card_place_glyphs.fill(&place) };
     let ctx = ui.ctx().clone();
     let mut copied = None;
     let room = ui.available_width();
@@ -444,9 +425,10 @@ fn card(ui: &mut Ui, words: &LibraryWords, shown: &Shown, cell: GlyphCell, at: u
     let inner = ui.allocate_ui(vec2(room, 0.0), |ui| {
         let frame = craft::egui::Frame::NONE.inner_margin(pad);
         frame.show(ui, |ui| {
-            ui.set_width(room - 2.0 * pad);
+            ui.set_width((room - 2.0 * pad).max(0.0));
             let picture = |ui: &mut Ui| {
-                ui.allocate_ui(vec2(CARD_GLYPH, CARD_GLYPH), |ui| {
+                let side = CARD_GLYPH.min(ui.available_width()).max(0.0);
+                ui.allocate_ui(vec2(side, side), |ui| {
                     Picture::painter(words.glyphs_card.clone(), ThumbAspect::SQUARE, card_painter(&ctx, shown, cell))
                         .extent(PictureSize::Fill)
                         .show(ui);

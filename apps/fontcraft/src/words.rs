@@ -827,7 +827,6 @@ craft::ui::words! {
         refusal_damaged: "fontLibrary.refusalDamaged" = "The system says the font file is damaged.";
         /// `{reason}` the system's own words, untranslated.
         refusal_other: template "fontLibrary.refusalOther" = "The system couldn't use the font file: {reason}";
-        // Task f-glyphs: the toggle that folds away the Glyphs tab's search and card.
         // f-reveal
         /// `{file}` the file's path.
         reveal_missing: template "fontLibrary.revealMissing" = "Can't show {file} in its folder: the file is gone.";
@@ -1094,8 +1093,8 @@ craft::ui::words! {
         glyphs_save_pdf: "fontLibrary.glyphsSavePdf" = "Save as PDF…";
         glyphs_all_blocks: "fontLibrary.glyphsAllBlocks" = "All blocks";
         glyphs_block: "fontLibrary.glyphsBlock" = "Block";
-        /// `{shown}` how many glyphs the grid shows, `{total}` how many the style has.
-        glyphs_displaying: template "fontLibrary.glyphsDisplaying" = "Displaying {shown} of {total} glyphs";
+        /// `{shown}` how many glyphs the grid shows, `{n}` how many the style has.
+        glyphs_displaying: count "fontLibrary.glyphsDisplaying" = "Displaying {shown} of {n} glyph" | "Displaying {shown} of {n} glyphs";
         /// `{name}` the name the font gives the glyph.
         glyphs_card_font_name: template "fontLibrary.glyphsCardFontName" = "Glyph name in the font: {name}";
         /// `{at}` the selected character's place among those shown, `{total}` how many show.

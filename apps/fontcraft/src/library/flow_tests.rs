@@ -935,7 +935,7 @@ fn double_clicking_a_glyph_copies_its_character_and_unencoded_glyphs_are_listed(
     let mapped: std::collections::HashSet<u32> = font.charmap().mappings().map(|(_, id)| id.to_u32()).collect();
     let first = (0..u32::from(font.maxp().expect("maxp").num_glyphs())).find(|id| !mapped.contains(id)).expect("an unencoded glyph");
     let name = skrifa::GlyphNames::new(&font).get(skrifa::GlyphId::new(first)).expect("a name").as_str().to_owned();
-    shared.borrow_mut().as_mut().expect("open").glyphs.block = super::tabs::glyphs::EXTRA.to_owned();
+    shared.borrow_mut().as_mut().expect("open").glyphs.block = super::glyphs::EXTRA.to_owned();
     let label = format!("{name}, glyph {first}");
     settle_until(&mut fx, |fx| fx.by_label(&label).is_some());
     assert!(fx.by_label(&label).is_some(), "the unencoded glyph is listed by its name and id: {:?}", seen(&fx));
