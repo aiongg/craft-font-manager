@@ -7,15 +7,17 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use craft::behavior::IconId;
+use craft::behavior::{IconId, NavShape};
 use craft::egui::{Context, Id, Response, Ui};
 use craft::i18n::Format;
 use craft::theme::Srgba;
+use craft::ui::choice::{RadioGroup, Swatch};
 use craft::ui::contract::{
-    ContextMenuRequest, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowContainer as _, TooltipSpec, request_rename,
+    Bind, ContextMenuRequest, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowContainer as _, TooltipSpec, request_rename,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
+use craft::ui::layout_components::Row as Line;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::commands::FireSource;
@@ -24,7 +26,6 @@ use craft::ui::style::{StyleColor, StyleCx};
 use craft_font_library::{FaceId, FamilyKey, MarkId, MarksError, MarksStore, Snapshot, View};
 
 use super::activation::Target;
-use super::colour_tiles::colour_tiles;
 use super::commands::LibraryCommand;
 use super::sidebar::{Head, Row};
 use super::view::Families;
@@ -302,6 +303,32 @@ fn item<'a>(label: impl Into<Label>, off: bool, words: &LibraryWords) -> MenuIte
     }
 }
 
+/// The collection menu's colours: one row of swatches, each read by `name_of` its place, in a radio
+/// group whose chosen swatch is the collection's colour `current`, taken round the palette as the
+/// sidebar's dot takes it. Left and Right move along the row and Up and Down stay on it, as on a
+/// menu's row of icons. The swatches are off, with the reason, while the data is read-only (`off`).
+/// The colour picked this pass, when it isn't `current`.
+fn colour_row(ui: &mut Ui, words: &LibraryWords, colours: &[Srgba], current: u8, off: bool, name_of: impl Fn(usize) -> String) -> Option<u8> {
+    let current = u8::try_from(usize::from(current) % colours.len().max(1)).unwrap_or(0);
+    let group = RadioGroup::new(words.colour.clone(), Bind::given(current)).nav(NavShape::bounded_grid(colours.len())).enabled(!off);
+    let shown = group.show(ui, |ui, _| {
+        Line::new().show(ui, |ui, _| {
+            for (at, colour) in colours.iter().enumerate() {
+                let Ok(member) = u8::try_from(at) else { break };
+                let swatch = Swatch::new(name_of(at), *colour).member(member).well().id_salt(at);
+                let swatch = if off {
+                    let tip = words.marks_read_only.clone();
+                    swatch.tooltip(TooltipSpec::new(tip.clone()).disabled_text(tip))
+                } else {
+                    swatch
+                };
+                swatch.show(ui);
+            }
+        });
+    });
+    shown.output.value().copied().filter(|picked| *picked != current)
+}
+
 /// The context menu of the sidebar row `request` names, when it is a section of marks or a mark.
 pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWords, request: Option<&ContextMenuRequest<Row>>, response: &Response) {
     let Some(request) = request else { return };
@@ -323,7 +350,7 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
             let colours = palette(ui.ctx());
             let env = Env::of(ui);
             let format = env.format();
-            let colours: Vec<StyleColor> = colours.into_iter().map(|(_, colour)| colour).collect();
+            let colours: Vec<Srgba> = colours.into_iter().map(|(colour, _)| colour).collect();
             Menu::context(words.mark_menu.clone(), response).show(ui, |ui, menu| {
                 super::sidebar::activation_items(ui, library, words, Target::View(mark.view()));
                 Divider::horizontal().show(ui);
@@ -331,11 +358,10 @@ pub(super) fn sidebar_menu(ui: &mut Ui, library: &mut Library, words: &LibraryWo
                     request_rename(ui.ctx(), sidebar_list(), row);
                 }
                 if let Mark::Collection(id) = mark {
-                    // One row of tiles, the chosen one outlined; each is read by its colour's name.
                     let mut picked = None;
                     Menu::submenu_row(ui, words.colour.clone(), |ui, _| {
                         let name_of = |at: usize| words.colour_n.fill(&[("n", &format.integer(at as u64 + 1))]);
-                        picked = colour_tiles(ui, words.colour.clone(), &colours, current.unwrap_or(0), !off, name_of);
+                        picked = colour_row(ui, words, &colours, current.unwrap_or(0), off, name_of);
                     });
                     if let Some(at) = picked {
                         asks.push(Request::Recolour(id, at));

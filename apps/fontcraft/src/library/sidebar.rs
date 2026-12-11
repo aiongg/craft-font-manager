@@ -11,6 +11,7 @@ use std::sync::Arc;
 use craft::behavior::{CancelReason, DisplayOrder, EditEvent, IconId, ItemSource, Metrics, Mixed, Selection, SelectionChange, Sense};
 use craft::egui::{Rect, Ui, Vec2};
 use craft::i18n::Format;
+use craft::theme::Opacity;
 use craft::theme::variant::Tone;
 use craft::ui::bars::{Bar, BarKind};
 use craft::ui::buttons::Button;
@@ -26,7 +27,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::commands::FireSource;
 use craft::ui::runtime::env::{Env, Label};
-use craft::ui::style::{ComponentStyle, FocusLook, State, StyleColor, StyleCx, TypeRole};
+use craft::ui::style::{ComponentStyle, DataColor, FocusLook, State, StyleColor, StyleCx, TypeRole};
 use craft_font_library::{Counts, MarkId, View};
 
 use super::activation::{Target, changeable, wanted};
@@ -696,9 +697,16 @@ impl Component for ActivationDot {
             (false, true) => ("circle_filled", style.on),
             (false, false) => ("circle", style.off),
         };
-        let ink = self.colour.unwrap_or(ink);
-        let ink = if cx.state().state == State::Disabled { style.disabled } else { ink };
-        ui.draw().icon(Rect::from_center_size(cx.rect.center(), Vec2::splat(style.side)), &IconSpec::svg(IconId::new(glyph)).color(ink));
+        let disabled = cx.state().state == State::Disabled;
+        let icon = IconSpec::svg(IconId::new(glyph));
+        // A disabled collection keeps its colour, dimmed as a disabled control's data colours are.
+        let icon = match self.colour {
+            Some(colour) if disabled => icon.data_color(DataColor::new(colour.egui().gamma_multiply(Opacity::DISABLED))),
+            Some(colour) => icon.color(colour),
+            None if disabled => icon.color(style.disabled),
+            None => icon.color(ink),
+        };
+        ui.draw().icon(Rect::from_center_size(cx.rect.center(), Vec2::splat(style.side)), &icon);
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> EditResponse<bool> {

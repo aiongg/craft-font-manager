@@ -5,7 +5,6 @@ pub mod activation;
 pub(crate) mod activation_ui;
 mod caches;
 mod cards;
-mod colour_tiles;
 pub mod commands;
 pub mod compare;
 pub mod copies;
