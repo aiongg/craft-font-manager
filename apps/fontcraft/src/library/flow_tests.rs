@@ -3421,3 +3421,93 @@ fn a_wheel_notch_over_the_font_list_scrolls_further_at_fast_than_at_slow() {
     assert!(slow > 0.0, "a notch scrolls the list at Slow: {slow}");
     assert!(fast > slow, "a notch at Fast goes further than at Slow: {fast} against {slow}");
 }
+
+/// The swatch of the open Colour menu named `name`.
+fn colour_swatch(fx: &Fixture, name: &str) -> Option<craft::ui::testing::Target> {
+    let tree = fx.tree();
+    let node = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some(name) && tree.role_of(key) == Some(Role::RADIO_BUTTON));
+    node.and_then(|node| fx.target(node))
+}
+
+/// The colour of the collection `id`.
+fn collection_colour(shared: &Shared, id: craft_font_library::MarkId) -> Option<u8> {
+    shared.borrow().as_ref().expect("open").marks.data().collections.iter().find(|c| c.id == id).map(|c| c.colour)
+}
+
+/// The inks the activation dot named `name` is painted in.
+fn dot_inks(fx: &mut Fixture, name: &str) -> Vec<craft::egui::Color32> {
+    let dot = fx.by_label(name).unwrap_or_else(|| panic!("the row has its dot: {:?}", seen(fx))).rect.expand(1.0);
+    fx.frame_clipped_shapes()
+        .into_iter()
+        .flat_map(|(_, shape)| match shape {
+            craft::egui::Shape::Rect(drawn) if dot.contains_rect(drawn.rect) && drawn.fill.a() > 0 => vec![drawn.fill],
+            craft::egui::Shape::Mesh(mesh) if dot.contains_rect(mesh.calc_bounds()) => mesh.vertices.iter().map(|v| v.color).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_collection_s_colour_menu_is_one_row_of_tiles_and_a_tile_recolours_it_and_closes_the_menu() {
+    let (fonts, ledger) = (temp_folder("colour-tiles"), temp_folder("colour-tiles-ledger"));
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), settings());
+    let id = shared.borrow_mut().as_mut().expect("open").marks.create_collection("Posters", 0).expect("the collection is made");
+    fx.settle();
+    // The collection is empty, so its dot is off; it still shows the collection's colour.
+    let before = dot_inks(&mut fx, "Activate Posters");
+    assert!(!before.is_empty(), "the dot is painted");
+    let (row, _) = sidebar_row(&fx, "Posters").unwrap_or_else(|| panic!("the collection is in the sidebar: {:?}", seen(&fx)));
+    let at = row.center();
+    fx.frame(vec![pointer::moved(at), pointer::secondary(at, true)]);
+    fx.frame(vec![pointer::secondary(at, false)]);
+    fx.settle();
+    let colour = menu_item(&fx, "Colour");
+    fx.click(&colour).settle();
+
+    let (first, third) = (colour_swatch(&fx, "Colour 1").expect("a tile per colour"), colour_swatch(&fx, "Colour 3").expect("a tile per colour"));
+    assert!((first.rect.center().y - third.rect.center().y).abs() < 1.0, "the tiles are one row");
+    assert!(third.rect.left() > first.rect.right(), "the tiles run along the row");
+
+    fx.click(&third).settle();
+    assert_eq!(collection_colour(&shared, id), Some(2), "the collection takes the third colour");
+    assert!(colour_swatch(&fx, "Colour 1").is_none(), "picking a colour closes the menu");
+    assert_ne!(dot_inks(&mut fx, "Activate Posters"), before, "the empty collection's dot takes its new colour");
+}
+
+#[test]
+fn in_the_colour_menu_left_and_right_move_along_the_tiles_up_and_down_stay_and_enter_picks() {
+    let (fonts, ledger) = (temp_folder("colour-keys"), temp_folder("colour-keys-ledger"));
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), settings());
+    let id = shared.borrow_mut().as_mut().expect("open").marks.create_collection("Posters", 0).expect("the collection is made");
+    fx.settle();
+    let focused = |fx: &Fixture| {
+        let tree = fx.tree();
+        fx.focused_stop().and_then(|(id, _)| tree.name_of(NodeKey::of(id)).map(str::to_owned))
+    };
+    let (row, _) = sidebar_row(&fx, "Posters").unwrap_or_else(|| panic!("the collection is in the sidebar: {:?}", seen(&fx)));
+    fx.click(&row).settle();
+    fx.key(Key::F10, Modifiers::SHIFT).settle();
+    for _ in 0..12 {
+        if focused(&fx).as_deref() == Some("Colour") {
+            break;
+        }
+        fx.key(Key::ArrowDown, Modifiers::NONE).settle();
+    }
+    assert_eq!(focused(&fx).as_deref(), Some("Colour"), "the keys reach the Colour row: {:?}", seen(&fx));
+    fx.key(Key::ArrowRight, Modifiers::NONE).settle();
+    assert_eq!(focused(&fx).as_deref(), Some("Colour 1"), "the submenu opens on the collection's colour");
+
+    fx.key(Key::ArrowRight, Modifiers::NONE).settle();
+    fx.key(Key::ArrowRight, Modifiers::NONE).settle();
+    assert_eq!(focused(&fx).as_deref(), Some("Colour 3"), "Right moves along the row");
+    fx.key(Key::ArrowLeft, Modifiers::NONE).settle();
+    assert_eq!(focused(&fx).as_deref(), Some("Colour 2"), "Left moves back along it");
+    fx.key(Key::ArrowDown, Modifiers::NONE).settle();
+    fx.key(Key::ArrowUp, Modifiers::NONE).settle();
+    assert_eq!(focused(&fx).as_deref(), Some("Colour 2"), "Up and Down leave the row's tile alone");
+    assert_eq!(collection_colour(&shared, id), Some(0), "moving picks nothing");
+
+    fx.key(Key::Enter, Modifiers::NONE).settle();
+    assert_eq!(collection_colour(&shared, id), Some(1), "Enter picks the focused colour");
+    assert!(colour_swatch(&fx, "Colour 1").is_none(), "and closes the menu");
+}
