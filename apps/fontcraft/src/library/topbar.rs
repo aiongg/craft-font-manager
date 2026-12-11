@@ -63,9 +63,10 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     }
 }
 
-/// Whether the popover's order differs from its default, which the button shows.
+/// Whether the popover's choices differ from their defaults, which the button shows.
 fn changed(view: &LibraryView) -> bool {
-    view.sort != LibraryView::default().sort
+    let default = LibraryView::default();
+    view.sort != default.sort || view.search_places != default.search_places
 }
 
 /// The popover the sort button opens: the sort, then Save Search as Smart Filter.

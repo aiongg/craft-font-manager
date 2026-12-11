@@ -3312,7 +3312,7 @@ fn opening_and_closing_the_online_page_s_advanced_section_leaves_the_settings_ab
 fn a_search_shows_the_collections_and_subfolders_it_finds_by_kind_with_their_counts_and_one_opens_its_place() {
     let (fonts, ledger) = (temp_folder("search-places"), temp_folder("search-places-ledger"));
     // A folder inside the library folder, holding one font.
-    let inner = fonts.0.join("Vodafone Brand");
+    let inner = fonts.0.join("Poster Brand");
     std::fs::create_dir_all(&inner).expect("the folder is made");
     std::fs::write(inner.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
     let fake = Arc::new(Fake::default());
@@ -3321,16 +3321,21 @@ fn a_search_shows_the_collections_and_subfolders_it_finds_by_kind_with_their_cou
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
         let hack = family(library, "Hack");
-        let collection = library.marks.create_collection("Vodafone", 0).expect("the collection is made");
+        let collection = library.marks.create_collection("Poster", 0).expect("the collection is made");
         let faces = view::faces_of(&library.snapshot, std::slice::from_ref(&hack));
         library.ask(Action::Marks(Request::Edit(Edit::Add(Mark::Collection(collection), faces))));
-        library.search = "vodaf".to_owned();
+        library.search = "poste".to_owned();
         collection
     };
     fx.settle();
-    assert!(on_screen(&fx, "Collections"), "the matches are headed by their kind: {:?}", seen(&fx));
-    assert!(on_screen(&fx, "Folders") && fx.by_label("Vodafone Brand 1").is_some(), "a folder inside a library folder is found too: {:?}", seen(&fx));
-    let button = fx.by_label("Vodafone 1").unwrap_or_else(|| panic!("the collection shows with its one family: {:?}", seen(&fx)));
+    // The sidebar has headings of the same names, so these are looked for inside the matches row.
+    let row = fx.by_label("Matching places").unwrap_or_else(|| panic!("the matches show: {:?}", seen(&fx))).rect;
+    for heading in ["Collections", "Folders"] {
+        let headed = fx.texts().iter().any(|painted| painted.text.eq_ignore_ascii_case(heading) && row.contains_rect(painted.rect));
+        assert!(headed, "the matches are headed by their kind, {heading}: {:?}", seen(&fx));
+    }
+    assert!(fx.by_label("Poster Brand 1").is_some(), "a folder inside a library folder is found too: {:?}", seen(&fx));
+    let button = fx.by_label("Poster 1").unwrap_or_else(|| panic!("the collection shows with its one family: {:?}", seen(&fx)));
     let at = fx.visible(&button).expect("the button is in view").rect.center();
     fx.frame(vec![pointer::moved(at), pointer::press(at)]);
     fx.frame(vec![pointer::release(at)]);
@@ -3347,9 +3352,9 @@ fn a_search_shows_the_collections_and_subfolders_it_finds_by_kind_with_their_cou
         let mut held = shared.borrow_mut();
         let library = held.as_mut().expect("open");
         library.place = Place::Library(View::All);
-        library.search = "vodaf".to_owned();
+        library.search = "poste".to_owned();
         library.view.search_places = false;
     }
     fx.settle();
-    assert!(fx.by_label("Vodafone 1").is_none(), "with the option off the search lists no places");
+    assert!(fx.by_label("Poster 1").is_none(), "with the option off the search lists no places");
 }

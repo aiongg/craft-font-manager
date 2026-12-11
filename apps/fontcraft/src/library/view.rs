@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft::behavior::{DisplayOrder, ItemSource};
@@ -506,9 +506,12 @@ fn centred(ui: &mut Ui, notice: Notice<'_>) {
     }
 }
 
-/// A place the search found: its name, the families it holds, what it is, and its view.
+/// A place the search found: its name, what its tooltip calls it, the families it holds, what it
+/// is, and its view.
 struct Found {
     name: String,
+    /// The name, or a folder inside a library folder's path from there.
+    full_name: String,
     count: u32,
     kind: usize,
     view: View,
@@ -523,16 +526,33 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     }
     let items = library.query.sidebar_matches(&library.marks, &library.search).to_vec();
     // The folders inside the library folders, by their own names, as the sidebar's tree shows them.
-    let inner: Vec<Found> = library
-        .folder_tree()
-        .iter()
-        .filter(|node| node.depth > 0 && library.query.name_matches(&library.search, &super::sidebar::folder_name(&node.path)))
-        .map(|node| Found { name: super::sidebar::folder_name(&node.path), count: node.families, kind: 3, view: View::Folder(node.path.clone()) })
-        .collect();
+    let inner: Vec<Found> = {
+        let matches = library.query.name_matcher(&library.search);
+        // The tree lists each library folder before the folders inside it.
+        let mut root = Path::new("");
+        library
+            .folder_tree()
+            .iter()
+            .filter_map(|node| {
+                if node.depth == 0 {
+                    root = &node.path;
+                    return None;
+                }
+                let name = super::sidebar::folder_name(&node.path);
+                matches(&name).then(|| Found {
+                    name,
+                    full_name: node.path.strip_prefix(root).unwrap_or(&node.path).display().to_string(),
+                    count: node.families,
+                    kind: 3,
+                    view: View::Folder(node.path.clone()),
+                })
+            })
+            .collect()
+    };
     if items.is_empty() && inner.is_empty() {
         return;
     }
-    let counts = library.query_counts();
+    let counts = library.query.counts(&library.snapshot, &library.marks);
     let data = library.marks.data();
     let roots: Vec<PathBuf> = data.folders.iter().map(|f| f.path.clone()).collect();
     let labels = library.sources.folder_labels(&roots, words);
@@ -549,21 +569,28 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         .filter_map(|item| match item {
             SidebarItem::Collection(id) => data.collections.iter().find(|c| c.id == *id).map(|c| Found {
                 name: c.name.clone(),
+                full_name: c.name.clone(),
                 count: mark(id),
                 kind: 0,
                 view: View::Collection(*id),
             }),
-            SidebarItem::Tag(id) => {
-                data.tags.iter().find(|t| t.id == *id).map(|t| Found { name: t.name.clone(), count: mark(id), kind: 1, view: View::Tag(*id) })
-            }
+            SidebarItem::Tag(id) => data.tags.iter().find(|t| t.id == *id).map(|t| Found {
+                name: t.name.clone(),
+                full_name: t.name.clone(),
+                count: mark(id),
+                kind: 1,
+                view: View::Tag(*id),
+            }),
             SidebarItem::SmartFilter(id) => data.smart_filters.iter().find(|f| f.id == *id).map(|f| Found {
                 name: f.name.clone(),
+                full_name: f.name.clone(),
                 count: mark(id),
                 kind: 2,
                 view: View::SmartFilter(*id),
             }),
             SidebarItem::Folder(id) => data.folders.iter().zip(&labels).find(|(f, _)| f.id == *id).map(|(f, label)| Found {
                 name: label.clone(),
+                full_name: label.clone(),
                 count: counts.folders.get(&f.path).copied().unwrap_or(0),
                 kind: 3,
                 view: View::Folder(f.path.clone()),
@@ -584,8 +611,9 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
                 Text::new((*heading).clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
                 for place in &places {
                     let label = words.match_place.fill(&[("name", place.name.as_str()), ("count", format.integer(u64::from(place.count)).as_str())]);
-                    let button =
-                        Button::new(label).variant(Variant::look(Emphasis::Soft, Tone::Neutral)).tooltip(tip.fill(&[("name", place.name.as_str())]));
+                    let button = Button::new(label)
+                        .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+                        .tooltip(tip.fill(&[("name", place.full_name.as_str())]));
                     if button.show(ui).clicked() {
                         picked = Some(place.view.clone());
                     }
