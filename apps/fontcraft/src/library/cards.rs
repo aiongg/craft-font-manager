@@ -200,8 +200,8 @@ impl<'a> Card<'a> {
             activation_mark(&self.activation.of(self.snapshot, &family.key), words, self.format)
         };
         let source = self.sources.family(&family.key);
-        let missing =
-            (fit.missing > 0).then(|| words.missing_chars.text(u64::from(fit.missing), &self.format.integer(u64::from(fit.missing))).to_string());
+        let missing = (fit.missing > 0 && self.view.mark_missing)
+            .then(|| words.missing_chars.text(u64::from(fit.missing), &self.format.integer(u64::from(fit.missing))).to_string());
         let copies = match self.snapshot.family_copies(family) {
             n @ 2.. => Some(words.copies_badge.text(n as u64, &self.format.integer(n as u64)).to_string()),
             _ => None,
@@ -260,7 +260,8 @@ impl<'a> Card<'a> {
         let text: std::borrow::Cow<'_, str> =
             if card || !text.contains('\n') { text.into() } else { text.lines().collect::<Vec<_>>().join(" ").into() };
         // Only the user's text can miss characters: a family's own sample is in a script it covers.
-        let covers = if self.view.sample.is_empty() { None } else { self.snapshot.sample_coverage(family) };
+        // With missing letters unmarked, the interface fonts draw them as for any text.
+        let covers = if self.view.sample.is_empty() || !self.view.mark_missing { None } else { self.snapshot.sample_coverage(family) };
         let (snapshot, loader, points) = (self.snapshot, self.loader, self.view.size);
         let (inverted, align) = (self.view.inverted, self.view.align);
         let paint = move |cx: &ContentPainterCx<'_>, rect: Rect| {
