@@ -136,6 +136,25 @@ impl GlyphFace {
         cells
     }
 
+    /// The face's metrics: units per em, ascent and descent.
+    fn metrics(&self) -> Option<(f32, f32, f32)> {
+        let metrics = FontOutline::from_bytes(&self.bytes, self.index, &[]).ok()?.metrics();
+        Some((f32::from(metrics.units_per_em.max(1)), metrics.ascent, metrics.descent))
+    }
+
+    /// The glyph of `cell` drawn into a `px`-square image on the face's own baseline, at
+    /// [`baseline_share`] of the height: every glyph of the face at one scale, a glyph too wide for
+    /// the picture drawn smaller on the same baseline.
+    fn picture_on_baseline(&self, cell: GlyphCell, px: u32) -> Option<ColorImage> {
+        let id = self.glyph_of(cell)?;
+        let outline = FontOutline::from_bytes(&self.bytes, self.index, &[]).ok()?;
+        let metrics = outline.metrics();
+        let mut pen = Flattened::default();
+        // A damaged glyph draws what it had before the damage.
+        let _ = outline.draw_to(id, &mut pen);
+        Some(draw_on_baseline(&pen, f32::from(metrics.units_per_em.max(1)), metrics.ascent, metrics.descent, px as usize))
+    }
+
     /// The glyph of `cell` drawn into a `px`-square image.
     fn picture(&self, cell: GlyphCell, px: u32) -> Option<ColorImage> {
         let id = self.glyph_of(cell)?;
@@ -244,6 +263,23 @@ pub struct Source {
 }
 
 impl Source {
+    /// The glyph of `cell` drawn for the card into a `px`-square image: every glyph of the face at
+    /// one scale on one baseline, at [`Source::card_baseline`] of the picture's height.
+    pub fn card_picture(&self, cell: GlyphCell, px: u32) -> Option<ColorImage> {
+        self.face.as_ref()?.picture_on_baseline(cell, px)
+    }
+
+    /// Where the card's pictures put the face's baseline, as a share of their height from the top.
+    pub fn card_baseline(&self) -> Option<f32> {
+        let (units_per_em, ascent, descent) = self.face.as_ref()?.metrics()?;
+        Some(baseline_share(units_per_em, ascent, descent))
+    }
+
+    /// Changes when the face shown changes, so pictures made from it are made again.
+    pub fn face_revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The search's category id for `query`; none for an empty query.
     pub fn search_id(query: &str) -> Option<String> {
         let query = query.trim();
@@ -330,6 +366,8 @@ pub struct Glyphs {
     /// The grid's selection, by position in the cells shown. The card shows its lead.
     pub selection: Selection<usize>,
     /// The cells shown, with what they were read for: the face, the category and the source's revision.
+    /// The Unicode block the grid shows; empty shows every block.
+    pub block: String,
     cells: Option<(CellsKey, Arc<Vec<GlyphCell>>)>,
 }
 
@@ -355,6 +393,7 @@ impl Glyphs {
             applied: String::new(),
             target: None,
             selection: Selection::default(),
+            block: String::new(),
             cells: None,
         }
     }
@@ -573,6 +612,38 @@ fn draw(outline: &Flattened, units_per_em: f32, ascent: f32, descent: f32, side:
     coverage.image()
 }
 
+/// The scale of a face's em in a picture `px` high, per pixel, and where its baseline sits from the
+/// top: the em at [`EM_SHARE`] of the picture (less when the font's line is taller), the line
+/// centred.
+fn baseline_scale(units_per_em: f32, ascent: f32, descent: f32, px: f32) -> (f32, f32) {
+    let line = (ascent - descent).max(units_per_em);
+    let scale = (EM_SHARE * px / units_per_em).min(px / line);
+    (scale, (px - (ascent - descent) * scale) / 2.0 + ascent * scale)
+}
+
+/// Where [`draw_on_baseline`] puts a face's baseline, as a share of the picture's height from the top.
+fn baseline_share(units_per_em: f32, ascent: f32, descent: f32) -> f32 {
+    baseline_scale(units_per_em, ascent, descent, 1.0).1
+}
+
+/// `outline` drawn into a `side`-pixel square on the face's baseline at [`baseline_share`] of the
+/// height, the ink centred horizontally; a glyph too wide for the square is drawn smaller, still
+/// standing on the baseline.
+fn draw_on_baseline(outline: &Flattened, units_per_em: f32, ascent: f32, descent: f32, side: usize) -> ColorImage {
+    let px = side as f32;
+    let (mut scale, baseline) = baseline_scale(units_per_em, ascent, descent, px);
+    let Some((x0, _, x1, _)) = outline.bounds() else { return ColorImage::filled([side, side], Color32::TRANSPARENT) };
+    if (x1 - x0) * scale > WIDTH_SHARE * px {
+        scale = WIDTH_SHARE * px / (x1 - x0);
+    }
+    let dx = (px - (x1 - x0) * scale) / 2.0 - x0 * scale;
+    let mut coverage = Coverage::new(side, side);
+    for &((ax, ay), (bx, by)) in &outline.edges {
+        coverage.line((ax * scale + dx, baseline - ay * scale), (bx * scale + dx, baseline - by * scale));
+    }
+    coverage.image()
+}
+
 /// Signed-area coverage of a filled outline: each edge adds the area it sweeps to the cells it
 /// crosses, and a running sum along the rows gives each pixel's coverage. Overlapping contours
 /// that wind the same way add up and are capped at full, so the fill is nonzero.
@@ -655,6 +726,38 @@ impl Coverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lowest inked row of `image`.
+    fn ink_bottom(image: &ColorImage) -> Option<usize> {
+        (0..image.size[1]).rev().find(|row| (0..image.size[0]).any(|x| image.pixels[row * image.size[0] + x].a() > 127))
+    }
+
+    /// A box standing on the baseline, `width` units wide and `height` high.
+    fn standing_box(width: f32, height: f32) -> Flattened {
+        let mut pen = Flattened::default();
+        pen.move_to(0.0, 0.0);
+        pen.line_to(width, 0.0);
+        pen.line_to(width, height);
+        pen.line_to(0.0, height);
+        pen.close();
+        pen
+    }
+
+    /// The card's line is drawn at `baseline_share` of the picture: a glyph standing on the
+    /// baseline ends there, a narrow one and one too wide for the picture alike, in fonts of
+    /// different metrics.
+    #[test]
+    fn a_glyph_on_the_baseline_ends_at_the_card_line() {
+        let side = 200;
+        for (upem, ascent, descent) in [(1000.0, 800.0, -200.0), (2048.0, 1900.0, -500.0), (1000.0, 1100.0, -400.0)] {
+            let line = (baseline_share(upem, ascent, descent) * side as f32).round() as usize;
+            for width in [300.0, 6000.0] {
+                let image = draw_on_baseline(&standing_box(width, 500.0), upem, ascent, descent, side);
+                let bottom = ink_bottom(&image).expect("the box draws");
+                assert!(bottom + 1 == line || bottom == line, "box {width} wide ends at row {bottom}, line at {line}");
+            }
+        }
+    }
 
     /// A square from (2, 2) to (6, 6) in a 8-pixel picture covers its inside fully and nothing
     /// outside, whichever way it winds.
