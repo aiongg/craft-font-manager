@@ -574,7 +574,6 @@ craft::ui::words! {
         glyphs_card_id: template "fontLibrary.glyphsCardId" = "Glyph {gid}";
         glyphs_card: "fontLibrary.glyphsCard" = "Selected glyph";
         glyphs_style: "fontLibrary.glyphsStyle" = "Style";
-        glyphs_show: "fontLibrary.glyphsShow" = "Show";
         glyphs_copy: "fontLibrary.glyphsCopy" = "Copy";
         glyphs_copy_character: "fontLibrary.glyphsCopyCharacter" = "Copy Character";
         glyphs_copy_code_point: "fontLibrary.glyphsCopyCodePoint" = "Copy Code Point";
@@ -828,9 +827,6 @@ craft::ui::words! {
         refusal_damaged: "fontLibrary.refusalDamaged" = "The system says the font file is damaged.";
         /// `{reason}` the system's own words, untranslated.
         refusal_other: template "fontLibrary.refusalOther" = "The system couldn't use the font file: {reason}";
-        // Task f-glyphs: the toggle that folds away the Glyphs tab's search and card.
-        glyphs_hide_tools: "fontLibrary.glyphsHideTools" = "Hide glyph tools";
-        glyphs_show_tools: "fontLibrary.glyphsShowTools" = "Show glyph tools";
         // f-reveal
         /// `{file}` the file's path.
         reveal_missing: template "fontLibrary.revealMissing" = "Can't show {file} in its folder: the file is gone.";
@@ -1095,6 +1091,16 @@ craft::ui::words! {
         // The Glyphs tab's print row and the glyph sheet's own words.
         glyphs_print_at: "fontLibrary.glyphsPrintAt" = "Print all glyphs at";
         glyphs_save_pdf: "fontLibrary.glyphsSavePdf" = "Save as PDF…";
+        glyphs_all_blocks: "fontLibrary.glyphsAllBlocks" = "All blocks";
+        glyphs_block: "fontLibrary.glyphsBlock" = "Block";
+        /// `{shown}` how many glyphs the grid shows, `{n}` how many the style has.
+        glyphs_displaying: count "fontLibrary.glyphsDisplaying" = "Displaying {shown} of {n} glyph" | "Displaying {shown} of {n} glyphs";
+        /// `{name}` the name the font gives the glyph.
+        glyphs_card_font_name: template "fontLibrary.glyphsCardFontName" = "Glyph name in the font: {name}";
+        /// `{at}` the selected character's place among those shown, `{total}` how many show.
+        glyphs_card_place: template "fontLibrary.glyphsCardPlace" = "{at} of {total} characters";
+        /// `{at}` the selected glyph's place among those shown, `{total}` how many show.
+        glyphs_card_place_glyphs: template "fontLibrary.glyphsCardPlaceGlyphs" = "{at} of {total} glyphs";
         print_glyph_overview: "fontLibrary.printGlyphOverview" = "Glyph overview";
         /// `{name}` the family and style.
         print_glyphs_footer: template "fontLibrary.printGlyphsFooter" = "{name} · glyphs";
