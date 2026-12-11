@@ -522,7 +522,14 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         return;
     }
     let items = library.query.sidebar_matches(&library.marks, &library.search).to_vec();
-    if items.is_empty() {
+    // The folders inside the library folders, by their own names, as the sidebar's tree shows them.
+    let inner: Vec<Found> = library
+        .folder_tree()
+        .iter()
+        .filter(|node| node.depth > 0 && library.query.name_matches(&library.search, &super::sidebar::folder_name(&node.path)))
+        .map(|node| Found { name: super::sidebar::folder_name(&node.path), count: node.families, kind: 3, view: View::Folder(node.path.clone()) })
+        .collect();
+    if items.is_empty() && inner.is_empty() {
         return;
     }
     let counts = library.query_counts();
@@ -537,7 +544,7 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         (&words.smart_filters, &words.match_smart_filter),
         (&words.folders, &words.match_folder),
     ];
-    let found: Vec<Found> = items
+    let mut found: Vec<Found> = items
         .iter()
         .filter_map(|item| match item {
             SidebarItem::Collection(id) => data.collections.iter().find(|c| c.id == *id).map(|c| Found {
@@ -563,6 +570,7 @@ fn sidebar_matches(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
             }),
         })
         .collect();
+    found.extend(inner);
     let env = Env::of(ui);
     let format = env.format();
     let mut picked = None;

@@ -3309,8 +3309,12 @@ fn opening_and_closing_the_online_page_s_advanced_section_leaves_the_settings_ab
 }
 
 #[test]
-fn a_search_shows_the_collections_it_finds_by_kind_with_their_counts_and_one_opens_its_place() {
+fn a_search_shows_the_collections_and_subfolders_it_finds_by_kind_with_their_counts_and_one_opens_its_place() {
     let (fonts, ledger) = (temp_folder("search-places"), temp_folder("search-places-ledger"));
+    // A folder inside the library folder, holding one font.
+    let inner = fonts.0.join("Vodafone Brand");
+    std::fs::create_dir_all(&inner).expect("the folder is made");
+    std::fs::write(inner.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
     let fake = Arc::new(Fake::default());
     let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
     let collection = {
@@ -3325,6 +3329,7 @@ fn a_search_shows_the_collections_it_finds_by_kind_with_their_counts_and_one_ope
     };
     fx.settle();
     assert!(on_screen(&fx, "Collections"), "the matches are headed by their kind: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Folders") && fx.by_label("Vodafone Brand 1").is_some(), "a folder inside a library folder is found too: {:?}", seen(&fx));
     let button = fx.by_label("Vodafone 1").unwrap_or_else(|| panic!("the collection shows with its one family: {:?}", seen(&fx)));
     let at = fx.visible(&button).expect("the button is in view").rect.center();
     fx.frame(vec![pointer::moved(at), pointer::press(at)]);

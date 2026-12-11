@@ -767,6 +767,15 @@ impl QueryEngine {
         }
         self.sidebar.as_ref().map(|(_, _, items)| items.as_slice()).unwrap_or_default()
     }
+
+    /// Whether `name` holds every word of `query`, folded as [`QueryEngine::sidebar_matches`]
+    /// folds them; false for an empty query. For the folders inside the library folders, which
+    /// the marks don't hold.
+    pub fn name_matches(&self, query: &str, name: &str) -> bool {
+        let words = words(&self.state.folder, query);
+        let name = self.state.folder.key(name);
+        !words.is_empty() && words.iter().all(|w| name.contains(w.as_str()))
+    }
 }
 
 /// A marks store's instance and revision.
