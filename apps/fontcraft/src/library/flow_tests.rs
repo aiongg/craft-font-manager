@@ -2930,6 +2930,76 @@ fn importing_a_font_already_in_the_standard_folder_asks_and_skip_leaves_the_fold
     assert_eq!(before(&fonts.0), was, "the standard folder is unchanged");
 }
 
+#[test]
+fn a_font_file_dropped_on_a_library_subfolder_is_copied_into_that_folder_on_disk_without_asking_for_a_standard_folder() {
+    let (fonts, ledger, incoming) = (temp_folder("import-into"), temp_folder("import-into-ledger"), temp_folder("import-into-from"));
+    let sub = fonts.0.join("Display");
+    std::fs::create_dir_all(&sub).expect("the subfolder is made");
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), settings());
+    let dropped = incoming.0.join("egui-icons.ttf");
+    std::fs::write(&dropped, EGUI_ICONS).expect("a font is written");
+    shared.borrow_mut().as_mut().expect("open").ask(Action::ImportInto { paths: vec![dropped.clone()], folder: sub.clone() });
+    let copy = sub.join("egui-icons.ttf");
+    settle_library_until(&mut fx, &shared, |library| library.snapshot.files.iter().any(|file| file.key.path == copy));
+
+    assert_eq!(std::fs::read(&copy).ok().as_deref(), Some(EGUI_ICONS), "the file is in the folder it was dropped on");
+    assert!(!on_screen(&fx, "Choose a Standard Font Folder"), "no folder is asked for: {:?}", seen(&fx));
+    assert!(shared.borrow().as_ref().expect("open").standard_folder().is_none(), "the standard folder is left as it was");
+}
+
+#[test]
+fn with_the_question_turned_off_a_font_already_in_the_library_is_handled_as_the_settings_say_without_asking() {
+    let (fonts, ledger, incoming) = (temp_folder("import-silent"), temp_folder("import-silent-ledger"), temp_folder("import-silent-from"));
+    let prefs = settings();
+    prefs.lock().update(|prefs| {
+        prefs.library.standard_folder = Some(fonts.0.clone());
+        prefs.import.in_library_silent = true;
+        prefs.import.in_library = crate::prefs::InLibrary::Skip;
+    });
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    let dropped = incoming.0.join("Hack-Regular.ttf");
+    std::fs::write(&dropped, HACK_REGULAR).expect("a font is written");
+    shared.borrow_mut().as_mut().expect("open").ask(Action::Import { paths: vec![dropped], mark: None });
+    let mut asked = false;
+    let started = Instant::now();
+    while !on_screen(&fx, "1 font skipped.") && started.elapsed() < READ_WAIT {
+        asked |= on_screen(&fx, "Fonts Already in the Library");
+        std::thread::sleep(Duration::from_millis(50));
+        fx.settle();
+    }
+    assert!(on_screen(&fx, "1 font skipped."), "the font is skipped as the settings say: {:?}", seen(&fx));
+    assert!(!asked, "the dialog never asked");
+}
+
+#[test]
+fn a_folder_imported_with_its_structure_kept_lands_under_its_name_in_the_import_folder_and_in_the_day_s_collection() {
+    let (fonts, ledger, incoming) = (temp_folder("import-tree"), temp_folder("import-tree-ledger"), temp_folder("import-tree-from"));
+    let prefs = settings();
+    prefs.lock().update(|prefs| {
+        prefs.library.standard_folder = Some(fonts.0.clone());
+        prefs.import.folders = crate::prefs::FolderImport::CopyKeepingStructure;
+        prefs.import.new_collection = true;
+    });
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    let inner = incoming.0.join("Static");
+    std::fs::create_dir_all(&inner).expect("the subfolder is made");
+    std::fs::write(inner.join("egui-icons.ttf"), EGUI_ICONS).expect("a font is written");
+    shared.borrow_mut().as_mut().expect("open").ask(Action::Import { paths: vec![incoming.0.clone()], mark: None });
+    let name = incoming.0.file_name().expect("the folder's name");
+    let copy = fonts.0.join(name).join("Static").join("egui-icons.ttf");
+    let collected = |library: &Library| {
+        let Some(file) = library.snapshot.files.iter().find(|file| file.key.path == copy) else { return false };
+        library.marks.data().collections.iter().any(|c| c.name.starts_with("Imported ") && file.faces.iter().all(|face| c.members.contains(&face.id)))
+    };
+    settle_library_until(&mut fx, &shared, collected);
+
+    assert!(copy.is_file(), "the font keeps its subfolder under the folder's name");
+    let held = shared.borrow();
+    let library = held.as_ref().expect("open");
+    assert!(collected(library), "the day's collection holds the imported font");
+    assert!(!library.marks.data().folders.iter().any(|f| f.path == incoming.0), "the folder itself is not added to the library");
+}
+
 // Task f-group.
 #[test]
 fn turning_off_grouping_lists_each_style_of_a_family_by_name_and_turning_it_on_brings_the_family_back() {
